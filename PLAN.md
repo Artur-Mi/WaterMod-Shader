@@ -1,0 +1,281 @@
+# Water Mod Shader: plan
+
+Status: planning, 2026-12-03. Nothing built yet.
+Targets: Space Engineers 1.210.014, the Water Mod (Steam Workshop 2200451495; the copy studied here is V3.22), a Pulsar client plugin.
+
+## 1. Goal
+
+Replace how the Water Mod's sea is **drawn** (not how it behaves) with a real water surface rendered inside Space Engineers' own HDR pipeline, so that it:
+
+- is lit by the same sun, shadows, sky reflections, fog and atmosphere as terrain and ships;
+- has per-pixel waves whose large swell matches the surface the mod's physics floats ships on;
+- is see-through near the shore (seabed visible, colour going from turquoise to deep blue with depth), reflective at grazing angles, with foam at shores and wave crests;
+- looks right from a boat deck, from 10 km up, from orbit, and from underwater;
+- has a bounded GPU cost with quality presets, and never leaves a player without water if something breaks.
+
+Not in scope: buoyancy or physics, anything server-side, network sync (this is client-only visuals), and the mod's splashes, bubbles, fish and sounds, which stay as they are.
+
+## 2. Why it looks bad today
+
+From the mod's `Data/Scripts/Water/Water/Components/WaterRenderComponent.cs`:
+
+1. **The sea is made of billboards.** Each leaf of a cube-sphere quadtree adds a "top" quad, a "bottom" quad (moved down by `WaterVisibility`) and a foam quad through `MyTransparentGeometry.AddBillboards`. The game draws them as transparent particles.
+2. **Lighting is worked out on the CPU, once per quad.** A sun dot product, a Blinn-Phong highlight and a Fresnel term are computed from the quad's flat normal and baked into the billboard's colour and intensity (lines 369-376). The result is faceted shading, no per-pixel waves, and highlights that jump from quad to quad.
+3. **No shadows and no real reflections.** Particles don't sample the sun shadow map, and the only "reflection" is a scalar on the particle.
+4. **It writes no depth and is drawn after the atmosphere.** In `MyTransparentRendering.Render` the atmosphere pass runs first and reads the depth buffer. The sea isn't in it, so the haze is computed for the seabed or sky behind and the sea is then painted on top. That is the "pasted over the haze" look.
+5. **Two translucent layers plus weighted order-independent blending** give a washed-out, doubled look with no sense of depth.
+
+## 3. Prior art (studied)
+
+| Plugin | What it does | What we take |
+|---|---|---|
+| **Water Shading** (blazeblue32/WaterShading, on PluginHub) | Keeps the mod's billboards; patches the game's billboard pixel shader to add sun shadows and atmospheric haze to sea particles. | Confirms the problem; its rules for recognising sea materials. Working inside the billboard shader can't add per-pixel waves, refraction, depth or real reflections, so this plan goes further. |
+| **Aurora Borealis** (viktor-ferenczi/se-aurora) | Ships `.hlsl` as Pulsar assets, flattens includes, compiles with the game's `MyPixelShaders.Create`, draws from a Harmony hook on `MyAtmosphereRenderer.RenderGBuffer`, switches itself off on the first error. | The whole ship / compile / hook / fail-safe pattern. |
+| **Anomaly Shader Framework** (PhoenixTheSage/Anomaly) | Framework for shader packs: owned passes, extra G-buffer targets, a velocity buffer for DLSS. | Its documentation of the frame order. Possible later integration for motion vectors; not a dependency. |
+
+## 4. The approach in one picture
+
+```
+MyRender11.DrawGameScene
+ ├─ RenderScheduler (parallel, recorded on deferred contexts)
+ │   ├─ G-buffer: terrain, grids, characters (opaque)
+ │   ├─ Lighting → LBuffer (HDR): sun + cascaded shadows, sky light (IBL), fog
+ │   └─ MyTransparentRendering.Render
+ │        ├─ ★ WATER PASS (new): draws the sea mesh into LBuffer + depth
+ │        ├─ Atmosphere: reads depth → now hazes the sea like terrain
+ │        ├─ Clouds
+ │        ├─ Billboards / particles (mod splashes, thruster flames…), depth-tested against the sea
+ │        └─ GPU particles, glass, transparency resolve
+ └─ Eye adaptation → bloom → tone mapping → FXAA   (the sea is in HDR, so all of this just works)
+```
+
+The sea becomes a real surface in the depth buffer, drawn right after the scene is lit and before the atmosphere. Everything after that (haze, clouds, particles, bloom, exposure, tone mapping) treats it like terrain with no extra work.
+
+## 5. Architecture
+
+### 5.1 Reading water from the mod (game thread)
+
+- **API first.** The mod broadcasts a dictionary of delegates once, in `BeforeStart`, on mod message id 50271 (`SessionComponents/WaterAPIComponent.cs`). The plugin registers its handler when a session starts loading, before that broadcast, then calls `HasWater`, `GetPhysicalData` (centre, radius, min/max), `GetWaveData` (height, speed, scale), `GetTideData` and `GetTideDirection`, and `GetRenderData` (fog colour, transparent, lit).
+- **Reflection only for what the API lacks:** `WaterComponent.WaveTimer` (the wave phase), `Settings.Volumetric`, `Settings.Texture`, `Settings.EnableFoam`, and the static `WaterUtils.GetWaveModifier` (the weather multiplier). These are looked up by type and member name in the mod's compiled script assembly, once per session. A missing piece switches off only the feature that needs it.
+- **Snapshot hand-off.** Each frame (`IPlugin.Update`) the plugin builds an immutable `WaterSnapshot` per water planet and publishes it with a volatile swap (Aurora's pattern). The render thread never touches mod objects.
+- **Smooth time.** `WaveTimer` advances by `WaveSpeed` per 60 Hz simulation tick. The snapshot stores the timer and when it was read; the render thread extrapolates with the simulation speed, so waves move smoothly at any frame rate and stop when the game is paused.
+
+### 5.2 Hiding the mod's sea, but not its effects
+
+- **Primary:** a Harmony prefix on the mod's `WaterRenderComponent.Draw`, patched by name after the mod compiles each session, skips drawing for planets the plugin handles. This also saves the mod's per-frame CPU work.
+- **Fallback:** a prefix on `MyTransparentGeometry.AddBillboards` that drops billboards whose material is that planet's sea texture or the foam material. It must be thread-safe, because the mod calls it from a parallel loop.
+- Splashes, bubbles, wakes, god rays and fish stay as the mod draws them.
+- A planet is taken over only once everything needed for it is ready. In v1, planets with `Volumetric` water or a non-water texture (lava, cheese) stay with the mod's renderer.
+
+### 5.3 Geometry: a GPU ocean on a cube-sphere (CDLOD)
+
+- Same cube-sphere quadtree idea as the mod, but each leaf is one instance of a shared 32×32 grid patch, all drawn in one instanced call. Vertices come from `SV_VertexID` plus a per-instance structured buffer, so there is no vertex buffer or input layout to manage.
+- The CPU picks nodes each frame (distance-based level of detail, frustum and horizon culling): a few hundred nodes, well under 0.1 ms.
+- Vertices morph between detail levels, so there are no cracks or popping.
+- **Precision.** The game renders camera-relative (camera at the origin). Node origins are computed in double precision on the CPU relative to the camera; the GPU only adds small offsets. Worst-case vertex error is a few millimetres.
+- The mesh is displaced only by the large swell and the tide (5.4). Small waves are per-pixel normals.
+
+### 5.4 Waves that match the physics
+
+- The mod's surface height along a planet-local unit direction `n` (`WaterComponent.GetClosestSurfacePointFromNormalLocal`):
+  `R + perlin((n·R + WaveTimer) · WaveScale) · WaveHeight · weather + dot(n, TideDirection) · TideHeight`,
+  where `perlin` is FastNoiseLite 3D Perlin (quintic fade, integer lattice, prime hashing, frequency 0.01; `Utils/FastNoiseLite.cs`).
+- Port it to HLSL exactly, including 32-bit integer hash overflow (HLSL `int` wraps like C# unchecked `int`).
+- **Float precision trap.** The noise input grows forever with `WaveTimer`, and with planet size. In 32-bit float the lattice fraction gets coarse; after hours of play the error reaches metres. Fix: the CPU computes the integer lattice cell near the camera in double and passes it as `int3`; the shader works in small float offsets from that cell.
+- The analytic gradient of the Perlin noise gives exact swell normals, with no finite differences.
+- **Visual-only detail** on top: a small set of directional (Gerstner-style) waves for mid-size chop and two scrolling procedural normal maps for ripples. Both scale with `WaveHeight` and weather and fade with distance. Their amplitude is capped, so ships still sit visibly on the surface the physics uses. Upgrade path: an FFT ocean (Tessendorf) in a compute shader.
+
+### 5.5 The render pass
+
+- **Hook:** a Harmony prefix on `MyAtmosphereRenderer.RenderGBuffer(MyRenderContext rc)`. It runs once per frame for the main view, at the start of the transparent stage, on the same deferred context that executes right after lighting.
+- **Per frame, only if a handled water planet is in view:**
+  1. Copy LBuffer → scene-colour texture, and depth → scene-depth texture, borrowed from `MyManagers.RwTexturesPool`. The LBuffer format varies with the HDR setting (R11G11B10, RGBA16F or RGBA8).
+  2. Bind LBuffer and `MyGBuffer.Main.DepthStencil` (writable); reversed-Z depth test with depth write.
+  3. Bind the frame constants (b0), the plugin's constant buffer, the shadow cascades (t16, b4, s15), the close and far sky-light cubemaps (t11, t17), the BRDF lookup (t15), the skybox (t10), the scene copies and the procedural textures.
+  4. Draw the surface: front faces from above; from below the surface, back faces with the underwater shading branch.
+  5. Unbind everything the plugin bound and restore the state the atmosphere pass expects.
+- A `MyGpuProfiler` block named "WaterSurface", so the cost shows in the game's GPU profiler.
+
+### 5.6 Shading: reuse the game's own lighting
+
+The water pixel shader includes the game's shader headers, so it lights the sea with the exact functions terrain uses:
+
+| Effect | Game source (`Content/Shaders`) | Bound from C# |
+|---|---|---|
+| Sun diffuse and specular | `Lighting/LightingModel.hlsli` `MainDirectionalLight(SurfaceInterface)`, `frame_.Light.*` | `MyCommon.FrameConstants` |
+| Sun shadows | `Shadows/Csm.hlsli` `CalculateShadow` | `ShadowCascades.CascadeShadowmapArray` (t16), `CascadeConstantBuffer` (b4), `MySamplerStateManager.Shadowmap` (s15) |
+| Sky and environment reflection | `Lighting/EnvAmbient.hlsli` `AmbientSpecular`, `SampleIBL` | `EnvironmentProbe.CloseCubemapFinal` (t11), `FarCubemapFinal` (t17), `MyCommon.GetAmbientBrdfLut()` (t15) |
+| Ambient light on foam and scattering | `AmbientDiffuse` | same |
+| Fog, including the mod's underwater fog override | `Lighting/Fog.hlsli` `Fog(color, dist)` | frame constants |
+| Atmospheric haze | `Transparent/Atmosphere/AtmosphereGBuffer.hlsl` | automatic, through depth |
+| Exposure, bloom, tone mapping | `DrawGameScene` post-processing | automatic, LBuffer is HDR |
+
+The binding recipe is the game's own directional-light pass (`MyLightsRendering`, around line 425 in the decompiled source).
+
+Surface parameters: F0 = 0.02 (water is a dielectric); glossiness comes from wave-normal variance, so the sun glint widens in the distance instead of sparkling. Shadowed water keeps the light it scatters from the sky.
+
+### 5.7 Transparency: refraction, depth colour, shore
+
+- **Thickness** = distance from the water surface to the scene behind it, along the view ray.
+- **Refraction:** sample the scene-colour copy offset by the surface normal, scaled by thickness. Reject samples that land on objects in front of the water, so ships at the waterline don't get halos.
+- **Absorption and scattering:** per-channel Beer-Lambert absorption (red goes first) plus in-scattered colour lit by sun × shadow + ambient. Default colours come from the mod's per-planet `FogColor`, so worlds keep their configured look.
+- **Shoreline:** a soft edge where thickness drops to zero, plus a shore foam band.
+- **Caustics** on the seabed seen through the water: animated, projected along the sun, faded by depth and shadow.
+
+### 5.8 Reflections
+
+- Always: sky light (IBL) from the game's environment probes, so sunsets, sky colour and planets reflect.
+- High and Ultra: screen-space reflections against the scene copies, for ships, cliffs and shores. Misses and screen edges fade back to IBL.
+
+### 5.9 Foam and light through waves
+
+- Crest foam where swell and chop steepness peak, smoothed over time so it lingers; shore foam from thickness. Foam is lit diffusely (sun × shadow + ambient), so it doesn't glow.
+- A sub-surface glow on backlit wave crests, when the sun is behind a wave and the view passes through it.
+- Foam and normal textures are generated procedurally at load, so there are no third-party texture licences to deal with. Swapping in CC0 textures stays possible.
+
+### 5.10 Underwater
+
+- The surface seen from below: a refraction window (Snell's window) with total internal reflection outside it.
+- v1 keeps the mod's underwater fog override, which already drives the game's fog when the camera is under water.
+- Later: an underwater volume pass after the atmosphere (absorption by distance, light shafts, caustics on terrain) to replace the plain fog.
+
+### 5.11 Shaders: shipping and compiling
+
+- `.hlsl` sources live in `ClientPlugin/Shaders`, declared as the Pulsar asset folder in the PluginHub XML (`<Asset Name="AssetFolder" Path="ClientPlugin/Shaders" />`). Pulsar passes that folder to `LoadAssets(string)`.
+- Includes (the plugin's own files plus the game's headers from the install) are flattened into one file under `<user data>/Storage/WaterModShader/`, then compiled with the game's `MyPixelShaders.Create` and `MyVertexShaders.Create`. That gives the game's caching and device-reset handling, and works under the Linux compatibility layer, whose include handler is broken.
+- Quality levels are shader permutations selected with defines.
+
+### 5.12 Settings
+
+- The Pulsar config dialog (the template's settings generator): Enabled, Quality (Low, Medium, High, Ultra), Refraction, Screen-space reflections, Caustics, Detail wave strength, Foam amount, Colours (use the mod's or override), and debug views (wireframe, normals, thickness, foam mask, physics parity markers).
+- Saved under `<user data>/Storage/WaterModShader/`.
+
+### 5.13 Fail-safe rules
+
+- Every render-thread entry point is wrapped. The first exception switches the renderer off for the session, gives the sea back to the mod's billboards, writes the log, and shows a HUD notice. The player always has water.
+- Startup checks (types, members, shader compile) run before any planet is taken over.
+- Unsupported setups (MSAA in v1, volumetric water, non-water textures) fall back to the mod per planet.
+
+## 6. Milestones
+
+Each milestone ends with something visible in game.
+
+| # | Deliverable | Done when |
+|---|---|---|
+| **M0** ✅ done 2026-12-03 | Scaffold from CometWorks/client-plugin-template; loads in Pulsar dev mode; logging, settings; water data bridge and snapshot; debug drawing of each water sphere and of the mod's physics surface points. | The log lists each water planet with radius, wave and tide values that match the mod's commands; the debug spheres line up with the mod's sea. |
+| **M1** | Water pass hook; CDLOD mesh with flat colour and depth write; the mod's sea hidden on handled planets; on/off setting. | A flat sea in game; atmospheric haze applies to it; splashes and particles sort correctly; switching off brings the mod's sea back; no exceptions over 30 minutes. |
+| **M2** | HLSL port of the mod's wave function with the lattice split; analytic normals; smooth timer. | Parity probe: the GPU surface and the mod's `GetClosestSurfacePoint` agree within 1 cm at 64 points around the camera, including with a very large `WaveTimer`. Floating grids sit on the drawn surface. |
+| **M3** | Lighting: the game's sun, cascaded shadows, IBL, Fresnel, fog; detail waves; crest foam. | Cliff and ship shadows fall on the sea; sunsets reflect; the glint widens with distance; no faceting. |
+| **M4** | Transparency: scene copies, refraction, absorption and scattering, shore fade and foam, caustics. | Shallow water shows the seabed and shades from turquoise to deep blue; the shore edge is soft; no halo around ships at the waterline. |
+| **M5** | Screen-space reflections, sub-surface glow, quality presets. | Ships and cliffs reflect; each preset stays within the budget in section 8. |
+| **M6** | Underwater: surface from below, Snell's window, underwater volume pass. | Looking up from under water looks right; crossing the surface doesn't pop. |
+| **M7** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission. | Passes the test matrix in section 7; PR opened on PluginHub. |
+
+## 7. Verification
+
+- **Dev loop:** `dotnet build`, then the game through Pulsar started with `-sources`, the repo added as a local source, and a test world (Earth-like planet plus the Water Mod).
+- **Fixed camera set** (saved spectator positions) for before and after screenshots: shoreline at noon, open sea at sunset, a cliff's shadow, a boat at the waterline, 10 km altitude, orbit, underwater looking up, night with ship lights.
+- **Parity probe** (M2) and a debug view for every intermediate buffer.
+- **GPU tools:** RenderDoc captures for debugging; the game's GPU profiler for timings.
+- **Settings matrix:** shader quality Low, Medium, High; HDR, HDR HQ, LDR; shadows off, low, high; FXAA on and off; MSAA (fallback check); dynamic resolution scaling; 1080p, 1440p, 4K.
+- **Lifecycle:** load and unload worlds repeatedly; device reset (alt-tab, resolution change); a world without the mod; several water planets; water added or removed with mod commands while playing.
+
+## 8. Performance budget (targets, to be measured)
+
+| Preset | GPU at 1440p (RTX 3060 class) | Contents |
+|---|---|---|
+| Low | ≤ 0.5 ms | Swell, lighting, shadows, IBL; no scene copies, no SSR |
+| High | ≤ 1.2 ms | Plus refraction, absorption, shore foam, caustics |
+| Ultra | ≤ 2.0 ms | Plus screen-space reflections, more detail |
+
+CPU: at most 0.2 ms per frame, and the mod's own billboard building is skipped, which saves CPU. The pass is skipped entirely when no handled water is in view.
+
+## 9. Compatibility
+
+| Other plugin | Expected | Action |
+|---|---|---|
+| Water Shading | Nothing left for it to shade on planets this plugin handles | Detect it, log it, suggest turning it off |
+| Render Performance | Unaffected: sea billboards are stopped before they reach any particle renderer | Test |
+| Anomaly, SE-DLSS | Works; the sea has no motion vectors, so waves may ghost with DLSS | Later: write sea motion into Anomaly's velocity buffer when it is present |
+| Aurora Borealis | Draws after the atmosphere; independent | Test |
+| HDR Render | Post-processing on LBuffer; independent | Test |
+| LinuxCompat | Needs flattened shaders | Covered by 5.11 |
+
+## 10. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| A game update changes renderer internals the plugin uses | Keep all internal-API use in one small interop file; Pulsar compiles on the player's machine, so breakage shows as a compile error; fail closed to the mod's rendering |
+| A mod update renames types or fields | API first; reflection only for the timer and optional pieces; a missing piece keeps the mod's sea for that planet. The studied copy (V3.22) may differ from the current Workshop release, so check names against it in M0 |
+| An exception on the render thread crashes the game | Wrap every entry point, switch off on the first error (5.13) |
+| Leftover state on the deferred context breaks later passes | Unbind every SRV/RTV the plugin binds; restore constant buffer slots and samplers the transparent stage set |
+| Wave precision drift | Lattice split (5.4), checked by the parity probe |
+| Distant shoreline z-fighting | Small depth bias, soft shore fade by thickness |
+| Shader compile stall on first load | One-time compile through the game's cache; log the time |
+| Cost on low-end GPUs | Presets, and skipping the pass when no water is in view |
+
+## 11. Known limitations accepted for v1
+
+- The sea surface shows inside boat hulls below the waterline (the mod has the same issue). Stretch goal: a "dry volume" mask for grids.
+- Particles under the sea are hidden when seen from above, because the sea now has depth. Physically right; tunable later.
+- Ship and station lights don't light the sea until a later milestone (the game's tiled point lights at t13/t14).
+- The sea doesn't appear in the environment-probe reflections on ship hulls.
+- Beyond the shadow cascades' range the sea is unshadowed, the same as terrain.
+
+## 12. Open decisions
+
+Each has a recommended default; the plan above assumes the defaults.
+
+1. **Replace or augment the mod's sea.** Recommended: replace. Augmenting billboards is what Water Shading already does, and it can't reach per-pixel waves, depth, refraction or reflections.
+2. **Visual-only small waves on top of the physics swell.** Recommended: yes, with capped amplitude.
+3. **Look.** Recommended: realistic PBR, with colour overrides and the mod's colours as the default.
+4. **Depend on Anomaly or stand alone.** Recommended: stand alone; detect Anomaly later for motion vectors.
+5. **Name and GitHub repository.** PluginHub builds from a public GitHub repo. This folder is not a git repository yet.
+
+## 13. Proposed repository layout
+
+```
+WaterMod-Shader/
+  PLAN.md
+  README.md
+  WaterModShader.xml            PluginHub manifest (AssetFolder → ClientPlugin/Shaders)
+  WaterModShader.sln, Directory.Build.props, Version.Build.props   (from the template)
+  ClientPlugin/
+    Plugin.cs                   entry point, LoadAssets, Update (game thread)
+    Settings/                   config and Pulsar settings dialog
+    Bridge/WaterModBridge.cs    API handshake and reflection reads
+    Bridge/WaterSnapshot.cs     immutable per-frame data for the render thread
+    Bridge/ModSurfaceSuppression.cs
+    Render/RenderInterop.cs     every use of game renderer internals, in one place
+    Render/WaterRenderer.cs     hook entry, resources, per-frame draw
+    Render/OceanQuadtree.cs     CDLOD node selection
+    Render/ShaderSet.cs         include flattening, compiling, permutations
+    Render/ProceduralTextures.cs
+    Patches/
+    Shaders/                    (Pulsar asset folder)
+      WaterVS.hlsl, WaterPS.hlsl, Underwater.hlsl
+      WaveNoise.hlsli           FastNoiseLite Perlin port with lattice split
+      WaterCommon.hlsli, WaterLighting.hlsli
+  docs/                         screenshots
+```
+
+## 14. References
+
+- Mod rendering: `Components/WaterRenderComponent.cs`, `SessionComponents/WaterRenderSessionComponent.cs` (underwater fog override)
+- Mod waves: `Components/WaterComponent.cs` (`GetClosestSurfacePointFromNormalLocal`, `Simulate`), `Utils/FastNoiseLite.cs`, `Utils/WaterUtils.cs` (`GetWaveModifier`)
+- Mod API: `API/WaterModAPI.cs`, `SessionComponents/WaterAPIComponent.cs`
+- Frame order: `MyRender11.DrawGameScene`, `MyRenderScheduler.Done`, `MyTransparentRendering.Render`, `MyAtmosphereRenderer.RenderGBuffer`
+- Lighting resources: `MyLightsRendering` (directional light pass), `MyBillboardRenderer.BindResourcesCommon`, `MyGBuffer` (LBuffer formats, depth, MSAA)
+- Game shaders: `<game>/Content/Shaders/` (`Frame.hlsli`, `Common.hlsli`, `Lighting/*.hlsli`, `Shadows/Csm.hlsli`, `Transparent/Atmosphere/*`)
+- Example plugins: se-aurora (`Aurora/AuroraRenderer.cs`, `Patches/AtmosphereRendererPatch.cs`, `Aurora.xml`), WaterShading (`Shared/WaterMarking.cs`), Anomaly (`wiki/Frame-graph.md`)
+
+## 15. Progress log
+
+### M0 — done 2026-12-03 (verified in game)
+
+- Scaffolded from CometWorks/client-plugin-template (`setup.py`, name WaterModShader); example patches removed. `Directory.Build.props.user` holds the local Bin64 path (not committed).
+- `ClientPlugin/Log.cs`: `[WaterModShader]` log prefix. `Config.cs`: `Enabled`, `DebugDraw`, saved to `Storage/WaterModShader/WaterModShader.cfg`.
+- `Bridge/WaterModBridge.cs`: registers on 50271 from `MySession.OnLoading` (raised in `LoadDataComponents`, before any `BeforeStart`), unregisters on `MySession.OnUnloading`. The mod's script assembly is found from the `HasWater` delegate's declaring type, so stale assemblies from earlier sessions are never used. Reflection: `WaterComponent.WaveTimer`, `Settings.Volumetric/Texture/EnableFoam`, `WaterUtils.GetWaveModifier`; each missing member is logged once. `WaterComponent` is read with `planet.Components.TryGet(Type, ...)`.
+- `Bridge/WaterSnapshot.cs`: immutable `WaterSnapshot` per planet inside a `WaterFrame`, rebuilt each tick and published by volatile swap (`WaterModBridge.Current`).
+- `Debug/WaterDebugDraw.cs` (namespace `ClientPlugin.DebugView`): line/point billboards with the `Square` material. Cyan grid on the sphere at the radius, red markers at the mod's `GetClosestSurfacePoint`, yellow links between them.
+- In-game result (live Workshop mod): the API was received with 35 entries; all reflection lookups were found (assembly `2200451495.sbm_Water`); one planet was logged with radius 59289 m, wave 1/0.04/3, tide 2/0.05, texture `JWaterOld`, not volumetric. The grid and markers line up with the mod's sea.
