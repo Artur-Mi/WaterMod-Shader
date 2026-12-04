@@ -602,6 +602,14 @@ float4 WaterSurfacePS(WaterVertexOut input)
             through = airView + sunLight * sunLobe;
         }
         shaded = through * (1 - F) + waterBody * F;
+        // M7: lamps under the water mirror in the underside (water-to-air Fresnel: total internal reflection outside the window).
+        SurfaceInterface underside = surface;
+        underside.N = nb;
+        underside.albedo = 0;
+        underside.base_color = 0;
+        float3 lampsBelow = LocalLightsSurface(underside, pixelF, true);
+        shaded += lampsBelow;
+        localDebug += lampsBelow;
         if (debugView == DEBUG_UNDERWATER)
             debugOut = float3(F, copyWeight, 1);
     }
@@ -734,6 +742,9 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 extinction = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
     float3 transmit = exp(-extinction * path);
     float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
+    // M7: light of the local lights scattered towards the camera along the view ray, from the near plane on.
+    float3 lightScatter = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, position.xy);
+    inScatter += lightScatter;
 
     float caustic = 0;
     [branch] if (!surface && !sky)
@@ -760,6 +771,11 @@ VolumeOut UnderwaterVolumePS(float4 position)
         // yellow tint: caustics; white line: meniscus.
         float t = dot(exp(-extinction * path), 1.0 / 3);
         o.InScatter = float4(lerp(float3(0.6, t, surface ? 1 : 0) + caustic * float3(0.5, 0.5, 0), 1, meniscus), 0);
+        o.Transmit = 0;
+    }
+    if (debugView == DEBUG_LOCAL_LIGHTS)
+    {
+        o.InScatter = float4(lightScatter, 0);
         o.Transmit = 0;
     }
     return o;

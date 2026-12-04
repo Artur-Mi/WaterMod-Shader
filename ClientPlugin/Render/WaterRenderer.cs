@@ -395,6 +395,8 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(MainDepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
 
         WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState);
+        // M7: map b10 again; what the surface pass put in a buffer of this size is not reliable any more (PLAN 16.2 (7)).
+        WaterLights.Bind(rc, false);
         rc.Draw(3, 0);
 
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
