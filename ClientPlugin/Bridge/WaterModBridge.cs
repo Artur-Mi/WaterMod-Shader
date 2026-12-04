@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using Sandbox;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Planet;
 using Sandbox.Game.World;
 using Sandbox.ModAPI;
 using VRage;
+using VRage.Game;
 using VRage.Game.Components;
 using VRageMath;
 
@@ -46,6 +48,7 @@ public static class WaterModBridge
     // Reflection (null = unavailable; the features that need it are off)
     private static Type waterComponentType;
     private static FieldInfo waveTimerField;
+    private static FieldInfo radiusField;
     private static FieldInfo settingsField;
     private static MemberInfo volumetricMember;
     private static MemberInfo textureMember;
@@ -121,7 +124,7 @@ public static class WaterModBridge
         ModAssembly = null;
         hasWater = null; getPhysicalData = null; getWaveData = null; getRenderData = null;
         getTideData = null; getTideDirection = null; getClosestSurfacePoint = null;
-        waterComponentType = null; waveTimerField = null; settingsField = null;
+        waterComponentType = null; waveTimerField = null; radiusField = null; settingsField = null;
         volumetricMember = null; textureMember = null; enableFoamMember = null;
         getWaveModifierMethod = null; waveModHeightField = null; waveModScaleField = null;
         loggedOnce.Clear();
@@ -212,6 +215,14 @@ public static class WaterModBridge
                 LogOnce("WaveTimer", "WaterComponent.WaveTimer (double) not found; wave phase unavailable");
             }
 
+            // The API's GetPhysicalData casts the radius to float (mm steps); read the double.
+            radiusField = waterComponentType.GetField("Radius", inst);
+            if (radiusField == null || radiusField.FieldType != typeof(double))
+            {
+                radiusField = null;
+                LogOnce("Radius", "WaterComponent.Radius (double) not found; using the API's float radius");
+            }
+
             settingsField = waterComponentType.GetField("Settings", inst);
             if (settingsField == null)
             {
@@ -242,7 +253,7 @@ public static class WaterModBridge
         if (getWaveModifierMethod == null)
             LogOnce("GetWaveModifier", "WaterUtils.GetWaveModifier not found; weather multipliers fixed at 1");
 
-        Log.Info($"Reflection: WaveTimer {Ok(waveTimerField)}, Volumetric {Ok(volumetricMember)}, Texture {Ok(textureMember)}, " +
+        Log.Info($"Reflection: WaveTimer {Ok(waveTimerField)}, Radius {Ok(radiusField)}, Volumetric {Ok(volumetricMember)}, Texture {Ok(textureMember)}, " +
                  $"EnableFoam {Ok(enableFoamMember)}, GetWaveModifier {Ok(getWaveModifierMethod)} (assembly {asm.GetName().Name})");
     }
 
@@ -296,6 +307,11 @@ public static class WaterModBridge
         var list = new List<WaterSnapshot>();
         Vector3D camera = MyAPIGateway.Session?.Camera?.Position ?? Vector3D.Zero;
 
+        // The mod advances WaveTimer once per simulation tick (WaterComponent.Simulate from
+        // UpdateAfterSimulation); ticks run at 60/s times the local simulation speed.
+        double ticksPerSecond = MySandboxGame.IsPaused ? 0.0
+            : MyEngineConstants.UPDATE_STEPS_PER_SECOND * MathHelper.Clamp(Sandbox.Engine.Physics.MyPhysics.SimulationRatio, 0f, 1.5f);
+
         float heightMul = 1f, scaleMul = 1f;
         if (getWaveModifierMethod != null)
         {
@@ -326,6 +342,7 @@ public static class WaterModBridge
             Vector3D tideDir = getTideDirection?.Invoke(planet) ?? Vector3D.Zero;
 
             double waveTimer = double.NaN;
+            double radius = phys.Item2;
             bool? volumetric = null, foam = null;
             string texture = null;
 
@@ -333,6 +350,8 @@ public static class WaterModBridge
             {
                 if (waveTimerField != null)
                     waveTimer = (double)waveTimerField.GetValue(comp);
+                if (radiusField != null)
+                    radius = (double)radiusField.GetValue(comp);
 
                 object settings = settingsField?.GetValue(comp);
                 if (settings != null)
@@ -345,12 +364,12 @@ public static class WaterModBridge
             }
 
             list.Add(new WaterSnapshot(
-                planet.EntityId, phys.Item1, phys.Item2,
+                planet.EntityId, phys.Item1, radius,
                 wave.Item1, wave.Item2, wave.Item3,
                 tide.Item1, tide.Item2, tideDir,
                 render.Item1, render.Item2, render.Item3,
                 volumetric, texture, foam,
-                waveTimer, now, heightMul, scaleMul));
+                waveTimer, now, ticksPerSecond, heightMul, scaleMul));
         }
 
         return new WaterFrame(list.ToArray(), now);

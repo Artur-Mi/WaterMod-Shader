@@ -1,10 +1,13 @@
-// Shared declarations of the water surface pass (M1).
+// Shared declarations of the water surface pass.
 // Compiled by the game's shader registry: entry points __vertex_shader (vs_5_0) and __pixel_shader (ps_5_0).
 // Slots b8/b9 are above the game's reserved b0-b7, bound straight on the device context.
 #ifndef WATER_COMMON_HLSLI
 #define WATER_COMMON_HLSLI
 
+#include "WaveNoise.hlsli"
+
 #define MAX_INSTANCES 512
+#define INSTANCE_STRIDE 7
 
 cbuffer WaterGlobals : register(b8)
 {
@@ -15,24 +18,36 @@ cbuffer WaterGlobals : register(b8)
     float4 SunDirAmbient;      // xyz direction towards the sun, w ambient factor
     float4 SeaColor;           // rgb sea colour (linear), w unused
     float4 SunColor;           // rgb sun radiance used for N.L shading
+    float4 WaveParams;         // x wave amplitude (WaveHeight * weather), y noise units per unit of direction (Radius * WaveScale * 0.01),
+                               // z noise units per metre (WaveScale * 0.01), w 1 = waves on
 };
 
-// Per patch, 5 float4:
+// Per patch, INSTANCE_STRIDE float4:
 //  [0] xyz cube-space corner (u0,v0) of the patch, w morph start distance
 //  [1] xyz cube-space edge along u (full patch size), w morph end distance
 //  [2] xyz cube-space edge along v, w unused
-//  [3] xyz camera-relative surface point of the patch centre (computed in double on the CPU)
+//  [3] xyz camera-relative point on the sphere (radius only) at the patch centre (double on the CPU)
 //  [4] xyz unit direction of the patch centre
+//  [5] xyz integer noise lattice cell of the patch centre (int bits, read with asint)
+//  [6] xyz noise offset of the patch centre from that cell (0..1)
 cbuffer WaterInstances : register(b9)
 {
-    float4 Instances[MAX_INSTANCES * 5];
+    float4 Instances[MAX_INSTANCES * INSTANCE_STRIDE];
 };
 
 struct WaterVertexOut
 {
     float4 Position : SV_Position;
-    float3 Normal   : TEXCOORD0;
+    float3 Normal   : TEXCOORD0;   // radial up (sphere normal)
     float3 ViewPos  : TEXCOORD1;
+    float3 NoiseOffset : TEXCOORD2; // noise-space offset from NoiseCell
+    nointerpolation int3 NoiseCell : TEXCOORD3;
 };
+
+// Swell height above the radius (noise only; tide added separately).
+float4 SwellNoise(int3 cell, float3 offset)
+{
+    return WaveParams.w > 0 ? WaveNoiseGrad(cell, offset) : float4(0, 0, 0, 0);
+}
 
 #endif

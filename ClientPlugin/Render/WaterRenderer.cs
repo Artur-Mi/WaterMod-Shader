@@ -28,13 +28,14 @@ public static class WaterRenderer
         public Vector4 SunDirAmbient;
         public Vector4 SeaColor;
         public Vector4 SunColor;
+        public Vector4 WaveParams;
     }
 
     private const int GlobalsSlot = 8;
     private const int InstancesSlot = 9;
     private const int InstancesPerDraw = 512; // matches MAX_INSTANCES in WaterCommon.hlsli
     private static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals));
-    private static readonly int InstancesSize = InstancesPerDraw * 5 * 16;
+    private static readonly int InstancesSize = InstancesPerDraw * OceanQuadtree.Stride * 16;
 
     private static readonly OceanQuadtree quadtree = new OceanQuadtree();
 
@@ -111,6 +112,7 @@ public static class WaterRenderer
 
         Vector3D cameraPos = MyRender11.Environment.Matrices.CameraPosition;
         Matrix viewProj = MyRender11.Environment.Matrices.ViewProjectionAt0;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
 
         bool begun = false;
         try
@@ -118,7 +120,11 @@ public static class WaterRenderer
             foreach (var water in planets)
             {
                 var tideDir = water.TideDirection;
-                quadtree.Select(water.Center - cameraPos, water.Radius, tideDir, water.TideHeight, ref viewProj);
+                bool waves = water.HasWaveTimer && water.WaveHeight != 0;
+                double amplitude = waves ? water.WaveHeight * water.WaveHeightMultiplier : 0.0;
+                double timer = waves ? water.WaveTimerAt(now) : 0.0;
+                quadtree.Select(water.Center - cameraPos, water.Radius, tideDir, water.TideHeight,
+                    amplitude, timer, water.WaveScale, ref viewProj);
                 if (quadtree.Count == 0)
                     continue;
 
@@ -129,7 +135,7 @@ public static class WaterRenderer
                     begun = true;
                 }
 
-                WriteGlobals(rc, water, cameraPos, ref viewProj);
+                WriteGlobals(rc, water, cameraPos, ref viewProj, waves, amplitude);
                 DrawInstances(rc);
             }
         }
@@ -174,8 +180,9 @@ public static class WaterRenderer
         // b0 (frame), b4 (cascades) and the samplers the transparent stage set are untouched.
     }
 
-    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj)
+    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, bool waves, double amplitude)
     {
+        double noisePerMetre = water.WaveScale * WaveNoiseMirror.Frequency;
         var light = MyRender11.Environment.Data.EnvironmentLight;
         Vector3 toSun = -light.SunLightDirection;
         Vector3 sun = light.SunColorRaw * light.SunDiffuseFactor / MathHelper.Pi;
@@ -190,6 +197,7 @@ public static class WaterRenderer
             SunDirAmbient = new Vector4(toSun, 0.04f),
             SeaColor = new Vector4(fog, 1f),
             SunColor = new Vector4(sun, 0f),
+            WaveParams = new Vector4((float)amplitude, (float)(water.Radius * noisePerMetre), (float)noisePerMetre, waves ? 1f : 0f),
         };
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
@@ -208,7 +216,7 @@ public static class WaterRenderer
         {
             int count = Math.Min(InstancesPerDraw, quadtree.Count - first);
             var mapping = MyMapping.MapDiscard(rc, cb);
-            mapping.WriteAndPosition(quadtree.Instances, count * 5, first * 5);
+            mapping.WriteAndPosition(quadtree.Instances, count * OceanQuadtree.Stride, first * OceanQuadtree.Stride);
             mapping.Unmap();
             rc.DeviceContext.VertexShader.SetConstantBuffer(InstancesSlot, cb.Buffer);
             rc.DrawInstanced(verticesPerPatch, count, 0, 0);

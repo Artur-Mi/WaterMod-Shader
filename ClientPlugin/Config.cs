@@ -12,6 +12,7 @@ public class Config : INotifyPropertyChanged
 
     private bool enabled = true;
     private bool debugDraw = false;
+    private bool parityProbe = false;
 
     #endregion
 
@@ -33,6 +34,13 @@ public class Config : INotifyPropertyChanged
     {
         get => debugDraw;
         set => SetField(ref debugDraw, value);
+    }
+
+    [Checkbox(description: "Every 5 seconds, log the max error between the GPU wave function (C# mirror) and the mod's own wave height at 64 points around the camera")]
+    public bool ParityProbe
+    {
+        get => parityProbe;
+        set => SetField(ref parityProbe, value);
     }
 
     #endregion

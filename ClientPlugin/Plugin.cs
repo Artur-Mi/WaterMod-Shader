@@ -67,6 +67,7 @@ public class Plugin : IPlugin
             WaterTakeover.Update();
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
+            WaveParityProbe.Update();
         }
         catch (Exception e)
         {
