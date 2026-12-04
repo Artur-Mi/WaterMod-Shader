@@ -146,6 +146,7 @@ public static class WaterRenderer
     /// <summary>Returns false when the atmosphere pass should be skipped (camera fully under water, M6).</summary>
     public static bool Draw(MyRenderContext rc)
     {
+        GlareDimming.Clear(); // set again by DrawInternal when a sea is handled this frame
         if (failed)
             return true;
         try
@@ -219,15 +220,28 @@ public static class WaterRenderer
         }
         LogCameraSide(volumePlanet < 0 ? 1 : cameraStates[volumePlanet].Side);
 
+        int nearest = 0;
+        for (int i = 1; i < planets.Length; i++)
+        {
+            if (Math.Abs(cameraStates[i].Height) < Math.Abs(cameraStates[nearest].Height))
+                nearest = i;
+        }
+
+        // M7 fix: the game's light glare is drawn after the volume pass; dim it by the water between the camera and
+        // each light, with the extinction of the volume pass and the local-light glow (WaterExtinction in the shader).
+        {
+            var water = planets[nearest];
+            Vector3D rel = cameraPos - water.Center;
+            double r = rel.Length();
+            double tide = r > 0 ? Vector3D.Dot(rel / r, water.TideDirection) * water.TideHeight : 0;
+            Vector4 a = WaterAbsorption(SeaColorLinear(water, Config.Current), Config.Current);
+            Vector3 extinction = (new Vector3(a.X, a.Y, a.Z) + new Vector3(a.W)) * MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f);
+            GlareDimming.Set(water.Center, water.Radius + tide, extinction, cameraPos);
+        }
+
         // M7: the frame's lights near the sea, against the sea the camera is closest to.
         if (settings.LocalLights != LocalLightsMode.Off)
         {
-            int nearest = 0;
-            for (int i = 1; i < planets.Length; i++)
-            {
-                if (Math.Abs(cameraStates[i].Height) < Math.Abs(cameraStates[nearest].Height))
-                    nearest = i;
-            }
             var ns = cameraStates[nearest];
             float scatter = settings.LocalLights == LocalLightsMode.Full ? Config.Current.LightScatter : 0f;
             WaterLights.Select(planets[nearest], cameraPos, ref viewProj, (int)Math.Round(settings.LocalLightCount),
@@ -591,13 +605,8 @@ public static class WaterRenderer
         var light = MyRender11.Environment.Data.EnvironmentLight;
         Vector3 toSun = -light.SunLightDirection;
         Vector3 sun = light.SunColorRaw * light.SunDiffuseFactor / MathHelper.Pi;
-        var fog = (Vector3)water.FogColor;
         var config = Config.Current;
-        if (config.OverrideColor)
-        {
-            var c = config.SeaColor.ToVector3();
-            fog = new Vector3((float)Math.Pow(c.X, 2.2), (float)Math.Pow(c.Y, 2.2), (float)Math.Pow(c.Z, 2.2));
-        }
+        var fog = SeaColorLinear(water, config);
 
         var g = new Globals
         {
@@ -635,12 +644,17 @@ public static class WaterRenderer
 
     private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
 
-    /// <summary>
-    /// Absorption and scattering (PLAN 5.7) derived from the planet's sea colour: channels the colour lacks are
-    /// absorbed faster (red first in a blue sea), so shallow water over a bright seabed reads turquoise and
-    /// deep water converges on the sea colour, which is also the in-scattered albedo.
-    /// </summary>
-    private static void WriteWaterOptics(ref Globals g, Vector3 sea, Config config)
+    /// <summary>The sea colour the shaders use, linear: the mod's fog colour, or the user's override.</summary>
+    private static Vector3 SeaColorLinear(WaterSnapshot water, Config config)
+    {
+        if (!config.OverrideColor)
+            return (Vector3)water.FogColor;
+        var c = config.SeaColor.ToVector3();
+        return new Vector3((float)Math.Pow(c.X, 2.2), (float)Math.Pow(c.Y, 2.2), (float)Math.Pow(c.Z, 2.2));
+    }
+
+    /// <summary>Absorption per metre (rgb) and grey out-scattering per metre (w) from the sea colour (PLAN 5.7).</summary>
+    private static Vector4 WaterAbsorption(Vector3 sea, Config config)
     {
         float max = Math.Max(Math.Max(sea.X, sea.Y), Math.Max(sea.Z, 1e-3f));
         Vector3 norm = sea / max;
@@ -649,7 +663,17 @@ public static class WaterRenderer
         Vector3 sigma = (new Vector3(0.04f) + (Vector3.One - norm) * 0.26f) / clarity;
         // w: out-scattering per metre, the same for every channel (M6 underwater only). Without it blue stayed clear for
         // ~100 m and the far seabed showed through as a saturated blue band instead of fading into the water colour.
-        g.Absorption = new Vector4(sigma, 0.06f / clarity);
+        return new Vector4(sigma, 0.06f / clarity);
+    }
+
+    /// <summary>
+    /// Absorption and scattering (PLAN 5.7) derived from the planet's sea colour: channels the colour lacks are
+    /// absorbed faster (red first in a blue sea), so shallow water over a bright seabed reads turquoise and
+    /// deep water converges on the sea colour, which is also the in-scattered albedo.
+    /// </summary>
+    private static void WriteWaterOptics(ref Globals g, Vector3 sea, Config config)
+    {
+        g.Absorption = WaterAbsorption(sea, config);
         // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
         Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
         g.ScatterColor = new Vector4(scatter, 0f);
