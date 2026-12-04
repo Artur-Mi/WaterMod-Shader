@@ -38,6 +38,9 @@ public static class WaterRenderer
         public Vector4 Absorption;
         public Vector4 ScatterColor;
         public Vector4 QualityParams;
+        public Vector4 CameraCell;
+        public Vector4 CameraFrac;
+        public Vector4 UnderwaterParams;
         // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
     }
 
@@ -91,6 +94,7 @@ public static class WaterRenderer
 
     private const int SceneColorSlot = 20;
     private const int SceneDepthSlot = 21;
+    private const int MainDepthSlot = 22;
     private static IBorrowedRtvTexture sceneColorCopy;
     private static IBorrowedDepthStencilTexture sceneDepthCopy;
     private static bool loggedCopySize;
@@ -138,13 +142,15 @@ public static class WaterRenderer
         handled = new WaterSnapshot[0];
     }
 
-    public static void Draw(MyRenderContext rc)
+    /// <summary>Returns false when the atmosphere pass should be skipped (camera fully under water, M6).</summary>
+    public static bool Draw(MyRenderContext rc)
     {
         if (failed)
-            return;
+            return true;
         try
         {
             DrawInternal(rc);
+            return !(volumePending && volumeState.Side == -1);
         }
         catch (Exception e)
         {
@@ -152,6 +158,7 @@ public static class WaterRenderer
             handled = new WaterSnapshot[0];
             failureMessage = "Water Mod Shader: renderer error, the Water Mod's own sea is back. See the game log.";
             Log.Error(e, "Water renderer failed; switched off for this session, the mod's sea is restored");
+            return true;
         }
     }
 
@@ -171,6 +178,13 @@ public static class WaterRenderer
             return; // planets get handed over from the next game tick
         }
 
+        if (volumePending)
+        {
+            // Last frame's volume pass never ran (no atmosphere call): give the copies back.
+            volumePending = false;
+            ReleaseCopies();
+        }
+
         var planets = handled;
         if (planets.Length == 0 || !Config.Current.Enabled)
             return;
@@ -185,18 +199,36 @@ public static class WaterRenderer
         LastSettings = settings;
         OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2f, 6f);
 
+        // Where the camera is against each sea (M6). Any sea the camera is in or near forces the scene copies: the
+        // surface seen from below needs them, and so does the underwater volume pass.
+        if (cameraStates.Length != planets.Length)
+            cameraStates = new CameraState[planets.Length];
+        int volumePlanet = -1;
+        for (int i = 0; i < planets.Length; i++)
+        {
+            var water = planets[i];
+            var st = new CameraState { Waves = water.HasWaveTimer && water.WaveHeight != 0 };
+            st.Amplitude = st.Waves ? water.WaveHeight * water.WaveHeightMultiplier : 0.0;
+            st.Timer = st.Waves ? water.WaveTimerAt(now) : 0.0;
+            MeasureCamera(water, cameraPos, ref st);
+            cameraStates[i] = st;
+            if (st.Side != 1 && volumePlanet < 0)
+                volumePlanet = i;
+        }
+        LogCameraSide(volumePlanet < 0 ? 1 : cameraStates[volumePlanet].Side);
+        bool refraction = settings.Refraction || volumePlanet >= 0;
+        volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
+
         bool begun = false;
         int patches = 0;
         try
         {
-            foreach (var water in planets)
+            for (int i = 0; i < planets.Length; i++)
             {
-                var tideDir = water.TideDirection;
-                bool waves = water.HasWaveTimer && water.WaveHeight != 0;
-                double amplitude = waves ? water.WaveHeight * water.WaveHeightMultiplier : 0.0;
-                double timer = waves ? water.WaveTimerAt(now) : 0.0;
-                quadtree.Select(water.Center - cameraPos, water.Radius, tideDir, water.TideHeight,
-                    amplitude, timer, water.WaveScale, ref viewProj);
+                var water = planets[i];
+                var st = cameraStates[i];
+                quadtree.Select(water.Center - cameraPos, water.Radius, water.TideDirection, water.TideHeight,
+                    st.Amplitude, st.Timer, water.WaveScale, ref viewProj);
                 if (quadtree.Count == 0)
                     continue;
 
@@ -204,13 +236,33 @@ public static class WaterRenderer
                 if (!begun)
                 {
                     GpuTimer.Begin(rc);
-                    Begin(rc, ShaderSet.Variant(settings.Refraction, settings.Preset));
+                    Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
                     begun = true;
                 }
 
-                WriteGlobals(rc, water, cameraPos, ref viewProj, waves, amplitude, timer);
+                WriteGlobals(rc, water, cameraPos, ref viewProj, st);
                 DrawInstances(rc);
             }
+            // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
+            if (volumePending && !begun)
+            {
+                GpuTimer.Begin(rc);
+                Begin(rc, ShaderSet.Variant(true, settings.Preset));
+                begun = true;
+            }
+            if (volumePending)
+            {
+                volumeWater = planets[volumePlanet];
+                volumeState = cameraStates[volumePlanet];
+                volumeCamera = cameraPos;
+                volumeViewProj = viewProj;
+                volumeVariant = ShaderSet.Variant(true, settings.Preset) % ShaderSet.ShadowVariants + ShaderSet.VolumeSet * ShaderSet.ShadowVariants;
+            }
+        }
+        catch
+        {
+            volumePending = false;
+            throw;
         }
         finally
         {
@@ -218,9 +270,167 @@ public static class WaterRenderer
             {
                 End(rc);
                 GpuTimer.End(rc);
+                if (!volumePending)
+                    GpuTimer.Finish(rc);
             }
+            else
+                volumePending = false;
             LastPatchCount = patches;
         }
+    }
+
+    /// <summary>The camera against one sea, worked out in double on the CPU once per frame (M6).</summary>
+    private struct CameraState
+    {
+        public bool Waves;
+        public double Amplitude, Timer;
+        /// <summary>Camera height above the drawn surface at its own position (m; negative = under water).</summary>
+        public double Height;
+        /// <summary>Height above radius + tide at the camera, for the shader's per-pixel test.</summary>
+        public float HeightAboveTide;
+        public Vector3I Cell;
+        public Vector3 Frac;
+        /// <summary>1 every pixel's near-plane point is above the water, -1 all below, 0 test per pixel.</summary>
+        public int Side;
+    }
+
+    private static CameraState[] cameraStates = new CameraState[0];
+
+    // Underwater volume pass (M6), recorded by the prefix, drawn by the postfix after the atmosphere.
+    private static volatile bool volumePending;
+    private static WaterSnapshot volumeWater;
+    private static CameraState volumeState;
+    private static Vector3D volumeCamera;
+    private static Matrix volumeViewProj;
+    private static int volumeVariant;
+    private static IBlendState volumeBlend;
+
+    /// <summary>
+    /// Underwater volume pass (M6), from the postfix on MyAtmosphereRenderer.RenderGBuffer: right after the atmosphere,
+    /// so the haze it added over underwater paths is attenuated with everything else, and before clouds and particles
+    /// (the mod's bubbles and god rays are billboards drawn later, so the volume does not dim them twice).
+    /// </summary>
+    public static void DrawVolume(MyRenderContext rc)
+    {
+        if (!volumePending)
+            return;
+        volumePending = false;
+        if (failed)
+        {
+            ReleaseCopies();
+            return;
+        }
+        try
+        {
+            GpuTimer.VolumeBegin(rc);
+            DrawVolumeInternal(rc);
+            GpuTimer.VolumeEnd(rc);
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            handled = new WaterSnapshot[0];
+            failureMessage = "Water Mod Shader: renderer error, the Water Mod's own sea is back. See the game log.";
+            Log.Error(e, "Underwater pass failed; renderer switched off for this session, the mod's sea is restored");
+        }
+        finally
+        {
+            GpuTimer.Finish(rc);
+            ReleaseCopies();
+        }
+    }
+
+    private static void DrawVolumeInternal(MyRenderContext rc)
+    {
+        if (sceneColorCopy == null || sceneDepthCopy == null)
+            return;
+        if (volumeBlend == null)
+        {
+            // LBuffer = LBuffer * Transmit (second output) + InScatter (first output); alpha untouched.
+            var desc = default(SharpDX.Direct3D11.BlendStateDescription);
+            desc.RenderTarget[0].IsBlendEnabled = true;
+            desc.RenderTarget[0].RenderTargetWriteMask = SharpDX.Direct3D11.ColorWriteMaskFlags.Red | SharpDX.Direct3D11.ColorWriteMaskFlags.Green | SharpDX.Direct3D11.ColorWriteMaskFlags.Blue;
+            desc.RenderTarget[0].BlendOperation = SharpDX.Direct3D11.BlendOperation.Add;
+            desc.RenderTarget[0].SourceBlend = SharpDX.Direct3D11.BlendOption.One;
+            desc.RenderTarget[0].DestinationBlend = SharpDX.Direct3D11.BlendOption.SecondarySourceColor;
+            desc.RenderTarget[0].AlphaBlendOperation = SharpDX.Direct3D11.BlendOperation.Add;
+            desc.RenderTarget[0].SourceAlphaBlend = SharpDX.Direct3D11.BlendOption.Zero;
+            desc.RenderTarget[0].DestinationAlphaBlend = SharpDX.Direct3D11.BlendOption.One;
+            volumeBlend = MyManagers.BlendStates.CreateResource("WaterUnderwaterVolume", ref desc);
+        }
+
+        int shadowVariant = volumeVariant % ShaderSet.ShadowVariants;
+        rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
+        rc.VertexShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
+        rc.SetScreenViewport();
+        rc.SetRtv(MyGBuffer.Main.LBuffer);
+        rc.SetDepthStencilState(MyDepthStencilStateManager.IgnoreDepthStencil);
+        rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
+        rc.SetBlendState(volumeBlend);
+        rc.SetInputLayout(null);
+        rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
+        rc.PixelShader.Set(ShaderSet.PixelShaders[volumeVariant]);
+        BindLighting(rc, shadowVariant);
+        rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
+        rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+        rc.PixelShader.SetSrv(MainDepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
+
+        WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState);
+        rc.Draw(3, 0);
+
+        rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
+        rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
+        rc.PixelShader.SetSrv(MainDepthSlot, null);
+        UnbindCommon(rc);
+    }
+
+    private static void ReleaseCopies()
+    {
+        sceneColorCopy?.Release();
+        sceneColorCopy = null;
+        sceneDepthCopy?.Release();
+        sceneDepthCopy = null;
+    }
+
+    /// <summary>
+    /// Camera height against the drawn surface (swell + tide, same function as the vertex shader) and the lattice split
+    /// at the camera for the shader's per-pixel near-plane test. Every pixel's near-plane point lies within a few near
+    /// distances of the camera, so outside a small band the whole frame is on one side and the test is skipped.
+    /// </summary>
+    private static void MeasureCamera(WaterSnapshot water, Vector3D cameraPos, ref CameraState st)
+    {
+        Vector3D rel = cameraPos - water.Center;
+        double r = rel.Length();
+        Vector3D dir = r > 0 ? rel / r : Vector3D.Up;
+        double tide = Vector3D.Dot(dir, water.TideDirection) * water.TideHeight;
+        double swell = 0;
+        if (st.Waves)
+        {
+            WaveNoiseMirror.Split(dir, water.Radius, st.Timer, water.WaveScale, out st.Cell, out st.Frac);
+            swell = WaveNoiseMirror.NoiseGrad(st.Cell, st.Frac).W * st.Amplitude;
+        }
+        st.HeightAboveTide = (float)(r - water.Radius - tide);
+        st.Height = r - (water.Radius + tide + swell);
+        double margin = Math.Max(0.5, NearClip() * 8);
+        st.Side = st.Height > margin ? 1 : st.Height < -margin ? -1 : 0;
+    }
+
+    private static float NearClip() => Math.Max(MyRender11.Environment.Matrices.NearClipping, 0.001f);
+
+    private static int lastSide = 1;
+
+    private static void LogCameraSide(int side)
+    {
+        if (side == lastSide)
+            return;
+        lastSide = side;
+        Log.Info(side switch
+        {
+            1 => "Camera above the water",
+            -1 => "Camera under the water",
+            _ => "Camera at the waterline (above/below decided per pixel)",
+        });
     }
 
     private static void AdvanceDetailTime(long now, double ticksPerSecond)
@@ -270,7 +480,17 @@ public static class WaterRenderer
         rc.VertexShader.Set(ShaderSet.VertexShader);
         rc.PixelShader.Set(ShaderSet.PixelShaders[variant]);
 
-        // The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.
+        BindLighting(rc, shadowVariant);
+        if (refraction)
+        {
+            rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
+            rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+        }
+    }
+
+    /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
+    private static void BindLighting(MyRenderContext rc, int shadowVariant)
+    {
         rc.PixelShader.SetConstantBuffer(0, MyCommon.FrameConstants);
         rc.PixelShader.SetSamplers(0, MySamplerStateManager.StandardSamplers);
         rc.PixelShader.SetSrv(10, MyManagers.Textures.GetTempTexture(MyRender11.Environment.Data.Skybox,
@@ -284,11 +504,6 @@ public static class WaterRenderer
             rc.PixelShader.SetSampler(15, MySamplerStateManager.Shadowmap);
             rc.PixelShader.SetSrv(16, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
         }
-        if (refraction)
-        {
-            rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
-            rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
-        }
     }
 
     private static void End(MyRenderContext rc)
@@ -297,6 +512,14 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
         rc.DeviceContext.VertexShader.SetConstantBuffer(InstancesSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
+        UnbindCommon(rc);
+        // With an underwater volume pass to come, the copies stay borrowed until it ran.
+        if (!volumePending)
+            ReleaseCopies();
+    }
+
+    private static void UnbindCommon(MyRenderContext rc)
+    {
         rc.SetDepthStencilState(null);
         rc.SetRasterizerState(null);
         rc.SetBlendState(null);
@@ -309,17 +532,15 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(17, null);
         rc.PixelShader.SetSrv(SceneColorSlot, null);
         rc.PixelShader.SetSrv(SceneDepthSlot, null);
-        sceneColorCopy?.Release();
-        sceneColorCopy = null;
-        sceneDepthCopy?.Release();
-        sceneDepthCopy = null;
         // The transparent stage expects the previous frame's cascades at b4 on every stage.
         rc.AllShaderStages.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBufferOld);
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
     }
 
-    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, bool waves, double amplitude, double timer)
+    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st)
     {
+        bool waves = st.Waves;
+        double amplitude = st.Amplitude;
         double noisePerMetre = water.WaveScale * WaveNoiseMirror.Frequency;
         var light = MyRender11.Environment.Data.EnvironmentLight;
         Vector3 toSun = -light.SunLightDirection;
@@ -337,7 +558,10 @@ public static class WaterRenderer
             ViewProj = Matrix.Transpose(viewProj),
             PlanetCenterRadius = new Vector4((Vector3)(water.Center - cameraPos), (float)water.Radius),
             TideDirHeight = new Vector4((Vector3)water.TideDirection, water.TideHeight),
-            GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, CameraAboveWater(water, cameraPos, waves, amplitude, timer) ? 1f : 0f, 0f),
+            GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, 0f, 0f),
+            CameraCell = new Vector4(IntBits(st.Cell.X), IntBits(st.Cell.Y), IntBits(st.Cell.Z), st.HeightAboveTide),
+            CameraFrac = new Vector4(st.Frac, NearClip()),
+            UnderwaterParams = new Vector4(st.Side, 0.55f, volumePending ? 1f : 0f, 0f),
             SunDirAmbient = new Vector4(toSun, 0.04f),
             SeaColor = new Vector4(fog, 1f),
             SunColor = new Vector4(sun, 0f),
@@ -363,34 +587,7 @@ public static class WaterRenderer
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
     }
 
-    /// <summary>
-    /// Whether the camera is above the drawn surface at its own position (swell + tide, same function as the
-    /// vertex shader). One answer for the whole frame: a per-pixel test against the local surface tilt flipped
-    /// distant pixels to the "from below" look whenever a crest passed near a low camera (M5 fix).
-    /// </summary>
-    private static bool CameraAboveWater(WaterSnapshot water, Vector3D cameraPos, bool waves, double amplitude, double timer)
-    {
-        Vector3D rel = cameraPos - water.Center;
-        double r = rel.Length();
-        if (r <= 0)
-            return false;
-        Vector3D dir = rel / r;
-        double surface = water.Radius + Vector3D.Dot(dir, water.TideDirection) * water.TideHeight;
-        if (waves)
-        {
-            WaveNoiseMirror.Split(dir, water.Radius, timer, water.WaveScale, out Vector3I cell, out Vector3 offset);
-            surface += WaveNoiseMirror.NoiseGrad(cell, offset).W * amplitude;
-        }
-        bool above = r >= surface;
-        if (above != lastCameraAbove)
-        {
-            lastCameraAbove = above;
-            Log.Info($"Camera {(above ? "above" : "below")} the water surface ({r - surface:F2} m)");
-        }
-        return above;
-    }
-
-    private static bool lastCameraAbove = true;
+    private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
 
     /// <summary>
     /// Absorption and scattering (PLAN 5.7) derived from the planet's sea colour: channels the colour lacks are
@@ -404,10 +601,13 @@ public static class WaterRenderer
         float clarity = Math.Max(config.Clarity, 0.05f);
         // Per metre at Clarity 1: ~0.30 for a missing channel, 0.04 for the dominant one.
         Vector3 sigma = (new Vector3(0.04f) + (Vector3.One - norm) * 0.26f) / clarity;
-        g.Absorption = new Vector4(sigma, 0f);
+        // w: out-scattering per metre, the same for every channel (M6 underwater only). Without it blue stayed clear for
+        // ~100 m and the far seabed showed through as a saturated blue band instead of fading into the water colour.
+        g.Absorption = new Vector4(sigma, 0.06f / clarity);
         // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
         Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
-        g.ScatterColor = new Vector4(scatter, 0f);
+        // w: brightness of the water body seen from inside (M6), relative to the M4 scatter colour seen through the surface.
+        g.ScatterColor = new Vector4(scatter, 3f);
         // x refraction shift (metres of displacement per unit of surface slope), y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
         g.WaterParams = new Vector4(0.5f, 0.6f, 0.45f, frameSettings.Caustics ? 1f : 0f);
     }

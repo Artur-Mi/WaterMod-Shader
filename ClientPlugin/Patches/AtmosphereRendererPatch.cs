@@ -1,4 +1,4 @@
-using ClientPlugin.Render;
+﻿using ClientPlugin.Render;
 using HarmonyLib;
 using VRage.Render11.RenderContext;
 using VRageRender;
@@ -13,10 +13,17 @@ namespace ClientPlugin.Patches;
 [HarmonyPatch(typeof(MyAtmosphereRenderer), nameof(MyAtmosphereRenderer.RenderGBuffer))]
 public static class AtmosphereRendererPatch
 {
-    public static void Prefix(MyRenderContext rc)
+    public static bool Prefix(MyRenderContext rc)
     {
-        // Never throws; switches itself off on the first error.
-        WaterRenderer.Draw(rc);
+        // Never throws; switches itself off on the first error. Returns false (skip the atmosphere and clouds) when every
+        // pixel is under water: air haze does not belong on underwater paths (M6).
+        return WaterRenderer.Draw(rc);
+    }
+
+    /// <summary>Right after the atmosphere: the underwater volume pass (M6), when the prefix recorded one.</summary>
+    public static void Postfix(MyRenderContext rc)
+    {
+        WaterRenderer.DrawVolume(rc);
     }
 }
 

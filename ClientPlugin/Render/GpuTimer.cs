@@ -21,7 +21,8 @@ public static class GpuTimer
 
     private sealed class Slot
     {
-        public Query Disjoint, Start, End;
+        public Query Disjoint, Start, End, VolumeStart, VolumeEnd;
+        public bool HasVolume;
         public volatile int State; // 0 free, 1 recorded (not yet executed), 2 submitted
         public int Width, Height;
     }
@@ -34,6 +35,8 @@ public static class GpuTimer
     // Rolling statistics, render thread only.
     private static double sum, max;
     private static int count, disjointFrames;
+    private static double volumeSum, volumeMax;
+    private static int volumeCount;
     private static long windowStart;
     private static int lastWidth, lastHeight;
 
@@ -56,6 +59,8 @@ public static class GpuTimer
                     Disjoint = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }),
                     Start = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                     End = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                    VolumeStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                    VolumeEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                 };
             }
             if (slot.State != 0)
@@ -64,6 +69,7 @@ public static class GpuTimer
             var size = MyRender11.ResolutionI;
             slot.Width = size.X;
             slot.Height = size.Y;
+            slot.HasVolume = false;
             rc.Begin(slot.Disjoint);
             rc.End(slot.Start);
             recording = slot;
@@ -75,13 +81,39 @@ public static class GpuTimer
         }
     }
 
+    /// <summary>End of the sea surface pass. The bracket stays open for the underwater pass until <see cref="Finish"/>.</summary>
     public static void End(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.End);
+    }
+
+    /// <summary>Underwater volume pass (M6), timed on its own inside the same disjoint bracket.</summary>
+    public static void VolumeBegin(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.VolumeStart);
+    }
+
+    public static void VolumeEnd(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.VolumeEnd);
+        slot.HasVolume = true;
+    }
+
+    public static void Finish(MyRenderContext rc)
     {
         var slot = recording;
         recording = null;
         if (slot == null)
             return;
-        rc.End(slot.End);
         rc.End(slot.Disjoint);
         slot.State = 1;
     }
@@ -117,6 +149,18 @@ public static class GpuTimer
                 double ms = (t1 - t0) * 1000.0 / d.Frequency;
                 if (ms < 0 || ms > 1000)
                     continue;
+                if (slot.HasVolume &&
+                    rc.GetData(slot.VolumeStart, AsynchronousFlags.DoNotFlush, out long v0) &&
+                    rc.GetData(slot.VolumeEnd, AsynchronousFlags.DoNotFlush, out long v1))
+                {
+                    double vms = (v1 - v0) * 1000.0 / d.Frequency;
+                    if (vms >= 0 && vms < 1000)
+                    {
+                        volumeSum += vms;
+                        volumeMax = Math.Max(volumeMax, vms);
+                        volumeCount++;
+                    }
+                }
                 sum += ms;
                 max = Math.Max(max, ms);
                 count++;
@@ -153,6 +197,8 @@ public static class GpuTimer
         {
             sum = max = 0;
             count = disjointFrames = 0;
+            volumeSum = volumeMax = 0;
+            volumeCount = 0;
             return;
         }
         double avg = sum / count;
@@ -162,7 +208,10 @@ public static class GpuTimer
         string verdict = budget > 0 ? (avg * scale <= budget ? $"within the {budget:F1} ms budget" : $"OVER the {budget:F1} ms budget") : "no budget (Custom)";
         Log.Info($"GPU WaterSurface: avg {avg:F3} ms, max {max:F3} ms over {count} frames at {lastWidth}x{lastHeight}; " +
                  $"x{scale:F2} to 1440p = {avg * scale:F3} ms, {verdict}. {(sweepStep != null ? "Sweep step " : "Preset ")}{settings}, " +
-                 $"patches {WaterRenderer.LastPatchCount}, disjoint {disjointFrames}");
+                 $"patches {WaterRenderer.LastPatchCount}, disjoint {disjointFrames}" +
+                 (volumeCount > 0 ? $"; underwater volume pass avg {volumeSum / volumeCount:F3} ms, max {volumeMax:F3} ms over {volumeCount} frames, x{scale:F2} = {volumeSum / volumeCount * scale:F3} ms" : "; no underwater volume pass"));
+        volumeSum = volumeMax = 0;
+        volumeCount = 0;
         LastAverageMs = (float)avg;
         sum = max = 0;
         count = disjointFrames = 0;

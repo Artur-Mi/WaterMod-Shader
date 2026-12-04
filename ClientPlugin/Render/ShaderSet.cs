@@ -18,17 +18,22 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterVS.hlsl", "WaterPS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl" };
 
     private static readonly Regex IncludeRegex = new Regex(
         @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",
         RegexOptions.Compiled);
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
-    /// <summary>Pixel shader per shadow permutation, indexed by <see cref="ShadowVariant"/>.</summary>
-    /// <summary>Pixel shader per permutation: shadow variant, plus <see cref="ShadowVariants"/> for the refraction (scene copy) set.</summary>
-    public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 2));
+    /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>
+    public static MyVertexShaders.Id VolumeVertexShader = MyVertexShaders.Id.NULL;
+    /// <summary>
+    /// Pixel shader per permutation: shadow variant + <see cref="ShadowVariants"/> × set, where set 0 is the opaque sea,
+    /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6).
+    /// </summary>
+    public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 3));
     public const int ShadowVariants = 4;
+    public const int VolumeSet = 2;
 
     /// <summary>
     /// Low and Medium cap the shadow filter at the game's LOW gather (8 PCF taps), High at NORMAL (12 taps): the moving sea hides the
@@ -98,18 +103,22 @@ public static class ShaderSet
         string psFlat = Path.Combine(flatDir, "WaterPS.flat.hlsl");
         Flatten(Path.Combine(sourceDir, "WaterVS.hlsl"), vsFlat);
         Flatten(Path.Combine(sourceDir, "WaterPS.hlsl"), psFlat);
+        string volumeVsFlat = Path.Combine(flatDir, "UnderwaterVS.flat.hlsl");
+        Flatten(Path.Combine(sourceDir, "UnderwaterVS.hlsl"), volumeVsFlat);
 
         VertexShader = MyVertexShaders.Create(vsFlat);
-        ok = VertexShader != MyVertexShaders.Id.NULL;
+        VolumeVertexShader = MyVertexShaders.Create(volumeVsFlat);
+        ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL;
         for (int i = 0; i < PixelShaders.Length; i++)
         {
             var macros = PixelMacros[i % ShadowVariants];
-            if (i >= ShadowVariants)
+            int set = i / ShadowVariants;
+            if (set >= 1)
             {
-                var withRefraction = new ShaderMacro[macros.Length + 1];
-                macros.CopyTo(withRefraction, 0);
-                withRefraction[macros.Length] = new ShaderMacro("WATER_REFRACTION", null);
-                macros = withRefraction;
+                var extended = new List<ShaderMacro>(macros) { new ShaderMacro("WATER_REFRACTION", null) };
+                if (set == VolumeSet)
+                    extended.Add(new ShaderMacro("WATER_VOLUME", null));
+                macros = extended.ToArray();
             }
             PixelShaders[i] = MyPixelShaders.Create(psFlat, macros);
             ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;

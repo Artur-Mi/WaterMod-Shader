@@ -46,6 +46,24 @@ public static class WaterTakeover
         WaterRenderer.ResetForSession();
     }
 
+    /// <summary>
+    /// The camera is in (or just above) a sea the plugin draws: the mod's underwater overrides, if set, belong to it (M6).
+    /// Generous margin: above the water the mod clears its overrides anyway.
+    /// </summary>
+    private static bool CameraInHandledSea(WaterSnapshot[] handled)
+    {
+        var camera = Sandbox.Game.World.MySector.MainCamera;
+        if (camera == null || handled.Length == 0)
+            return false;
+        foreach (var w in handled)
+        {
+            double r = (camera.Position - w.Center).Length();
+            if (r < w.Radius + Math.Abs(w.TideHeight) + Math.Abs(w.WaveHeight * w.WaveHeightMultiplier) + 200)
+                return true;
+        }
+        return false;
+    }
+
     public static bool IsCandidate(WaterSnapshot w) =>
         w.Volumetric == false && w.Texture != null && WaterTextures.Contains(w.Texture);
 
@@ -83,6 +101,7 @@ public static class WaterTakeover
         // The order matters for a clean hand-over: hide the mod's sea and start drawing together.
         ModSurfaceSuppression.SetHandled(handled);
         WaterRenderer.PublishHandled(handled);
+        Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
 
         string state = $"{reason}; handled {handled.Length} of {WaterModBridge.Current.Waters.Count} water planet(s)" +
                        (handled.Length > 0 ? " [" + string.Join(", ", handled.Select(h => h.PlanetId + " " + h.Texture)) + "]" : "");

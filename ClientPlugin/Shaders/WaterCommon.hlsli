@@ -31,6 +31,10 @@ cbuffer WaterGlobals : register(b8)
     float4 ScatterColor;       // rgb in-scattered albedo of the water body
     // M5 (pixel shader only)
     float4 QualityParams;      // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
+    // M6 (underwater)
+    float4 CameraCell;         // xyz swell noise lattice cell at the camera's direction (int bits), w camera height above radius + tide (m)
+    float4 CameraFrac;         // xyz swell noise offset of the camera from that cell, w near clip distance (m)
+    float4 UnderwaterParams;   // x camera side (1 all above, -1 all below, 0 test per pixel), y meniscus darkening, z volume pass on, w unused
     float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre
@@ -67,6 +71,19 @@ struct WaterVertexOut
 float4 SwellNoise(int3 cell, float3 offset)
 {
     return WaveParams.w > 0 ? WaveNoiseGrad(cell, offset) : float4(0, 0, 0, 0);
+}
+
+// M6: depth below the water surface (m; > 0 = under water) of a point d metres from the camera (camera-relative
+// world). Used for each pixel's near-plane point, so a camera at the waterline splits the screen per pixel instead
+// of flipping the whole frame. The swell is evaluated with a lattice split done in double at the camera on the CPU.
+float DepthBelowSurfaceNearCamera(float3 d)
+{
+    float3 upC = -normalize(PlanetCenterRadius.xyz);
+    float along = dot(upC, d);
+    float height = CameraCell.w + along;
+    float3 tangent = d - upC * along;
+    float swell = SwellNoise(asint(CameraCell.xyz), CameraFrac.xyz + tangent * WaveParams.z).w * WaveParams.x;
+    return swell - height;
 }
 
 #endif

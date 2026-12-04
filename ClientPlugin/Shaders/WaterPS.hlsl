@@ -21,11 +21,16 @@
 #define DEBUG_REFRACTION 7
 #define DEBUG_CAUSTICS 8
 #define DEBUG_REFLECTIONS 9
+#define DEBUG_UNDERWATER 10
 
 #ifdef WATER_REFRACTION
 // Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
 Texture2D<float4> SceneColor : register(t20);
 Texture2D<float> SceneDepth : register(t21);
+#ifdef WATER_VOLUME
+// The main depth after the sea was drawn (M6 volume pass): the first thing each view ray meets, sea surface included.
+Texture2D<float> MainDepth : register(t22);
+#endif
 
 #define SKY_THICKNESS 10000.0
 
@@ -154,6 +159,33 @@ float SunShadow(float3 worldPosition, uint2 pixel)
 #endif
 }
 
+#define WATER_IOR 1.33
+
+// Unpolarised Fresnel reflectance for light leaving the water into the air (M6); 1 beyond the critical angle.
+float FresnelWaterToAir(float cosI)
+{
+    float sinT2 = WATER_IOR * WATER_IOR * (1 - cosI * cosI);
+    if (sinT2 >= 1)
+        return 1;
+    float cosT = sqrt(1 - sinT2);
+    float rs = (WATER_IOR * cosI - cosT) / (WATER_IOR * cosI + cosT);
+    float rp = (WATER_IOR * cosT - cosI) / (WATER_IOR * cosT + cosI);
+    return saturate(0.5 * (rs * rs + rp * rp));
+}
+
+// Light the water body scatters towards the eye along a ray under water (M6). The light from above at depth z is
+// E0 * exp(-K z) (K = absorption), so the radiance of an endless water body there is S * E0 * exp(-K z); along the ray
+// it fades with the extinction sigma (absorption + out-scattering) and the depth changes as z(t) = z0 - mu * t
+// (mu = cosine of the ray to the up direction). Integrated exactly, so rays slightly above and slightly below the
+// horizontal meet in the same colour, and the surface seen from below (its reflected ray) uses the same law.
+float3 WaterInScatter(float3 E0, float z0, float mu, float len)
+{
+    float3 K = Absorption.rgb;
+    float3 sigma = Absorption.rgb + Absorption.w;
+    float3 k = sigma - K * mu; // > 0: sigma > K and |mu| <= 1
+    return ScatterColor.rgb * ScatterColor.w * E0 * exp(-K * max(z0, 0)) * sigma * (1 - exp(-k * len)) / k;
+}
+
 float ChopSlopeAmp(uint i)
 {
     return ChopSlope[i / 4][i % 4];
@@ -258,10 +290,14 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float3 V = -P / max(dist, 1e-4);
     float3 up = normalize(input.Normal);
 
-    // Decided once per frame on the CPU from the surface height at the camera (M5 fix).
-    bool above = GridParams.z > 0.5;
     uint debugView = (uint)DetailParams.z;
     uint2 pixel = (uint2)input.Position.xy;
+    // Seen from above or below, per pixel (M6): whether this pixel's near-plane point is under the water. With the
+    // camera at the waterline the screen splits cleanly; a passing crest wets only part of it. The CPU says when
+    // the whole frame is on one side, which skips the test.
+    bool above = UnderwaterParams.x > 0.5;
+    [branch] if (abs(UnderwaterParams.x) < 0.5)
+        above = DepthBelowSurfaceNearCamera(view_to_world(compute_screen_ray(input.Position.xy / frame_.Screen.resolution)) * CameraFrac.w) <= 0;
     float depth = -world_to_view(P).z; // linear view depth, as compute_depth()
 
     // Thickness: water along the view ray, from the surface to the scene behind it.
@@ -503,6 +539,60 @@ float4 WaterSurfacePS(WaterVertexOut input)
         else if (debugView == DEBUG_REFLECTIONS)
             debugOut = QualityParams.x > 0 ? float3(ssr.a, ssr.a > 0 ? 0.25 : 0, ssr.a > 0 ? 0 : 0.35) : float3(0.3, 0, 0.3);
     }
+    else if (!above && debugView != DEBUG_LIGHTING)
+    {
+        // The surface seen from below (M6). n and up point down, into the water and towards the camera.
+        float3 upAir = -up;
+        // Seen from below, refraction near the critical angle magnifies every tilt of the surface: the window's edge
+        // breaks up and wobbles with the waves, and patches outside it let light through. Tilt the normal more than
+        // from above so the window is alive, not a clean circle.
+        float3 nb = -normalize(upAir - tangentGrad * 2.5);
+        float cosI = saturate(dot(nb, V));
+        float3 T = refract(-V, nb, WATER_IOR);   // into the air; zero beyond the critical angle (~48.6 deg): Snell's window
+        bool tir = dot(T, T) < 1e-6;
+        // Rough water spreads the window's edge: average the Fresnel term over the spread of surface tilts in the pixel.
+        float spread = min(0.06 + 2 * sqrt(variance), 0.25);
+        float F = (FresnelWaterToAir(saturate(cosI - spread)) + FresnelWaterToAir(cosI) + FresnelWaterToAir(saturate(cosI + spread))) / 3;
+        // Just outside the window, the light that still gets through comes from the horizon, along the surface.
+        if (tir)
+            T = normalize(-V + cosI * nb + upAir * 0.02);
+        float3 toSun = -frame_.Light.directionalLightVec;
+        float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
+        // Outside the window (and the Fresnel part inside it) the surface mirrors the water body below: the M4
+        // in-scattered sea colour, lit by the sun through the surface and the sky.
+        float3 bodyLight = sunLight * saturate(dot(toSun, upAir)) / M_PI
+            + AmbientDiffuse(1, upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        // The reflected ray runs down into an endless water body from depth 0.
+        float3 R = reflect(-V, nb);
+        float3 waterBody = WaterInScatter(bodyLight, 0, min(dot(R, upAir), 0), 1e4);
+        float3 through = 0;
+        float copyWeight = 0;
+        [branch] if (F < 0.999)
+        {
+            // Inside the window: the world above the water along the refracted ray. The sky comes from the game's
+            // sky probes (the scene copy is taken before the atmosphere, so its sky is not the final one); the shore
+            // and anything else above the water from the scene copy, where the ray lands on screen.
+            float3 airView = SampleIBL(float3(-T.x, T.y, T.z), frame_.Light.SkipIBLevels, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
+            float projDepth;
+            float2 uvT = ProjectToUv(P + T * 60, projDepth);
+            [branch] if (projDepth > 0 && all(uvT > 0) && all(uvT < 1))
+            {
+                float vd;
+                float3 qs;
+                float below = SceneVerticalDepth(uvT, P, upAir, vd, qs);
+                float2 edge = saturate(min(uvT, 1 - uvT) / 0.05);
+                copyWeight = (below < -0.05 && vd < 1e6) ? edge.x * edge.y : 0;
+                airView = lerp(airView, SceneColor.SampleLevel(LinearSampler, CopyUv(uvT), 0).rgb, copyWeight);
+            }
+            // The sun seen through the surface: a lobe around the refracted ray, as sharp as the surface is smooth.
+            float spec = clamp(2 / max(variance, 1e-6) - 2, 4, 4000);
+            float sunLobe = pow(saturate(dot(T, toSun)), spec) * (spec + 2) / (2 * M_PI);
+            through = airView + sunLight * sunLobe;
+        }
+        shaded = through * (1 - F) + waterBody * F;
+        if (debugView == DEBUG_UNDERWATER)
+            debugOut = float3(F, copyWeight, 1);
+    }
     else
 #endif
     {
@@ -521,12 +611,12 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float steep = length(tangentGrad);
     float foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
     foam *= saturate(0.45 + 0.9 * rippleBreakup);
-    foam *= DetailParams.y * saturate(seaState - 0.3) * calm;
+    foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
     foam = saturate(foam);
 
     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
     // looking towards a low sun, on high and steep crests; lit by sun x shadow, tinted by the sea colour.
-    [branch] if (QualityParams.z > 0 && debugView != DEBUG_LIGHTING)
+    [branch] if (above && QualityParams.z > 0 && debugView != DEBUG_LIGHTING)
     {
         float3 toSunG = -frame_.Light.directionalLightVec;
         float back = saturate(dot(-V, toSunG));
@@ -553,7 +643,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
 
     if (debugOut.x >= 0)
         return float4(debugOut, 1);
-    if (debugView >= DEBUG_THICKNESS)
+    if (debugView >= DEBUG_THICKNESS && debugView != DEBUG_UNDERWATER)
         return float4(0.3, 0, 0.3, 1); // view needs Refraction (and the camera above the water)
     if (debugView == DEBUG_SHADOW)
         return float4(shadow.xxx, 1);
@@ -567,7 +657,102 @@ float4 WaterSurfacePS(WaterVertexOut input)
     return float4(lerp(sceneBehind, Fog(shaded, depth), edgeWeight), 1);
 }
 
+#ifdef WATER_VOLUME
+// Underwater volume pass (M6): a full-screen pass right after the atmosphere. For every pixel whose near-plane point
+// is under the water: absorption and in-scattering over the water along the view ray, from the camera to what the
+// ray meets first (the seabed, an object, or the sea surface from below, which the surface pass already shaded).
+// Underwater scene points also lose the light on its way down from the surface and get caustics. Output with
+// dual-source blending: LBuffer = LBuffer * Transmit + InScatter.
+struct VolumeOut
+{
+    float4 InScatter : SV_Target0;
+    float4 Transmit : SV_Target1;
+};
+
+VolumeOut UnderwaterVolumePS(float4 position)
+{
+    VolumeOut o;
+    o.InScatter = 0;
+    o.Transmit = 1;
+    uint2 pixel = (uint2)position.xy;
+    float2 uv = position.xy / frame_.Screen.resolution;
+    uint debugView = (uint)DetailParams.z;
+    float3 ray = view_to_world(compute_screen_ray(uv)); // camera-relative, per metre of view depth
+    float s = DepthBelowSurfaceNearCamera(ray * CameraFrac.w);
+    // The meniscus: a thin dark line where the waterline crosses the near plane, about two pixels wide.
+    float meniscus = (1 - saturate(abs(s) / max(fwidth(s) * 1.2, 1e-6))) * UnderwaterParams.y;
+    if (s <= 0)
+    {
+        o.Transmit = 1 - meniscus;
+        if (debugView == DEBUG_UNDERWATER)
+        {
+            o.InScatter = float4(meniscus, meniscus, meniscus, 0);
+            o.Transmit = 1 - meniscus;
+        }
+        return o;
+    }
+
+    float hw = MainDepth.Load(int3(pixel, 0));
+    bool sky = hw <= 0;
+    float viewDepth = SceneViewDepth(hw);
+    float sceneDepth = SceneViewDepth(SceneDepth.Load(int3(pixel, 0)));
+    // The sea surface was drawn in front of the scene copy's depth there.
+    bool surface = !sky && sceneDepth - viewDepth > 0.01 + viewDepth * 1e-3;
+    float3 q = ray * min(viewDepth, 1e5);
+    float rayLen = length(ray);
+    float path = max(sky ? SKY_THICKNESS : (viewDepth - CameraFrac.w) * rayLen, 0);
+
+    float3 upC = -normalize(PlanetCenterRadius.xyz);
+    float3 toSun = -frame_.Light.directionalLightVec;
+    float sunUp = saturate(dot(toSun, upC));
+    // Depth below the surface at the camera and at the point (flat over the distances that stay visible).
+    float zCam = s;
+    float zPoint = max(zCam - dot(upC, q), 0);
+
+    float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor;
+    float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, upC, 1) * frame_.Light.ambientDiffuseFactor;
+    // Extinction along the view ray: absorption plus out-scattering (grey), so everything fades into the water colour.
+    float3 extinction = Absorption.rgb + Absorption.w;
+    float3 transmit = exp(-extinction * path);
+    float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
+
+    float caustic = 0;
+    [branch] if (!surface && !sky)
+    {
+        // The scene was lit by the full sun and sky: take off what the water above it absorbs on the way down.
+        transmit *= exp(-Absorption.rgb * zPoint);
+        // Caustics on the sunlit seabed (M4 pattern), only where the seabed's own shadow lookup sees the sun.
+        float minSigma = min(extinction.r, min(extinction.g, extinction.b));
+        [branch] if (WaterParams.w > 0 && sunUp > 0.05 && path < 300 && minSigma * (path + zPoint) < 4.6)
+        {
+            float3 entry = q + toSun * (zPoint / max(sunUp, 0.2));
+            caustic = CausticPattern(entry) * exp(-zPoint / 5) * saturate(zPoint / 0.3) * saturate(1 - path / 300) * sunUp;
+            [branch] if (caustic > 0.01)
+                caustic *= SunShadow(q, pixel);
+            transmit *= 1 + caustic * 1.5;
+        }
+    }
+
+    o.InScatter = float4(inScatter * (1 - meniscus), 0);
+    o.Transmit = float4(transmit * (1 - meniscus), 1);
+    if (debugView == DEBUG_UNDERWATER)
+    {
+        // red: under water at the near plane; green: light left after the view path; blue: ray ends at the surface;
+        // yellow tint: caustics; white line: meniscus.
+        float t = dot(exp(-extinction * path), 1.0 / 3);
+        o.InScatter = float4(lerp(float3(0.6, t, surface ? 1 : 0) + caustic * float3(0.5, 0.5, 0), 1, meniscus), 0);
+        o.Transmit = 0;
+    }
+    return o;
+}
+
+VolumeOut __pixel_shader(float4 position : SV_Position)
+{
+    return UnderwaterVolumePS(position);
+}
+#else
 float4 __pixel_shader(WaterVertexOut input) : SV_Target0
 {
     return WaterSurfacePS(input);
 }
+#endif

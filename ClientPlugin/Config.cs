@@ -19,6 +19,7 @@ public enum WaterDebugView
     Refraction,
     Caustics,
     Reflections,
+    Underwater,
 }
 
 public enum WaterQuality
@@ -58,6 +59,7 @@ public class Config : INotifyPropertyChanged
     private bool ripples = true;
     private float meshDetail = 4f;
     private bool gpuTiming = false;
+    private bool useModUnderwaterFog = false;
     private bool costSweep = false;
     private bool applyingPreset;
 
@@ -148,6 +150,13 @@ public class Config : INotifyPropertyChanged
     {
         get => clarity;
         set => SetField(ref clarity, value);
+    }
+
+    [Checkbox(description: "Under water, use the Water Mod's own fog and sun dimming instead of this plugin's underwater pass (absorption, scattering, caustics)")]
+    public bool UseModUnderwaterFog
+    {
+        get => useModUnderwaterFog;
+        set => SetField(ref useModUnderwaterFog, value);
     }
 
     [Checkbox(description: "Use the colour below as the deep sea colour instead of the planet's colour from the Water Mod")]
