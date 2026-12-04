@@ -255,11 +255,16 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
         shaded = body * (1 - F) + reflection;
 
         // Shore foam: an animated, broken-up band where the water thins out; lit like crest foam.
-        float band = 1 - saturate(thickness / WaterParams.z);
+        // Measured by the vertical water depth at the unshifted point behind: on a beach that is a wide band,
+        // on a vertical face (hull, block, rock) only a thin line at the waterline. The view-ray thickness
+        // painted whole submerged faces white.
+        float3 bed0 = P * (min(sceneDepth0, 1e6) / max(depth, 1e-3));
+        float vertical0 = max(dot(P - bed0, up), 0);
+        float band = 1 - saturate(vertical0 / WaterParams.z);
         float t = ShadingParams.w;
-        float surf = 0.5 + 0.5 * sin(thickness * 3.0 - t * 1.3 + rippleBreakup * 2.0);
+        float surf = 0.5 + 0.5 * sin(vertical0 * 14.0 - t * 1.3 + rippleBreakup * 2.0);
         float shoreFoam = band * band * saturate(surf * 1.4 + rippleBreakup * 0.8 - 0.2) * saturate(DetailParams.y);
-        shoreFoam *= saturate(thickness / 0.15);
+        shoreFoam *= saturate(vertical0 / 0.03);
         float3 foamLit = ShadingParams.z * bodyLight;
         shaded = lerp(shaded, foamLit, saturate(shoreFoam));
 

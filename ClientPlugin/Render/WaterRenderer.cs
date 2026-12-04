@@ -345,8 +345,8 @@ public static class WaterRenderer
         // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
         Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
         g.ScatterColor = new Vector4(scatter, 0f);
-        // x refraction strength, y shore soft width (m), z shore foam width (m), w caustics on
-        g.WaterParams = new Vector4(0.6f, 0.6f, 2.5f, config.Caustics ? 1f : 0f);
+        // x refraction strength, y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
+        g.WaterParams = new Vector4(0.6f, 0.6f, 0.45f, config.Caustics ? 1f : 0f);
     }
 
     /// <summary>
