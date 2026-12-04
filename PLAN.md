@@ -699,7 +699,7 @@ Cost targets: step 6.
 
 - At most 32 lights (the nearest, count by preset), and spot shadows only for the spotlights the game itself gives one of its 4 shadow maps.
 - Light in the water is single scattering, evaluated per light at the point of the ray nearest the light: a ray running along a beam gets one shadow sample, so shadow shafts are coarse.
-- Refraction of light at the surface is ignored: light paths and the glow are straight.
+- The glow is taken along the straight view ray. Only the water path of a light's own rays is bent at the surface (`WaterPathFromLight`, Snell, added after the step 3 in-game check: the straight line through the surface counted several times too much water for lamps above the sea, so distant beams turned deep blue); its direction (N·L, cone, mask, shadow) is still straight.
 - Above the water, the seabed's local light is dimmed by the vertical water path, like daylight (16.3 D5).
 - Seen from below, the total internal reflection mirrors the water body and the lamps' highlights, not the glow around lamps.
 - Under water, the water path of local light is a weighted average over the listed lights; light from a lamp not in the list is assumed to have travelled about as far as the view path.

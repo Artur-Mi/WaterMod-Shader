@@ -68,8 +68,11 @@ float LightAboveWater(uint i)
     return saturate(0.5 + Lights[i].UpHeight.w);
 }
 
-// Metres of water on the straight path from light i to x (camera-relative world). Depths are measured from the mean sea
-// surface along the light's own up; the planet's curvature is negligible within a light's range.
+// Metres of water on the path from light i to x (camera-relative world). Depths are measured from the mean sea surface
+// along the light's own up; the planet's curvature is negligible within a light's range. When the path crosses the
+// surface it is bent there (Snell): in the water it runs at most ~49 deg from vertical, so a lamp above the sea reaches a
+// point 1 m deep and 40 m away through ~1.5 m of water, not the ~10 m of the straight line (which turned distant beams
+// deep blue).
 float WaterPathFromLight(uint i, float3 x)
 {
     float3 c = Lights[i].PosRange.xyz;
@@ -80,7 +83,21 @@ float WaterPathFromLight(uint i, float3 x)
         return len;
     if (zl <= 0 && zx <= 0)
         return 0;
-    return len * max(zl, zx) / max(abs(zl - zx), 1e-4);
+    // One end in the air at height ha, the other in the water at depth zw, hd apart horizontally. Find the sine of the
+    // angle in the water (s) where the bent path covers hd: ha tan(i) + zw tan(t) = hd, sin(i) = IOR s. Monotonic in s,
+    // so bisect over [0, 1 / IOR).
+    float ha = -min(zl, zx), zw = max(zl, zx);
+    float hd = sqrt(max(len * len - (zl - zx) * (zl - zx), 0));
+    float lo = 0, hi = 0.9999 / WATER_IOR;
+    [unroll] for (int k = 0; k < 8; k++)
+    {
+        float s = 0.5 * (lo + hi);
+        float si = WATER_IOR * s;
+        float cover = ha * si * rsqrt(1 - si * si) + zw * s * rsqrt(1 - s * s);
+        if (cover > hd) hi = s; else lo = s;
+    }
+    float st = 0.5 * (lo + hi);
+    return zw * rsqrt(1 - st * st);
 }
 
 float SpotShadowTap(int slot, float2 uv, float z)
