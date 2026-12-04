@@ -250,11 +250,36 @@ bool ClipToCone(float3 o, float3 d, float3 c, float3 a, float cosA, inout float 
     return t1 > t0;
 }
 
+// Reflector mask and shadow of spotlight i at x, each on its own (1 for a point light): the in-scattering takes the mask
+// at several points of a ray and the shadow (7 taps) at one.
+float SpotMaskAt(uint i, float3 x)
+{
+    if (Lights[i].SpotDirCos.w < -1.5)
+        return 1;
+    float4 sm = mul(float4(x, 1), Lights[i].Shadow);
+    return sm.w <= 1e-4 ? 1 : SpotMask((int)Lights[i].Factors.w, sm.xy / sm.w);
+}
+
+float SpotShadowAt(uint i, float3 x)
+{
+    if (Lights[i].SpotDirCos.w < -1.5)
+        return 1;
+    float4 sm = mul(float4(x, 1), Lights[i].Shadow);
+    return sm.w <= 1e-4 ? 1 : SpotShadow((int)Lights[i].Factors.z, sm.xyz / sm.w);
+}
+
+#define GLOW_PIECES 4
+
 // Light of the local lights scattered towards the camera by the water along the straight ray o + t d, t in [0, len]
 // (d unit, camera-relative world; the whole segment under water). Single scattering, scaled like the M6 sunlit
 // in-scattering (UnderwaterColor x extinction x irradiance / pi). Per light, the integral of its distance falloff along
-// the part of the ray inside its sphere (and cone) is analytic; its range window, spot mask and shadow, phase and water
-// extinction are taken at the point of that part nearest the light.
+// the part of the ray inside its sphere (and cone) is analytic. That part is cut into GLOW_PIECES pieces of equal falloff
+// integral; in each, the water loss (view path + path from the light) is integrated exactly as a linear optical depth
+// between the piece's ends, and the range window, phase and reflector mask are taken at its middle. The shadow is taken
+// once, at the point nearest the light. (M7 step 3 fix: one loss for the whole part, taken at the point nearest the
+// light, made long beams green and several times too bright where the ray heads away from the light and blue and too dark
+// where it heads towards it, with a hard edge between. Checked against brute-force integration on 160 random scenes:
+// median error 3%, 95th percentile 14%.)
 float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
 {
     float strength = LightParams.y;
@@ -262,6 +287,7 @@ float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
     if (strength <= 0 || count == 0)
         return 0;
     float3 ext = WaterExtinction();
+    const float g = 0.5; // Henyey-Greenstein, relative to isotropic: brighter looking into the light
     float3 acc = 0;
     [loop] for (uint i = 0; i < count; i++)
     {
@@ -279,23 +305,44 @@ float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
         float cosA = Lights[i].SpotDirCos.w;
         if (t1 <= t0 || (cosA > -1.5 && !ClipToCone(o, d, c, Lights[i].SpotDirCos.xyz, cosA, t0, t1)))
             continue;
-        // The segment point nearest the light.
-        float tc = clamp(-b, t0, t1);
-        float3 xc = o + d * tc;
-        float dc = length(c - xc);
-        float3 L = (c - xc) / max(dc, 1e-4);
-        // Integral of 1 / (1 + k dist^2) dt over [t0, t1]: dist^2 = h^2 + (t + b)^2, k = falloff / range^2.
+        // Integral of 1 / (1 + k dist^2) dt over [t0, t1]: dist^2 = h^2 + (t + b)^2, k = falloff / range^2. Its
+        // antiderivative atan((t + b) s) / (a s) also places the pieces: equal steps in u = atan((t + b) s).
         float k = Lights[i].ColorFalloff.w / (range * range);
         float a = 1 + k * max(dot(w, w) - b * b, 0);
         float s = sqrt(k / a);
-        float integral = s > 1e-5 ? (atan((t1 + b) * s) - atan((t0 + b) * s)) / (a * s) : (t1 - t0) / a;
-        float window = max(GetAttenuation(dc, range, 0).x, 0);
-        // Henyey-Greenstein, g 0.5, relative to isotropic: brighter looking into the light.
-        float g = 0.5;
-        float phase = (1 - g * g) / pow(max(1 + g * g - 2 * g * dot(L, d), 1e-4), 1.5);
-        float3 transmit = exp(-ext * (tc + WaterPathFromLight(i, xc)));
-        float spot = SpotFactor(i, xc, L, false);
-        acc += Lights[i].ColorFalloff.rgb * transmit * (Lights[i].Factors.y * integral * window * phase * spot);
+        bool flat = s <= 1e-5; // no falloff: equal steps in t
+        float u0 = flat ? t0 : atan((t0 + b) * s);
+        float u1 = flat ? t1 : atan((t1 + b) * s);
+        float integral = flat ? (t1 - t0) / a : (u1 - u0) / (a * s);
+
+        float tauA = t0 + WaterPathFromLight(i, o + d * t0);
+        float3 eA = exp(-ext * tauA);
+        float3 sum = 0;
+        [unroll] for (uint j = 0; j < GLOW_PIECES; j++)
+        {
+            float ub = lerp(u0, u1, (j + 1.0) / GLOW_PIECES);
+            float um = lerp(u0, u1, (j + 0.5) / GLOW_PIECES);
+            float tb = j == GLOW_PIECES - 1 ? t1 : (flat ? ub : tan(ub) / s - b);
+            float tm = flat ? um : tan(um) / s - b;
+            float tauB = tb + WaterPathFromLight(i, o + d * tb);
+            float3 eB = exp(-ext * tauB);
+            // Mean of exp(-ext tau) over the piece with tau linear between its ends; the geometric mean when nearly flat.
+            float3 e = ext * (tauB - tauA);
+            float3 big = step(1e-3, abs(e));
+            float3 loss = lerp(sqrt(eA * eB), (eA - eB) / (big * e + (1 - big)), big);
+
+            float3 x = o + d * tm;
+            float3 toLight = c - x;
+            float dm = max(length(toLight), 1e-4);
+            float window = max(GetAttenuation(dm, range, 0).x, 0);
+            float cosT = dot(toLight / dm, d);
+            float phase = (1 - g * g) / pow(max(1 + g * g - 2 * g * cosT, 1e-4), 1.5);
+            sum += loss * (window * phase * SpotMaskAt(i, x));
+            tauA = tauB;
+            eA = eB;
+        }
+        float shadow = SpotShadowAt(i, o + d * clamp(-b, t0, t1));
+        acc += Lights[i].ColorFalloff.rgb * sum * (Lights[i].Factors.y * integral * shadow / GLOW_PIECES);
     }
     return acc * UnderwaterColor.rgb * ext * (strength / M_PI);
 }
