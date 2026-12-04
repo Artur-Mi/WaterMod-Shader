@@ -59,7 +59,7 @@ public class Config : INotifyPropertyChanged
     private bool caustics = true;
     private float clarity = 1f;
     private bool overrideColor = false;
-    private Color seaColor = new Color(20, 70, 90);
+    private Color seaColor = new Color(20, 90, 90);
     private WaterDebugView debugView = WaterDebugView.None;
     private WaterQuality quality = WaterQuality.High;
     private SsrQuality ssr = SsrQuality.Low;
