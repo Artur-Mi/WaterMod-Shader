@@ -64,7 +64,10 @@ public static class WaterRenderer
     private static readonly Vector3D[] RippleVelocity = { new Vector3D(0.7, 0.25, -0.35), new Vector3D(-0.3, 0.55, 0.4) };
     private const int RippleLayers = 2;
 
-    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 2;
+    // Caustic layers (PLAN 5.7): the ripple layers' drift, at a finer noise scale.
+    private static readonly double[] CausticScale = { 1.6, 2.3 };
+
+    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4;
     private static readonly Vector4[] detailVectors = new Vector4[DetailVectorCount];
 
     // Detail-wave clock in seconds: follows the simulation speed and stops on pause.
@@ -380,6 +383,18 @@ public static class WaterRenderer
                 BitConverter.ToSingle(BitConverter.GetBytes((int)cell.Z), 0),
                 (float)f);
             detailVectors[cellBase + RippleLayers + r] = new Vector4((Vector3)frac, RippleHeight[r] * heightScale);
+
+            // Caustics get their own lattice split at their own scale, so the pattern never jumps when the
+            // drifting point (or the camera) crosses a cell boundary.
+            double fc = f * CausticScale[r];
+            Vector3D pc = (cameraFromCenter - RippleVelocity[r] * t) * fc;
+            var cc = new Vector3D(Math.Floor(pc.X), Math.Floor(pc.Y), Math.Floor(pc.Z));
+            detailVectors[cellBase + 2 * RippleLayers + r] = new Vector4(
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cc.X), 0),
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cc.Y), 0),
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cc.Z), 0),
+                (float)fc);
+            detailVectors[cellBase + 3 * RippleLayers + r] = new Vector4((Vector3)(pc - cc), 0f);
         }
     }
 

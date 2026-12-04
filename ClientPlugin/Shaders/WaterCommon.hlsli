@@ -33,6 +33,8 @@ cbuffer WaterGlobals : register(b8)
     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre
     float4 RippleFrac[RIPPLE_LAYERS];  // xyz noise offset of the camera from that cell, w height amplitude (m)
+    float4 CausticCell[RIPPLE_LAYERS]; // as RippleCell, at the caustic scale (w noise units per metre)
+    float4 CausticFrac[RIPPLE_LAYERS]; // as RippleFrac, at the caustic scale
 };
 
 // Per patch, INSTANCE_STRIDE float4:

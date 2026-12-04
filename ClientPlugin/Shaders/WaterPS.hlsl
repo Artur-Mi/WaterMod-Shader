@@ -70,8 +70,7 @@ float CausticPattern(float3 q)
     [unroll]
     for (uint r = 0; r < RIPPLE_LAYERS; r++)
     {
-        float f = RippleCell[r].w * (r == 0 ? 1.6 : 2.3);
-        float n = WaveNoiseGrad(asint(RippleCell[r].xyz), RippleFrac[r].xyz * (r == 0 ? 1.6 : 2.3) + q * f).w;
+        float n = WaveNoiseGrad(asint(CausticCell[r].xyz), CausticFrac[r].xyz + q * CausticCell[r].w).w;
         c *= saturate(1 - abs(n) * 3.5);
     }
     return c * c * 4;
