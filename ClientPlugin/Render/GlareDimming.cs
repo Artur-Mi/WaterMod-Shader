@@ -43,10 +43,10 @@ public static class GlareDimming
             return true;
         try
         {
-            double path = UnderwaterLength(camera, lightPos);
+            double path = WaterOptics.UnderwaterLength(center, radius, camera, lightPos);
             if (path <= 0)
                 return true;
-            var t = new Vector3((float)Math.Exp(-extinction.X * path), (float)Math.Exp(-extinction.Y * path), (float)Math.Exp(-extinction.Z * path));
+            Vector3 t = WaterOptics.Transmit(extinction, path);
             float s = Math.Max(t.X, Math.Max(t.Y, t.Z));
             if (s < 1e-3f)
                 return false;
@@ -69,25 +69,6 @@ public static class GlareDimming
             Log.Error(e, "Glare dimming under water failed; light glare is drawn as the game draws it for this session");
             return true;
         }
-    }
-
-    /// <summary>Length (m) of the segment from a to b that lies inside the sea sphere.</summary>
-    private static double UnderwaterLength(Vector3D a, Vector3D b)
-    {
-        Vector3D d = b - a;
-        double len2 = d.LengthSquared();
-        if (len2 < 1e-8)
-            return 0;
-        Vector3D f = a - center;
-        double halfB = Vector3D.Dot(f, d);
-        double c = f.LengthSquared() - radius * radius;
-        double disc = halfB * halfB - len2 * c;
-        if (disc <= 0)
-            return 0;
-        double sq = Math.Sqrt(disc);
-        double t0 = Math.Max((-halfB - sq) / len2, 0);
-        double t1 = Math.Min((-halfB + sq) / len2, 1);
-        return t1 > t0 ? (t1 - t0) * Math.Sqrt(len2) : 0;
     }
 
     /// <summary>VRageMath's ToGray weights (Rec. 709 luminance), which sum to 1.</summary>

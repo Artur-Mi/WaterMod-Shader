@@ -39,6 +39,7 @@ public static class WaterTakeover
     private static void OnSessionUnloading()
     {
         WaterRenderer.PublishHandled(new WaterSnapshot[0]);
+        BeamTint.Publish(new WaterSnapshot[0]);
         WaterRenderer.WantShaders = false;
         ModSurfaceSuppression.Remove();
         patchedFor = null;
@@ -101,6 +102,7 @@ public static class WaterTakeover
         // The order matters for a clean hand-over: hide the mod's sea and start drawing together.
         ModSurfaceSuppression.SetHandled(handled);
         WaterRenderer.PublishHandled(handled);
+        BeamTint.Publish(handled);
         Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
 
         string state = $"{reason}; handled {handled.Length} of {WaterModBridge.Current.Waters.Count} water planet(s)" +

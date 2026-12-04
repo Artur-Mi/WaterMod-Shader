@@ -231,12 +231,8 @@ public static class WaterRenderer
         // each light, with the extinction of the volume pass and the local-light glow (WaterExtinction in the shader).
         {
             var water = planets[nearest];
-            Vector3D rel = cameraPos - water.Center;
-            double r = rel.Length();
-            double tide = r > 0 ? Vector3D.Dot(rel / r, water.TideDirection) * water.TideHeight : 0;
-            Vector4 a = WaterAbsorption(SeaColorLinear(water, Config.Current), Config.Current);
-            Vector3 extinction = (new Vector3(a.X, a.Y, a.Z) + new Vector3(a.W)) * MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f);
-            GlareDimming.Set(water.Center, water.Radius + tide, extinction, cameraPos);
+            Vector3 extinction = WaterOptics.Extinction(WaterOptics.SeaColorLinear(water, Config.Current), Config.Current);
+            GlareDimming.Set(water.Center, WaterOptics.SurfaceRadius(water, cameraPos), extinction, cameraPos);
         }
 
         // M7: the frame's lights near the sea, against the sea the camera is closest to.
@@ -606,7 +602,7 @@ public static class WaterRenderer
         Vector3 toSun = -light.SunLightDirection;
         Vector3 sun = light.SunColorRaw * light.SunDiffuseFactor / MathHelper.Pi;
         var config = Config.Current;
-        var fog = SeaColorLinear(water, config);
+        var fog = WaterOptics.SeaColorLinear(water, config);
 
         var g = new Globals
         {
@@ -644,28 +640,6 @@ public static class WaterRenderer
 
     private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
 
-    /// <summary>The sea colour the shaders use, linear: the mod's fog colour, or the user's override.</summary>
-    private static Vector3 SeaColorLinear(WaterSnapshot water, Config config)
-    {
-        if (!config.OverrideColor)
-            return (Vector3)water.FogColor;
-        var c = config.SeaColor.ToVector3();
-        return new Vector3((float)Math.Pow(c.X, 2.2), (float)Math.Pow(c.Y, 2.2), (float)Math.Pow(c.Z, 2.2));
-    }
-
-    /// <summary>Absorption per metre (rgb) and grey out-scattering per metre (w) from the sea colour (PLAN 5.7).</summary>
-    private static Vector4 WaterAbsorption(Vector3 sea, Config config)
-    {
-        float max = Math.Max(Math.Max(sea.X, sea.Y), Math.Max(sea.Z, 1e-3f));
-        Vector3 norm = sea / max;
-        float clarity = Math.Max(config.Clarity, 0.05f);
-        // Per metre at Clarity 1: ~0.30 for a missing channel, 0.04 for the dominant one.
-        Vector3 sigma = (new Vector3(0.04f) + (Vector3.One - norm) * 0.26f) / clarity;
-        // w: out-scattering per metre, the same for every channel (M6 underwater only). Without it blue stayed clear for
-        // ~100 m and the far seabed showed through as a saturated blue band instead of fading into the water colour.
-        return new Vector4(sigma, 0.06f / clarity);
-    }
-
     /// <summary>
     /// Absorption and scattering (PLAN 5.7) derived from the planet's sea colour: channels the colour lacks are
     /// absorbed faster (red first in a blue sea), so shallow water over a bright seabed reads turquoise and
@@ -673,17 +647,9 @@ public static class WaterRenderer
     /// </summary>
     private static void WriteWaterOptics(ref Globals g, Vector3 sea, Config config)
     {
-        g.Absorption = WaterAbsorption(sea, config);
-        // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
-        Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
-        g.ScatterColor = new Vector4(scatter, 0f);
-        // The water body seen from inside (M6): 3x the M4 scatter colour, or the user's underwater colour.
-        Vector3 inside = scatter * 3f;
-        if (config.OverrideUnderwaterColor)
-        {
-            var c = config.UnderwaterColor.ToVector3();
-            inside = new Vector3((float)Math.Pow(c.X, 2.2), (float)Math.Pow(c.Y, 2.2), (float)Math.Pow(c.Z, 2.2)) * 0.9f;
-        }
+        g.Absorption = WaterOptics.Absorption(sea, config);
+        g.ScatterColor = new Vector4(WaterOptics.ScatterColor(sea), 0f);
+        Vector3 inside = WaterOptics.InsideColor(sea, config);
         // w: grey loss of the light from above per metre (particles, plankton), so that light is at 1% at DarkDepth.
         g.UnderwaterColor = new Vector4(inside, 4.6f / MathHelper.Clamp(config.DarkDepth, 10f, 5000f));
         // x refraction shift (metres of displacement per unit of surface slope), y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
