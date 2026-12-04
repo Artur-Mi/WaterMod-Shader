@@ -1,6 +1,6 @@
 # Water Mod Shader: plan
 
-Status: planning, 2026-12-03. Nothing built yet.
+Status: M0–M6 built (see section 15); M7, ship, station and character lights on and under the water, planned 2026-12-04 (section 16).
 Targets: Space Engineers 1.210.014, the Water Mod (Steam Workshop 2200451495; the copy studied here is V3.22), a Pulsar client plugin.
 
 ## 1. Goal
@@ -156,6 +156,14 @@ Surface parameters: F0 = 0.02 (water is a dielectric); glossiness comes from wav
 - Startup checks (types, members, shader compile) run before any planet is taken over.
 - Unsupported setups (MSAA in v1, volumetric water, non-water textures) fall back to the mod per planet.
 
+### 5.14 Local lights: ship, station and character lights (M7)
+
+- The game's own point and spot lights light the sea: highlights on the surface, lit foam, light glowing in the water and spotlight beams as cones, from above and from below.
+- The plugin builds its own list each frame from the main view's culled lights (the nearest 8–32 whose range reaches the sea), because the game's tiled point-light lists are culled against the opaque depth and miss lights over deep water. The list goes to the water shaders in a constant buffer (b10), with the game's spot shadow maps and reflector masks.
+- Light in the water is single scattering along the straight view ray, one analytic integral per light, so it costs no ray marching.
+- Under water, a copy of the light buffer taken just before the game's sun and sky pass separates local light from daylight, so the M6 daylight loss with depth no longer blacks out headlamps and ship lights.
+- Full design and work plan: section 16.
+
 ## 6. Milestones
 
 Each milestone ends with something visible in game.
@@ -169,7 +177,8 @@ Each milestone ends with something visible in game.
 | **M4** | Transparency: scene copies, refraction, absorption and scattering, shore fade and foam, caustics. | Shallow water shows the seabed and shades from turquoise to deep blue; the shore edge is soft; no halo around ships at the waterline. |
 | **M5** | Screen-space reflections, sub-surface glow, quality presets. | Ships and cliffs reflect; each preset stays within the budget in section 8. |
 | **M6** | Underwater: surface from below, Snell's window, underwater volume pass. | Looking up from under water looks right; crossing the surface doesn't pop. |
-| **M7** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission. | Passes the test matrix in section 7; PR opened on PluginHub. |
+| **M7** | Local lights on and under the water (section 16): highlights, lit foam, light in the water and spotlight beams, lamps under water seen from above and below, local light kept apart from daylight under water. | The checks in section 16.8 pass; with `LocalLights` Off the sea looks exactly as in M6. |
+| **M8** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission. | Passes the test matrix in section 7; PR opened on PluginHub. |
 
 ## 7. Verification
 
@@ -218,7 +227,7 @@ CPU: at most 0.2 ms per frame, and the mod's own billboard building is skipped, 
 
 - The sea surface shows inside boat hulls below the waterline (the mod has the same issue). Stretch goal: a "dry volume" mask for grids.
 - Particles under the sea are hidden when seen from above, because the sea now has depth. Physically right; tunable later.
-- Ship and station lights don't light the sea until a later milestone (the game's tiled point lights at t13/t14).
+- Ship and station lights don't light the sea until M7 (section 16). The game's tiled point-light lists (t13/t14) are not usable for that: they are culled against the opaque depth.
 - The sea doesn't appear in the environment-probe reflections on ship hulls.
 - Beyond the shadow cascades' range the sea is unshadowed, the same as terrain.
 
@@ -374,5 +383,324 @@ WaterMod-Shader/
 - Offline check: all 12 pixel permutations and both vertex shaders compile with `d3dcompiler_47` using the same flattening.
 - **Not yet verified in game:** everything above, and the cost (above water, at the waterline, deep under water).
 - **Added after the first in-game looks (2026-12-04):** the atmosphere and clouds are skipped when the whole frame is under water (air haze on underwater paths made a hard band at the horizon); grey out-scattering in the view-ray extinction; in-scattering integrated exactly along each ray with depth-varying daylight (removed the band between rays just above and below the horizontal); from below, ripples tilt the window 2.5× and roughness spreads its edge. Settings: `UnderwaterFog` (view distance), `OverrideUnderwaterColor` + `UnderwaterColor`, `DarkDepth` (depth where daylight from above is down to 1%; grey loss so the deep sea goes from blue to black). The user confirmed the window and the fade look better; deep water and the colour options are not confirmed yet.
-- **TODO (open): lighting in deep water.** The volume pass dims every underwater scene point by the daylight lost on its way down, so the character's headlamp and ship lights on deep terrain are darkened too. Fix: dim the sun and sky light at depth in the game's own lighting (for example a plugin-side sun/ambient scale from the camera depth) and keep only the view-path attenuation for scene points, so local lights still light nearby terrain. Also check whether the game's auto exposure lifts the black deep sea back to navy.
-- **TODO (open): particles and billboards under water are not dimmed.** Ground/dust particles (for example the debris kicked up when walking on the seabed, seen at 47 m) are drawn after the volume pass, so they keep their full surface brightness and colour. Fix options: run the volume pass after particles (it would then also dim the mod's bubbles and god rays, which are meant to stay), or tint/darken GPU and billboard particles under water with a patch on their shading (depth-based daylight loss + view-path absorption).
+- **TODO (planned in M7, section 16 step 5): lighting in deep water.** The volume pass dims every underwater scene point by the daylight lost on its way down, so the character's headlamp and ship lights on deep terrain are darkened too. Fix: dim the sun and sky light at depth in the game's own lighting (for example a plugin-side sun/ambient scale from the camera depth) and keep only the view-path attenuation for scene points, so local lights still light nearby terrain. Also check whether the game's auto exposure lifts the black deep sea back to navy.
+- **TODO (open, not part of M7; candidate for M8): particles and billboards under water are not dimmed.** Ground/dust particles (for example the debris kicked up when walking on the seabed, seen at 47 m) are drawn after the volume pass, so they keep their full surface brightness and colour. Fix options: run the volume pass after particles (it would then also dim the mod's bubbles and god rays, which are meant to stay), or tint/darken GPU and billboard particles under water with a patch on their shading (depth-based daylight loss + view-path absorption).
+
+## 16. M7 work plan: local lights on and under the water
+
+Planned 2026-12-04. Written to be implemented step by step by an agent working at low effort: every step names its files, gives the code for the hard parts, and ends with a compile check, a commit and an in-game check by the user. Do the steps in order, and do not start a step before the user has reported on the previous one.
+
+### 16.1 What the player sees when M7 is done
+
+- **Above the water, at night:** every light near the sea puts a highlight on the water, which the waves stretch into a glinting path like the sun's column, and lights the foam near it. Light shining into the water makes the water glow in the light's colour; a spotlight aimed into the sea shows its beam as a cone inside the water, ending at the seabed. A lamp under the surface glows up through it.
+- **Under the water:** the headlamp and ship lights light the terrain near them at any depth, dimmed by the water between the lamp, the terrain and the eye but not by the M6 daylight loss, and show their beams as cones in the water, shadowed where the game has a shadow map for that spotlight. Emissive surfaces (screens, lamp bulbs) stay bright. Lamps under the water mirror in the underside of the surface.
+- With no light near the sea, and with `LocalLights` Off, the sea looks exactly as in M6.
+
+### 16.2 How the game draws its lights (facts this plan relies on)
+
+Sources: the decompiled `VRage.Render11` and the game's `Content/Shaders`.
+
+1. **Order in the lighting stage** (`MyGBufferResolver.DoWork` → `MyLightsRendering.Render`). The LBuffer is cleared to black at frame start (`MyGBuffer.Clear`, called from `MyRenderScheduler.Init`). Then, all additive into the LBuffer: point lights (`RenderPointlightsTiled`, `Lighting/LightPoint.hlsl`), spotlights (`RenderSpotlights`, cone proxies, `Lighting/LightSpot.hlsl`, at most 32), then `RenderDirectionalEnvironmentLight` (`Lighting/LightDir.hlsl`: emissive + sky light + sun, fogged; and the sky). **So just before `RenderDirectionalEnvironmentLight` the LBuffer holds exactly the sum of the point and spot lights**, without emissive, sun or sky light.
+2. **The game's point-light tiles can't be reused.** `Lighting/PrepareLights.hlsl` keeps a light in a 16×16-pixel tile only if its sphere meets that tile's depth range of the opaque scene. Over deep water that range is the seabed far below the surface, and tiles with only sky get no lights, so lights at the surface go missing exactly where the sea needs them.
+3. **Where the frame's lights are.** The main view's cull query (`MyManagers.Cull.GetCullQueries()`, the entry with `ViewType == MyViewType.Main`) has `Results.PointLights` and `Results.SpotLights` (`MyList<MyLightComponent>`). The transparent stage's job, which records our pass, depends on the light-preprocess job (`MyShadows.SetVisibleLights` → `MyLightsRendering.PostprocessCulling`), so both lists are final when our pass runs. The lighting job reads them at the same time; both only read.
+   - `PointLights` also holds glare-only spotlights (added by `SetVisibleLights`) and distant flare lights (`MyFlareRenderer.AddDistantFlares`): keep only `Data.PointLightOn`, as the game's `PreparePointLights` does. In `SpotLights` keep only `Data.SpotLightOn`.
+   - `Data` is the light's original message data. The values the game's shaders use come from `WritePointlightConstants(ref MyPointlightConstants)` (the position is in **view** space, `ViewAt0`; the falloff is already transformed to `1 / (0.001 + (f / 1.5)³)`) and `WriteSpotlightConstants(ref SpotlightConstants)` (camera-relative world position, direction, up, aperture cos, range, colour, transformed falloff, and `ShadowMatrix`: camera-relative world → shadow and mask texture space, already transposed for HLSL; the method returns the reflector mask texture). A light with both spot and point on is in both lists, so it becomes two entries.
+4. **Light model** (`Lighting/LightingModel.hlsli`). `GetAttenuation(d, range, falloff)` returns x = (1 − (d/r)⁴)³, the range window, and y = 1 / (1 + falloff·(d/r)²), the distance falloff. The point and spot passes add `att.x × CalculateLight(surface, L, color, 1, glossFactor, diffuseFactor × att.y)`; the spot pass also multiplies by the reflector mask and the shadow, with a hard cone (`dot(-L, direction) > apertureCos`). The specular is the game's Blinn-Phong (`SpecularPhong`) with a Schlick Fresnel on N·V scaled by gloss²; with f0 = 1 that Fresnel is 1.
+5. **Spot shadows.** At most 4 shadow maps per frame (`MyShadows.PrepareSpotlights`, R32 depth, size `ShadowMemoryQuality.ShadowSpotResolution()`), found with `MyManagers.Shadows.GetShadowMap(light)` (null if the light has none). Sampled with `SampleCmpLevelZero(ShadowmapSampler, uv, z)`, the comparison sampler at s15 (`MySamplerStateManager.Shadowmap`), with a 7-tap PCF and `shadowFadeout`. The reflector mask is the `.r` channel sampled at the same uv with `TextureSampler`.
+6. **Free slots.** b10 and t23–t31 are unused by the game's headers and by the plugin, which uses b8, b9 and t20–t22.
+7. **Constant buffers.** `MyRenderContext.GetObjectCB(size)` returns one buffer per 16-byte-aligned size per context. Two of our buffers with the same size would be the same buffer and overwrite each other, and the atmosphere pass, which runs between our surface pass and the volume pass, may map a buffer of any size.
+
+Every internal member named above was compile-checked against the publicized `VRage.Render11` on 2026-12-04 (game 1.210.014).
+
+### 16.3 Design decisions
+
+- **D1. The plugin's own light list.** Each frame, on the CPU, from the lists in 16.2 (3): the nearest lights whose sphere reaches the sea, capped by preset (8–32), uploaded to b10. Each light carries the pixel rectangle its sphere can cover, so the shaders skip it everywhere else for a few instructions. Not the game's tiles (16.2 (2)), and no compute pass.
+- **D2. Forward lighting inside the existing passes.** The surface pass and the underwater volume pass loop over the list and use the game's own `GetAttenuation` and `CalculateLight`, so a light's highlight on the sea matches how the same light shades terrain. No new pass for the surface.
+- **D3. Light in the water body is single scattering along the straight view ray.** It is not refracted: the plugin's refraction is a uniform screen shift, so the seabed and the lamp's bulb are drawn at their true place, and the glow must be too. Per light, the integral of the distance falloff along the part of the ray inside the light's sphere (and cone, for a spotlight) is analytic; the range window, mask, shadow, phase (Henyey–Greenstein, g = 0.5) and water extinction are taken at the point of that part nearest the light. Spotlight beams are cones, a ray that crosses a beam where it is shadowed is dark, and there is no ray marching. The strength follows the same law as the M6 sunlit in-scattering (`UnderwaterColor × extinction × irradiance / π`), times `LightScatter`.
+- **D4. Under water, local light is separated from daylight with a copy.** A prefix on `MyLightsRendering.RenderDirectionalEnvironmentLight` copies the LBuffer (point + spot light, 16.2 (1)) into a borrowed texture. The volume pass dims daylight by the water above each point (as in M6), local light by the water between the lights and the point (estimated from our list), and keeps emissive at full strength (read from the G-buffer). Not done by replacing or text-patching the game's lighting shaders, which would break on game updates and clash with other plugins. The copy is only taken when the camera is at or under the water, armed a little before it gets there.
+- **D5. Above the water, the seabed seen through the surface keeps the M4 vertical-path dimming for all its light**, local light included. Close enough for lights above the sea, and not worth a copy every frame.
+- **D6. No new shader permutations.** Counts and flags are constants; with no lights the loops do nothing.
+
+### 16.4 Data, slots and files
+
+| Slot | Contents | Passes |
+|---|---|---|
+| b10 | `WaterLights` constant buffer: header + 32 × `WaterLightData` | surface, volume |
+| t23–t26 | spot shadow maps, up to 4 | surface, volume |
+| t27–t30 | spot reflector masks, up to 4 different textures | surface, volume |
+| t31 | `WaterLocalLight`: the LBuffer copy taken before the directional pass | volume |
+| t0–t4 | the G-buffer (`rc.PixelShader.SetSrvs(0, MyGBuffer.Main)`), for emissive | volume |
+| s15 | `MySamplerStateManager.Shadowmap`, bound in every pass, also with `NO_SHADOWS` | surface, volume |
+
+C# layout of one light, 160 bytes, matching `WaterLightData` in `WaterLights.hlsli` field for field:
+
+```csharp
+[StructLayout(LayoutKind.Sequential)]
+public struct WaterLightGpu
+{
+    public Vector4 PosRange;     // xyz camera-relative world position, w range (m)
+    public Vector4 ColorFalloff; // rgb colour, w falloff (the transformed value from Write*Constants)
+    public Vector4 Factors;      // x gloss factor, y diffuse factor, z spot shadow slot 0-3 (-1 none), w mask slot 0-3 (-1 none)
+    public Vector4 SpotDirCos;   // xyz spot direction, w aperture cos; -2 for a point light
+    public Vector4 UpHeight;     // xyz radial up at the light, w height above the mean sea surface (m, + above)
+    public Vector4 Rect;         // pixels: xmin, ymin, xmax, ymax
+    public Matrix Shadow;        // spot: SpotlightConstants.ShadowMatrix exactly as returned; point: all zero
+}
+```
+
+The buffer is `Vector4 LightParams` (x light count, y in-scatter strength: `LightScatter` in Full mode, else 0; z spot shadows on, 0/1; w local/daylight split bound, 0/1), `Vector4 LightParams2` (x 1 / spot shadow map size, or 0), then 32 lights: 32 + 32 × 160 = 5152 bytes. Always write all 32 entries; the count says how many are valid.
+
+Files:
+
+- `ClientPlugin/Shaders/WaterLights.hlsli`: **already written and compile-checked during planning.** All 14 permutations compiled with every function called from the surface and volume shaders and the G-buffer header included in the volume permutation. It holds the b10 layout, the texture slots and these functions: `WaterExtinction`, `LightTouchesPixel`, `LightAboveWater`, `WaterPathFromLight`, `SpotShadow`, `SpotMask`, `SpotFactor`, `LocalLightsSurface`, `LocalLightsDiffuse`, `ClipToCone`, `LocalLightsInScatter`, `LocalLightLoss`. The ray–cone clip was checked against brute-force sampling on 20 000 random rays, and the falloff integral against numerical integration on 2 000 cases. Change it only to fix a real problem.
+- `tools/compile_shaders.py`: the offline compile check. It flattens includes like `ShaderSet` and compiles all 14 permutations with `d3dcompiler_47`. Run `python tools/compile_shaders.py` from the repository root after every shader edit; every line must say OK.
+- New: `ClientPlugin/Render/WaterLights.cs`, `ClientPlugin/Render/LocalLightSplit.cs`, `ClientPlugin/Patches/LocalLightSplitPatches.cs`.
+- Changed: `WaterCommon.hlsli`, `WaterPS.hlsl`, `Render/ShaderSet.cs`, `Render/WaterRenderer.cs`, `Config.cs`, `Render/WaterQualitySettings.cs`, `Patches/AtmosphereRendererPatch.cs`, `PLAN.md`.
+
+### 16.5 Settings
+
+New enum `LocalLightsMode { Off, Surface, Full }`. New options under a new separator `"Lights"`, after `Transparency`:
+
+| Setting | Control | Default | Low / Medium / High / Ultra | Description in the dialog |
+|---|---|---|---|---|
+| `LocalLights` | dropdown | Full | Surface / Full / Full / Full | "Ship, station and character lights on the sea. Surface: highlights on the water and lit foam. Full: also light glowing in the water, spotlight beams, and under water local light kept apart from daylight." |
+| `LocalLightCount` | slider 4–32, step 4 (a float like `MeshDetail`, rounded when used) | 16 | 8 / 12 / 16 / 32 | "How many of the nearest lights the sea uses." |
+| `LocalLightShadows` | checkbox | true | off / off / on / on | "Spotlight shadows on the sea and in light beams (the game's spotlight shadow maps, at most 4)." |
+| `LightScatter` | slider 0–3, step 0.05 | 1 | not driven by presets | "How brightly the water glows around lights and in spotlight beams." |
+
+- The first three use `SetDriven` and are set in `ApplyPreset`; `LightScatter` uses `SetField`. Add `LocalLights`, `LocalLightCount` and `LocalLightShadows` to `WaterQualitySettings` (fields, `FromConfig`, `ForPreset`, `ToString`) and name them in the `Quality` description.
+- `CostSweep`: add `High-NoLocalLights` (Off), `High-LightsSurface` (Surface) and `High-NoLightShadows`.
+- Debug view: append `LocalLights` at the end of `WaterDebugView`, after `Underwater`, so the existing values keep their numbers; in the shader `#define DEBUG_LOCAL_LIGHTS 11`. It shows only the light the local lights add in each pass.
+
+### 16.6 Steps
+
+Every step ends the same way: `python tools/compile_shaders.py` (all OK), `dotnet build WaterModShader.sln -c Release` (0 errors), a commit named `M7 step N: ...`, then ask the user for the in-game check listed, and wait.
+
+**Step 1: the light list (CPU only, nothing visible changes).**
+
+1. Add `LocalLightsMode`, the four settings (16.5) and the `LocalLights` debug view to `Config.cs`, and the three driven ones to `WaterQualitySettings`. The cost-sweep entries wait for step 6.
+2. Write `Render/WaterLights.cs`, a static class:
+   - Constants `MaxLights = 32` (equal to `MAX_WATER_LIGHTS`), `ShadowSlots = 4`, `MaskSlots = 4`, `CbSize = 32 + MaxLights * 160`.
+   - State reused every frame: `WaterLightGpu[] gpu = new WaterLightGpu[MaxLights]`, `IDepthTexture[] shadowMaps = new IDepthTexture[4]`, `ISrvBindable[] masks = new ISrvBindable[4]`, and candidate arrays (score keys, indices, light data) that only ever grow. No LINQ, no allocation per frame.
+   - `public static int Count, SpotCount, ShadowCount, MaskCount, Candidates; public static float ShadowTexel, Scatter;`
+   - `public static void Clear()`: `Count = 0; Scatter = 0;` and null the texture slots. Used when `LocalLights` is Off.
+   - `public static void Select(WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, int maxLights, bool shadows, float scatter, bool cameraAboveWater, double swellAmplitude)`:
+     1. Find the main cull query: loop `MyManagers.Cull.GetCullQueries()` up to `Size`, take the `CullQueries[i]` with `ViewType == MyViewType.Main`. None → `Clear()`, return.
+     2. Point lights: for `i < PointLights.Count`, skip unless `light.Data.PointLightOn`; `var c = default(MyPointlightConstants); light.WritePointlightConstants(ref c);`; position `Vector3.Transform(c.Light.Position, MyRender11.Environment.Matrices.InvViewAt0)` (view space → camera-relative world); range, colour, falloff, gloss and diffuse factors from `c.Light`; `SpotDirCos.w = -2`; no mask, no shadow, zero matrix.
+     3. Spot lights: for `i < SpotLights.Count`, skip unless `light.Data.SpotLightOn`; `var s = default(SpotlightConstants); ISrvBindable mask = light.WriteSpotlightConstants(ref s);`; position `s.Spotlight.Light.Position` (already camera-relative world), direction `s.Spotlight.Direction`, aperture cos `s.Spotlight.ApertureCos`, range, colour, falloff and factors from `s.Spotlight.Light`, matrix `s.ShadowMatrix` as it is; `IDepthTexture shadowMap = MyManagers.Shadows.GetShadowMap(light)`.
+     4. Keep a candidate only if its range is > 0.05, its largest colour channel is > 1e-4, its sphere reaches the sea and it is on screen. In double: `world = cameraPos + pos`, `rel = world − water.Center`, `r = rel.Length()`, `up = rel / r`, `tide = Dot(up, water.TideDirection) × water.TideHeight`, `h = r − water.Radius − tide` (height above the mean surface). Keep if `h − range ≤ swellAmplitude + 0.5` and, when the camera is above the water, `h + range ≥ −100`. On screen: `ComputeRect` (below) returns true.
+     5. Score = `max(pos.Length() − range, 0)`; sort with `Array.Sort(keys, indices, 0, n)`; take the first `maxLights`.
+     6. Fill `gpu[k]`, with `UpHeight = ((Vector3)up, (float)h)`. Shadow slot: when `shadows` and `shadowMap != null` and fewer than 4 slots are used, the next slot (and `shadowMaps[slot] = shadowMap`); else −1. Mask slot: the index of `mask` in `masks` (compare references), added if fewer than 4 are used; −1 if `mask` is null or all 4 are taken. `ShadowTexel = 1f / shadowMaps[0].Size.X` when any shadow slot is used, else 0. `Scatter = scatter`. Count the spot, shadow and mask entries for the log.
+   - The pixel rectangle, in the row-vector convention `OceanQuadtree.ExtractSidePlanes` uses for `ViewProjectionAt0`; `res` = `MyRender11.ResolutionI`, the space of `SV_Position` in our passes:
+
+     ```csharp
+     /// <summary>Pixels the sphere (camera-relative centre p, radius r) can cover; false when it is off screen.</summary>
+     private static bool ComputeRect(Vector3 p, float r, ref Matrix m, Vector2 res, out Vector4 rect)
+     {
+         rect = new Vector4(0, 0, res.X, res.Y);
+         if (p.LengthSquared() <= (r + 1) * (r + 1))
+             return true; // the camera is in or next to the sphere: the whole screen
+         float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+         for (int c = 0; c < 8; c++)
+         {
+             float x = p.X + ((c & 1) != 0 ? r : -r), y = p.Y + ((c & 2) != 0 ? r : -r), z = p.Z + ((c & 4) != 0 ? r : -r);
+             float cx = x * m.M11 + y * m.M21 + z * m.M31 + m.M41;
+             float cy = x * m.M12 + y * m.M22 + z * m.M32 + m.M42;
+             float cw = x * m.M14 + y * m.M24 + z * m.M34 + m.M44;
+             if (cw <= 1e-3f)
+                 return true; // a corner behind the camera: the whole screen (conservative)
+             float px = (cx / cw * 0.5f + 0.5f) * res.X, py = (0.5f - cy / cw * 0.5f) * res.Y;
+             minX = Math.Min(minX, px); maxX = Math.Max(maxX, px);
+             minY = Math.Min(minY, py); maxY = Math.Max(maxY, py);
+         }
+         if (maxX < 0 || maxY < 0 || minX > res.X || minY > res.Y)
+             return false;
+         rect = new Vector4(Math.Max(minX, 0) - 1, Math.Max(minY, 0) - 1, Math.Min(maxX, res.X) + 1, Math.Min(maxY, res.Y) + 1);
+         return true;
+     }
+     ```
+
+   - Every 5 s while `DebugView == LocalLights` or `GpuTiming` is on: `Log.Info($"Local lights: {Candidates} near the sea, {Count} used ({SpotCount} spot, {ShadowCount} with shadow maps, {MaskCount} masks)")`. Once per session, log the three constant-buffer sizes (b8 `GlobalsSize`, b9 `InstancesSize`, b10 `CbSize`); if two are equal, pad b10 by 16 bytes (16.2 (7)).
+3. `WaterRenderer.DrawInternal`: right after the loop that measures the camera states, when the frame's `settings.LocalLights != Off`, call `WaterLights.Select` once with the handled planet whose `|CameraState.Height|` is smallest (its `Amplitude` as the swell amplitude, `Side == 1` as "camera above the water"), the rounded `LocalLightCount`, `LocalLightShadows`, and `scatter` = `Config.Current.LightScatter` in Full mode, else 0. Otherwise call `WaterLights.Clear()`.
+
+Check (user, in game): at night near a lit base on the shore, with DebugView `LocalLights`, the log line lists lights; the count drops when lights are switched off or the camera moves away; nothing on screen changed.
+
+**Step 2: highlights and lit foam (surface pass, every preset).**
+
+1. Move `#define WATER_IOR 1.33` and `FresnelWaterToAir`, unchanged, from `WaterPS.hlsl` to the end of `WaterCommon.hlsli` (before its `#endif`): `WaterLights.hlsli` needs them.
+2. `WaterPS.hlsl`: `#include "WaterLights.hlsli"` on the line after `#include "WaterCommon.hlsli"`, and `#define DEBUG_LOCAL_LIGHTS 11` with the other debug defines.
+3. `ShaderSet.Files`: add `"WaterLights.hlsli"` (the embedded fallback extracts only the listed files).
+4. `WaterLights.Bind(MyRenderContext rc, bool split)`: map b10 like `WriteGlobals` does (`rc.GetObjectCB(CbSize)`, `MyMapping.MapDiscard`, write the two header vectors, then all 32 `gpu` entries, `Unmap`) and bind it with `rc.DeviceContext.PixelShader.SetConstantBuffer(10, cb.Buffer)`; `rc.PixelShader.SetSrv(23 + i, shadowMaps[i])` and `rc.PixelShader.SetSrv(27 + i, masks[i])` for i 0–3 (null for unused slots); `rc.PixelShader.SetSampler(15, MySamplerStateManager.Shadowmap)`. Header: `LightParams = (Count, Scatter, ShadowCount > 0 ? 1 : 0, split ? 1 : 0)`, `LightParams2 = (ShadowTexel, 0, 0, 0)`. Call `WaterLights.Bind(rc, false)` at the end of `WaterRenderer.Begin`. With `LocalLights` Off it still binds, with count 0.
+5. `WaterRenderer.UnbindCommon`: `rc.DeviceContext.PixelShader.SetConstantBuffer(10, null)` and `rc.PixelShader.SetSrv(slot, null)` for slots 23–31. Leave s15 alone: the transparent stage binds the same sampler there itself.
+6. `WaterSurfacePS` in `WaterPS.hlsl`:
+   - After `uint2 pixel = ...`: `float2 pixelF = input.Position.xy; float3 localDebug = 0;`.
+   - Just before `float3 shaded = 0;`: `float3 localFoam = above ? LocalLightsDiffuse(P, up, pixelF) : 0;` (computed once, used by both foams).
+   - Opaque branch (the last `else`), after `shaded += MainDirectionalLight(surface) * shadow;`: `float3 lights = LocalLightsSurface(surface, pixelF, false); shaded += lights; localDebug += lights;`
+   - Refraction branch from above, after `float3 reflection = skyReflection + MainDirectionalLight(specSurface) * shadow;`: `float3 lightSpec = LocalLightsSurface(specSurface, pixelF, false); reflection += lightSpec; localDebug += lightSpec;`
+   - Shore foam in that branch: `float3 foamLit = ShadingParams.z * (bodyLight + localFoam);`.
+   - Crest foam near the end: add `+ foamAlbedo * localFoam` to its `foamLit`.
+   - Just before `if (debugOut.x >= 0)`, and so before the purple fallback for `debugView >= DEBUG_THICKNESS`: `if (debugView == DEBUG_LOCAL_LIGHTS) return float4(localDebug, 1);`.
+
+Check (user, in game): at night at the scene of the M7 request screenshot, each light near the water makes a highlight that the waves stretch into a glinting path; foam near lights is lit; Quality Low (opaque sea) shows the highlights too; a character's headlamp and a spotlight block aimed at the water show the beam's mask pattern on the water; a railing between a shadow-casting spotlight and the water puts its shadow on the water (with `LocalLightShadows` on); `LocalLights` Off looks exactly like M6; DebugView `LocalLights` is black away from lights.
+
+**Step 3: light glowing in the water, seen from above (Full mode).**
+
+In the refraction branch from above, right after `float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * bodyLight * (1 - transmit);`:
+
+```hlsl
+// M7: light of the local lights scattered by the water under the surface, along the straight view ray (the seabed
+// and the lamps are drawn at their true place, PLAN 16.3 D3).
+float3 glow = LocalLightsInScatter(P, P / dist, min(pathBehind, 200), pixelF);
+body += glow;
+localDebug += glow;
+```
+
+Check (user, in game): a spotlight on a pier or a boat aimed down into the water at night lights a cone of water that ends at the seabed; a light under the surface (a submerged interior light) glows up through it; `LightScatter` 0 removes the glow and 2 doubles it; nothing changes in daylight away from lights.
+
+**Step 4: under the water, beams in the water and lamps on the underside of the surface.**
+
+1. `WaterRenderer.DrawVolumeInternal`: after `WriteGlobals(...)`, call `WaterLights.Bind(rc, false)` again. What the surface pass put in b10 is not reliable any more (16.2 (7)), so always map it again. `UnbindCommon` already unbinds it.
+2. In `UnderwaterVolumePS`, after `float3 inScatter = WaterInScatter(...);`:
+
+   ```hlsl
+   // M7: light of the local lights scattered towards the camera along the view ray, from the near plane on.
+   float3 lightScatter = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, position.xy);
+   inScatter += lightScatter;
+   ```
+
+   After the existing `DEBUG_UNDERWATER` block: `if (debugView == DEBUG_LOCAL_LIGHTS) { o.InScatter = float4(lightScatter, 0); o.Transmit = 0; }`.
+3. Surface seen from below (the `!above` refraction branch), after `shaded = through * (1 - F) + waterBody * F;`:
+
+   ```hlsl
+   // M7: lamps under the water mirror in the underside (water-to-air Fresnel: total internal reflection outside the window).
+   SurfaceInterface underside = surface;
+   underside.N = nb;
+   underside.albedo = 0;
+   underside.base_color = 0;
+   float3 lampsBelow = LocalLightsSurface(underside, pixelF, true);
+   shaded += lampsBelow;
+   localDebug += lampsBelow;
+   ```
+
+Check (user, in game): under water at night the headlamp's beam is a soft cone in the water, bright near the lamp and fading with distance; a submerged spotlight's beam is a cone cut by terrain and darker where the game shadows it; looking up near a lamp under the water, its image shows in the underside of the surface outside Snell's window; day scenes without lights are unchanged.
+
+**Step 5: under the water, local light kept apart from daylight** (closes the M6 TODO "lighting in deep water").
+
+1. `Render/LocalLightSplit.cs`:
+
+   ```csharp
+   /// <summary>
+   /// M7: under water, a copy of the LBuffer taken just before the game's directional/environment pass holds exactly the
+   /// point and spot light (PLAN 16.2 (1)), so the volume pass can dim daylight and local light each by its own water
+   /// path. Borrowed and cleared at frame start and released after the transparent stage ran, both on the render thread;
+   /// the copy itself is recorded on the lighting job's context, which the GPU runs before the transparent stage.
+   /// </summary>
+   public static class LocalLightSplit
+   {
+       /// <summary>Set by the water pass each frame: the camera is at, under or close to the water.</summary>
+       public static volatile bool WantedNext;
+       /// <summary>Decided at frame start, so both jobs agree for the whole frame.</summary>
+       public static bool ThisFrame { get; private set; }
+       public static IBorrowedRtvTexture Texture { get; private set; }
+       private static bool failed;
+
+       // BeginFrame: Release(); ThisFrame = WantedNext && !failed && Config.Current.Enabled && !WaterRenderer.Failed
+       //   && MyGBuffer.Main != null && MyGBuffer.Main.SamplesCount <= 1. If ThisFrame:
+       //   Texture = MyManagers.RwTexturesPool.BorrowRtv("WaterLocalLight", lbuffer.Size.X, lbuffer.Size.Y, MyGBuffer.LBufferFormat);
+       //   MyRender11.RC.ClearRtv(Texture, default(RawColor4));   (so a frame whose capture did not run reads zero local light)
+       // Capture(rc): if ThisFrame && Texture != null: rc.SetRtvNull(); rc.CopyResource(MyGBuffer.Main.LBuffer, Texture);
+       // EndFrame: Release();
+       // Release: Texture?.Release(); Texture = null;
+   }
+   ```
+
+   Each public method catches every exception: log it once, set `failed = true`, `ThisFrame = false`, release the texture. The water keeps rendering without the split (as in M6), and the split stays off for the session.
+2. `Patches/LocalLightSplitPatches.cs`:
+
+   ```csharp
+   [HarmonyPatch(typeof(MyRenderScheduler), nameof(MyRenderScheduler.Init))]
+   public static class RenderSchedulerInitPatch
+   {
+       public static void Prefix() => LocalLightSplit.BeginFrame();
+   }
+
+   [HarmonyPatch(typeof(MyLightsRendering), nameof(MyLightsRendering.RenderDirectionalEnvironmentLight))]
+   public static class DirectionalLightPatch
+   {
+       public static void Prefix(MyRenderContext rc) => LocalLightSplit.Capture(rc);
+   }
+   ```
+
+   In `TransparentConsumeWorkPatch.Postfix` add `LocalLightSplit.EndFrame();` after `GpuTimer.Collect();`.
+3. `WaterRenderer.DrawInternal`, once per frame: `LocalLightSplit.WantedNext = settings.LocalLights == LocalLightsMode.Full && !Config.Current.UseModUnderwaterFog && (a handled planet has CameraState.Height < Math.Max(2.0, 2 * Amplitude));`. It is armed before the camera reaches the water, so the first frame under water already has the copy.
+4. `WaterRenderer.DrawVolumeInternal`: `bool split = LocalLightSplit.ThisFrame && LocalLightSplit.Texture != null;`, passed to `WaterLights.Bind(rc, split)`; when true, also `rc.PixelShader.SetSrv(31, LocalLightSplit.Texture)` and `rc.PixelShader.SetSrvs(0, MyGBuffer.Main)`. After the draw: `rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL)` (`UnbindCommon` clears t31).
+5. `WaterPS.hlsl`, inside the existing `#ifdef WATER_VOLUME`, before `struct VolumeOut`: `#include <GBuffer/GBuffer.hlsli>` and `Texture2D<float4> WaterLocalLight : register(t31);`. In `UnderwaterVolumePS`, before `float caustic = 0;`, add `float3 viewTransmit = transmit; float3 localFix = 0; float3 localShown = 0;`. At the end of the `if (!surface && !sky)` block, after the caustics:
+
+   ```hlsl
+   // M7: transmit now dims daylight (sun and sky light) by the water above the point. The game added the local lights
+   // to this pixel before its directional pass, and the copy taken then (t31) holds exactly them: give them their own
+   // loss (the water between each light and the point, then the view path), and keep emissive surfaces bright.
+   [branch] if (LightParams.w > 0)
+   {
+       float3 local = WaterLocalLight.Load(int3(pixel, 0)).rgb;
+       float3 localTransmit = viewTransmit * LocalLightLoss(q, position.xy, viewTransmit);
+       SurfaceInterface g = read_gbuffer(pixel);
+       float3 emissive = g.albedo * g.emissive * frame_.Post.BloomEmissiveness;
+       localFix = local * (localTransmit - transmit) + emissive * (viewTransmit - transmit);
+       localShown = local * localTransmit;
+   }
+   ```
+
+   Then write `o.InScatter = float4((inScatter + localFix) * (1 - meniscus), 0);`, and in the `DEBUG_LOCAL_LIGHTS` block show `lightScatter + localShown`. `localFix` can be negative: do not clamp it. The blend computes `LBuffer × transmit + InScatter`, which is `daylight × transmit + local × localTransmit + emissive × viewTransmit`.
+
+Check (user, in game): in daytime, dive to 100 m or more with `DarkDepth` 250: the water away from lights stays near black, but the headlamp lights the seabed in front of it (going to the water's colour with distance), lit cockpit screens and lamps stay bright, and crossing the surface shows no one-frame flash. DebugView `LocalLights` under water shows only lamp-lit terrain and beams; if it shows the whole scene, the copy holds more than local light: stop and report. Also answer the M6 question: does the game's auto exposure lift the deep black sea back to navy? (Report only; not fixed in M7.)
+
+**Step 6: presets, cost and the log.**
+
+1. Add the `CostSweep` entries (16.5). Check that changing the preset sets the three driven settings and that changing one of them by hand switches to Custom.
+2. Measure with `GpuTiming` and `CostSweep` (the user runs them): (a) night, above the water, at the base from the request screenshot with 10–20 lights in view; (b) night, under water at 20 m with the headlamp and a lit grid; (c) day, open sea with no light near the water, which must match M6 within noise. Targets on the GTX 1050 Ti at 1600×900: in (a), High at most 0.3 ms above High-NoLocalLights; in (b), the volume pass at most 0.3 ms above M6, the copy included; in (c), no difference. If (a) is over: first lower the High count to 12, then skip `LocalLightsDiffuse` beyond 100 m.
+3. PLAN.md: an M7 entry in the progress log (what was built, what the user saw, the measured costs), the M6 deep-water TODO marked done, section 11 updated.
+
+### 16.7 Rules for the implementation
+
+1. Do not use the game's tiled light buffers (t13/t14) or `MyLightsRendering.GatherLights` (it fills a static list and is not thread-safe).
+2. Only read the cull lists and the lights, and call `Write*Constants` and `GetShadowMap`. Never change a list or a light.
+3. `WaterLights.Select` runs every frame on the transparent stage's job thread: no LINQ, no allocation, no locks, no game-thread objects.
+4. Keep the three constant-buffer sizes (b8, b9, b10) different, and map b10 again in the volume pass.
+5. HLSL cannot index separate textures with a variable: keep the `switch` helpers in `WaterLights.hlsli`.
+6. The glow follows the straight view ray: do not refract it.
+7. `localFix` in the volume pass may be negative: never `saturate` or `max` it, or the InScatter output.
+8. Unbind what you bind: b10, t23–t31, and the G-buffer SRVs in the volume pass.
+9. After every shader edit run `python tools/compile_shaders.py`; nothing goes into the game that the offline compiler did not accept.
+10. With `LocalLights` Off the output must be the same as M6: the loops run zero times and the split is not armed.
+11. One step per commit. Do not start the next step before the user has reported the in-game check. Comments in the project's style (why, not what); new comments name the milestone (M7).
+12. A failure in the split's patches switches only the split off (step 5); everything inside `WaterRenderer.Draw` and `DrawVolume` is already covered by the renderer's fail-safe.
+
+### 16.8 Verification
+
+| Scene | Expected |
+|---|---|
+| Night, the base on the shore from the M7 request screenshot, camera above the water | A highlight under every light near the water, stretched into a glinting path by the waves; lit foam near lights; a faint glow of the light's colour in the water below lights |
+| Character on a pier, headlamp at the water | A bright patch with the headlamp's mask pattern on the water; a glowing cone in the water below it |
+| Shadow-casting spotlight on a boat or pier, aimed into the water | A beam cone in the water ending at the seabed; a railing's shadow on the water and in the beam |
+| Lamp under the surface, seen from above | A glow through the water around it, fading with its depth |
+| Night, under water at 10–20 m | The headlamp beam as a soft cone; terrain lit by it; submerged lights glowing in the water |
+| Day, 100 m or deeper, `DarkDepth` 250 | Darkness away from lights; the headlamp lights the seabed; emissive screens bright |
+| Looking up from under the water near a lamp | Its mirror image in the underside, outside the window |
+| Crossing the surface with the headlamp on | No pop, no one-frame flash |
+| `LocalLights` Off, any scene | Identical to M6 |
+| A base with 100+ lights | At most `LocalLightCount` used; no errors; no stutter |
+| `LocalLightShadows` off, or the game's shadows off | Beams and highlights without shadows, no errors |
+| `Refraction` off (Low) | Highlights and lit foam only |
+
+Cost targets: step 6.
+
+### 16.9 Known limitations after M7
+
+- At most 32 lights (the nearest, count by preset), and spot shadows only for the spotlights the game itself gives one of its 4 shadow maps.
+- Light in the water is single scattering, evaluated per light at the point of the ray nearest the light: a ray running along a beam gets one shadow sample, so shadow shafts are coarse.
+- Refraction of light at the surface is ignored: light paths and the glow are straight.
+- Above the water, the seabed's local light is dimmed by the vertical water path, like daylight (16.3 D5).
+- Seen from below, the total internal reflection mirrors the water body and the lamps' highlights, not the glow around lamps.
+- Under water, the water path of local light is a weighted average over the listed lights; light from a lamp not in the list is assumed to have travelled about as far as the view path.
+- Particles under water are still not dimmed (M6 TODO, candidate for M8).
