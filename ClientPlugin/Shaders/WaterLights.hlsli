@@ -250,22 +250,22 @@ bool ClipToCone(float3 o, float3 d, float3 c, float3 a, float cosA, inout float 
     return t1 > t0;
 }
 
-// Reflector mask and shadow of spotlight i at x, each on its own (1 for a point light): the in-scattering takes the mask
-// at several points of a ray and the shadow (7 taps) at one.
-float SpotMaskAt(uint i, float3 x)
+// Reflector mask times shadow of spotlight i at x, with one shadow tap instead of the 7-tap PCF (1 for a point light):
+// the in-scattering takes it at several points of every ray, and averaging them softens the shadow anyway.
+float SpotFactorLite(uint i, float3 x)
 {
     if (Lights[i].SpotDirCos.w < -1.5)
         return 1;
     float4 sm = mul(float4(x, 1), Lights[i].Shadow);
-    return sm.w <= 1e-4 ? 1 : SpotMask((int)Lights[i].Factors.w, sm.xy / sm.w);
-}
-
-float SpotShadowAt(uint i, float3 x)
-{
-    if (Lights[i].SpotDirCos.w < -1.5)
+    if (sm.w <= 1e-4)
         return 1;
-    float4 sm = mul(float4(x, 1), Lights[i].Shadow);
-    return sm.w <= 1e-4 ? 1 : SpotShadow((int)Lights[i].Factors.z, sm.xyz / sm.w);
+    sm.xyz /= sm.w;
+    float mask = SpotMask((int)Lights[i].Factors.w, sm.xy);
+    int slot = (int)Lights[i].Factors.z;
+    if (slot < 0 || LightParams.z <= 0 || any(sm.xy <= 0) || any(sm.xy >= 1) || sm.z <= 0)
+        return mask;
+    float shadow = SpotShadowTap(slot, sm.xy, min(sm.z * (1 - 0.0001), 1 - pow(2, -20)));
+    return mask * (1 - (1 - shadow) * (1 - frame_.Light.shadowFadeout));
 }
 
 #define GLOW_PIECES 4
@@ -275,11 +275,12 @@ float SpotShadowAt(uint i, float3 x)
 // in-scattering (UnderwaterColor x extinction x irradiance / pi). Per light, the integral of its distance falloff along
 // the part of the ray inside its sphere (and cone) is analytic. That part is cut into GLOW_PIECES pieces of equal falloff
 // integral; in each, the water loss (view path + path from the light) is integrated exactly as a linear optical depth
-// between the piece's ends, and the range window, phase and reflector mask are taken at its middle. The shadow is taken
-// once, at the point nearest the light. (M7 step 3 fix: one loss for the whole part, taken at the point nearest the
+// between the piece's ends, and the range window, phase, reflector mask and shadow (one tap) are taken at its middle.
+// (M7 step 3 fix: one loss for the whole part, taken at the point nearest the
 // light, made long beams green and several times too bright where the ray heads away from the light and blue and too dark
 // where it heads towards it, with a hard edge between. Checked against brute-force integration on 160 random scenes:
-// median error 3%, 95th percentile 14%.)
+// median error 3%, 95th percentile 14%. M7 step 4 fix: the shadow was taken once per ray, at the point nearest the
+// light, so a ray whose one point fell in a shadow lost its whole glow: dark ghost bands away from the real shadow.)
 float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
 {
     float strength = LightParams.y;
@@ -337,12 +338,11 @@ float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
             float window = max(GetAttenuation(dm, range, 0).x, 0);
             float cosT = dot(toLight / dm, d);
             float phase = (1 - g * g) / pow(max(1 + g * g - 2 * g * cosT, 1e-4), 1.5);
-            sum += loss * (window * phase * SpotMaskAt(i, x));
+            sum += loss * (window * phase * SpotFactorLite(i, x));
             tauA = tauB;
             eA = eB;
         }
-        float shadow = SpotShadowAt(i, o + d * clamp(-b, t0, t1));
-        acc += Lights[i].ColorFalloff.rgb * sum * (Lights[i].Factors.y * integral * shadow / GLOW_PIECES);
+        acc += Lights[i].ColorFalloff.rgb * sum * (Lights[i].Factors.y * integral / GLOW_PIECES);
     }
     return acc * UnderwaterColor.rgb * ext * (strength / M_PI);
 }
