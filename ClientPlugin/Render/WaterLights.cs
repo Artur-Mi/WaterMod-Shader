@@ -5,6 +5,7 @@ using VRage.Render.Scene;
 using VRage.Render11.Common;
 using VRage.Render11.Culling;
 using VRage.Render11.LightingStage;
+using VRage.Render11.RenderContext;
 using VRage.Render11.Resources;
 using VRageMath;
 using VRageRender;
@@ -199,6 +200,29 @@ public static class WaterLights
         Array.Clear(candidateMask, 0, n);
 
         LogPeriodically();
+    }
+
+    /// <summary>
+    /// Uploads the list to b10 and binds the spot shadow maps, masks and the shadow comparison sampler. Always maps a fresh
+    /// buffer: what an earlier pass put in a buffer of this size is not reliable (PLAN 16.2 (7)). Binds with count 0 when
+    /// LocalLights is Off, so the loops run zero times.
+    /// </summary>
+    public static void Bind(MyRenderContext rc, bool split)
+    {
+        var header = new Vector4(Count, Scatter, ShadowCount > 0 ? 1 : 0, split ? 1 : 0);
+        var header2 = new Vector4(ShadowTexel, 0, 0, 0);
+        IConstantBuffer cb = rc.GetObjectCB(CbSize);
+        var mapping = MyMapping.MapDiscard(rc, cb);
+        mapping.WriteAndPosition(ref header);
+        mapping.WriteAndPosition(ref header2);
+        mapping.WriteAndPosition(gpu, MaxLights, 0);
+        mapping.Unmap();
+        rc.DeviceContext.PixelShader.SetConstantBuffer(10, cb.Buffer);
+        for (int i = 0; i < ShadowSlots; i++)
+            rc.PixelShader.SetSrv(23 + i, shadowMaps[i]);
+        for (int i = 0; i < MaskSlots; i++)
+            rc.PixelShader.SetSrv(27 + i, masks[i]);
+        rc.PixelShader.SetSampler(15, MySamplerStateManager.Shadowmap);
     }
 
     private static void AddCandidate(ref int n, ref WaterLightGpu d, IDepthTexture shadowMap, ISrvBindable mask,

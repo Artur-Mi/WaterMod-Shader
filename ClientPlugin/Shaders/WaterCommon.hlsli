@@ -87,4 +87,18 @@ float DepthBelowSurfaceNearCamera(float3 d)
     return swell - height;
 }
 
+#define WATER_IOR 1.33
+
+// Unpolarised Fresnel reflectance for light leaving the water into the air (M6); 1 beyond the critical angle.
+float FresnelWaterToAir(float cosI)
+{
+    float sinT2 = WATER_IOR * WATER_IOR * (1 - cosI * cosI);
+    if (sinT2 >= 1)
+        return 1;
+    float cosT = sqrt(1 - sinT2);
+    float rs = (WATER_IOR * cosI - cosT) / (WATER_IOR * cosI + cosT);
+    float rp = (WATER_IOR * cosT - cosI) / (WATER_IOR * cosT + cosI);
+    return saturate(0.5 * (rs * rs + rp * rp));
+}
+
 #endif

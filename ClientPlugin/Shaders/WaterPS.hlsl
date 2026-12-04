@@ -10,6 +10,7 @@
 #include <Shadows/Csm.hlsli>
 #endif
 #include "WaterCommon.hlsli"
+#include "WaterLights.hlsli"
 
 #define DEBUG_NONE 0
 #define DEBUG_LIGHTING 1
@@ -22,6 +23,7 @@
 #define DEBUG_CAUSTICS 8
 #define DEBUG_REFLECTIONS 9
 #define DEBUG_UNDERWATER 10
+#define DEBUG_LOCAL_LIGHTS 11
 
 #ifdef WATER_REFRACTION
 // Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
@@ -159,20 +161,6 @@ float SunShadow(float3 worldPosition, uint2 pixel)
 #endif
 }
 
-#define WATER_IOR 1.33
-
-// Unpolarised Fresnel reflectance for light leaving the water into the air (M6); 1 beyond the critical angle.
-float FresnelWaterToAir(float cosI)
-{
-    float sinT2 = WATER_IOR * WATER_IOR * (1 - cosI * cosI);
-    if (sinT2 >= 1)
-        return 1;
-    float cosT = sqrt(1 - sinT2);
-    float rs = (WATER_IOR * cosI - cosT) / (WATER_IOR * cosI + cosT);
-    float rp = (WATER_IOR * cosT - cosI) / (WATER_IOR * cosT + cosI);
-    return saturate(0.5 * (rs * rs + rp * rp));
-}
-
 // Light the water body scatters towards the eye along a ray under water (M6). The light from above at depth z is
 // E0 * exp(-K z) (K = absorption), so the radiance of an endless water body there is S * E0 * exp(-K z); along the ray
 // it fades with the extinction sigma (absorption + out-scattering) and the depth changes as z(t) = z0 - mu * t
@@ -303,6 +291,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
 
     uint debugView = (uint)DetailParams.z;
     uint2 pixel = (uint2)input.Position.xy;
+    float2 pixelF = input.Position.xy;
+    float3 localDebug = 0;
     // Seen from above or below, per pixel (M6): whether this pixel's near-plane point is under the water. With the
     // camera at the waterline the screen splits cleanly; a passing crest wets only part of it. The CPU says when
     // the whole frame is on one side, which skips the test.
@@ -463,6 +453,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
     surface.depth = depth;
     surface.native_depth = input.Position.z;
 
+    // M7: local light on foam, computed once for both foams.
+    float3 localFoam = above ? LocalLightsDiffuse(P, up, pixelF) : 0;
     float3 shaded = 0;
     float3 debugOut = -1;
     float edgeWeight = 1;
@@ -524,13 +516,17 @@ float4 WaterSurfacePS(WaterVertexOut input)
             skyReflection = lerp(skyReflection, ssr.rgb * F, ssr.a);
         }
         float3 reflection = skyReflection + MainDirectionalLight(specSurface) * shadow;
+        // M7: highlights of the local lights, stretched by the waves like the sun's.
+        float3 lightSpec = LocalLightsSurface(specSurface, pixelF, false);
+        reflection += lightSpec;
+        localDebug += lightSpec;
         shaded = body * (1 - F) + reflection;
 
         // Shore foam (PLAN 5.7, 5.9), measured by the vertical water depth at the unshifted point behind, a
         // property of the world point. On a beach that varies slowly; on a vertical face (hull, block, rock) it
         // grows at once below the waterline, so faces get only a thin line.
         float foamAmount = ShoreFoam(P, vertical0, footprint, seaState) * saturate(DetailParams.y);
-        float3 foamLit = ShadingParams.z * bodyLight;
+        float3 foamLit = ShadingParams.z * (bodyLight + localFoam);
         shaded = lerp(shaded, foamLit, foamAmount);
 
         // Soft edge (applied after fog, since the scene copy is already fogged): fade to the unshifted
@@ -611,6 +607,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
         if (debugView != DEBUG_LIGHTING)
             shaded += AmbientSpecular(surface.f0, gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
         shaded += MainDirectionalLight(surface) * shadow;
+        // M7: highlights of the local lights on the opaque sea.
+        float3 lights = LocalLightsSurface(surface, pixelF, false);
+        shaded += lights;
+        localDebug += lights;
     }
 
     // Crest foam: high and steep swell + chop, broken up by the ripples. Lit diffusely only.
@@ -648,10 +648,13 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float3 foamAlbedo = ShadingParams.z;
         float ln = saturate(dot(-frame_.Light.directionalLightVec, up));
         float3 foamLit = foamAlbedo / M_PI * ln * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
-            + AmbientDiffuse(foamAlbedo, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+            + AmbientDiffuse(foamAlbedo, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
+            + foamAlbedo * localFoam;
         shaded = lerp(shaded, foamLit, foam);
     }
 
+    if (debugView == DEBUG_LOCAL_LIGHTS)
+        return float4(localDebug, 1);
     if (debugOut.x >= 0)
         return float4(debugOut, 1);
     if (debugView >= DEBUG_THICKNESS && debugView != DEBUG_UNDERWATER)

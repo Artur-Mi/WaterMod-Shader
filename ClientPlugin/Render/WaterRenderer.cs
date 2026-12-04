@@ -504,6 +504,7 @@ public static class WaterRenderer
             rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
             rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
         }
+        WaterLights.Bind(rc, false);
     }
 
     /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
@@ -550,6 +551,10 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(17, null);
         rc.PixelShader.SetSrv(SceneColorSlot, null);
         rc.PixelShader.SetSrv(SceneDepthSlot, null);
+        // M7: the local lights' b10 (bound past the stage caches) and t23-t31. s15 stays: the transparent stage binds it too.
+        rc.DeviceContext.PixelShader.SetConstantBuffer(10, null);
+        for (int slot = 23; slot <= 31; slot++)
+            rc.PixelShader.SetSrv(slot, null);
         // The transparent stage expects the previous frame's cascades at b4 on every stage.
         rc.AllShaderStages.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBufferOld);
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
