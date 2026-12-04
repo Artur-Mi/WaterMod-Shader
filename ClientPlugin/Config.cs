@@ -60,7 +60,7 @@ public class Config : INotifyPropertyChanged
     private float meshDetail = 4f;
     private bool gpuTiming = false;
     private bool useModUnderwaterFog = false;
-    private float underwaterFog = 1f;
+    private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
     private float darkDepth = 250f;
     private Color underwaterColor = new Color(10, 60, 140);
