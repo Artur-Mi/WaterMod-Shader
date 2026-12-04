@@ -60,6 +60,10 @@ public class Config : INotifyPropertyChanged
     private float meshDetail = 4f;
     private bool gpuTiming = false;
     private bool useModUnderwaterFog = false;
+    private float underwaterFog = 1f;
+    private bool overrideUnderwaterColor = false;
+    private float darkDepth = 250f;
+    private Color underwaterColor = new Color(10, 60, 140);
     private bool costSweep = false;
     private bool applyingPreset;
 
@@ -150,6 +154,34 @@ public class Config : INotifyPropertyChanged
     {
         get => clarity;
         set => SetField(ref clarity, value);
+    }
+
+    [Slider(0.1f, 4f, 0.05f, description: "How thick the water looks from inside: higher fades distant things into the water colour sooner, lower sees further")]
+    public float UnderwaterFog
+    {
+        get => underwaterFog;
+        set => SetField(ref underwaterFog, value);
+    }
+
+    [Slider(30f, 1500f, 10f, description: "Depth in metres where the daylight from above is down to 1%: below it the sea goes from deep blue to black")]
+    public float DarkDepth
+    {
+        get => darkDepth;
+        set => SetField(ref darkDepth, value);
+    }
+
+    [Checkbox(description: "Use the colour below for the water seen from inside, instead of the sea colour")]
+    public bool OverrideUnderwaterColor
+    {
+        get => overrideUnderwaterColor;
+        set => SetField(ref overrideUnderwaterColor, value);
+    }
+
+    [Color(description: "Colour of the water seen from inside, near the surface; deeper down it still darkens and turns bluer as the light from above is absorbed")]
+    public Color UnderwaterColor
+    {
+        get => underwaterColor;
+        set => SetField(ref underwaterColor, value);
     }
 
     [Checkbox(description: "Under water, use the Water Mod's own fog and sun dimming instead of this plugin's underwater pass (absorption, scattering, caustics)")]

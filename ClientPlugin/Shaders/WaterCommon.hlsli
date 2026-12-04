@@ -34,7 +34,8 @@ cbuffer WaterGlobals : register(b8)
     // M6 (underwater)
     float4 CameraCell;         // xyz swell noise lattice cell at the camera's direction (int bits), w camera height above radius + tide (m)
     float4 CameraFrac;         // xyz swell noise offset of the camera from that cell, w near clip distance (m)
-    float4 UnderwaterParams;   // x camera side (1 all above, -1 all below, 0 test per pixel), y meniscus darkening, z volume pass on, w unused
+    float4 UnderwaterParams;
+    float4 UnderwaterColor;    // rgb in-scattered colour of the water body seen from inside (linear), w grey loss of daylight with depth (per m)   // x camera side (1 all above, -1 all below, 0 test per pixel), y meniscus darkening, z volume pass on, w underwater fog density multiplier (view-ray extinction)
     float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre

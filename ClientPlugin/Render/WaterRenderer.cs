@@ -41,6 +41,7 @@ public static class WaterRenderer
         public Vector4 CameraCell;
         public Vector4 CameraFrac;
         public Vector4 UnderwaterParams;
+        public Vector4 UnderwaterColor;
         // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
     }
 
@@ -561,7 +562,7 @@ public static class WaterRenderer
             GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, 0f, 0f),
             CameraCell = new Vector4(IntBits(st.Cell.X), IntBits(st.Cell.Y), IntBits(st.Cell.Z), st.HeightAboveTide),
             CameraFrac = new Vector4(st.Frac, NearClip()),
-            UnderwaterParams = new Vector4(st.Side, 0.55f, volumePending ? 1f : 0f, 0f),
+            UnderwaterParams = new Vector4(st.Side, 0.55f, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
             SunDirAmbient = new Vector4(toSun, 0.04f),
             SeaColor = new Vector4(fog, 1f),
             SunColor = new Vector4(sun, 0f),
@@ -606,8 +607,16 @@ public static class WaterRenderer
         g.Absorption = new Vector4(sigma, 0.06f / clarity);
         // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
         Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
-        // w: brightness of the water body seen from inside (M6), relative to the M4 scatter colour seen through the surface.
-        g.ScatterColor = new Vector4(scatter, 3f);
+        g.ScatterColor = new Vector4(scatter, 0f);
+        // The water body seen from inside (M6): 3x the M4 scatter colour, or the user's underwater colour.
+        Vector3 inside = scatter * 3f;
+        if (config.OverrideUnderwaterColor)
+        {
+            var c = config.UnderwaterColor.ToVector3();
+            inside = new Vector3((float)Math.Pow(c.X, 2.2), (float)Math.Pow(c.Y, 2.2), (float)Math.Pow(c.Z, 2.2)) * 0.9f;
+        }
+        // w: grey loss of the light from above per metre (particles, plankton), so that light is at 1% at DarkDepth.
+        g.UnderwaterColor = new Vector4(inside, 4.6f / MathHelper.Clamp(config.DarkDepth, 10f, 5000f));
         // x refraction shift (metres of displacement per unit of surface slope), y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
         g.WaterParams = new Vector4(0.5f, 0.6f, 0.45f, frameSettings.Caustics ? 1f : 0f);
     }

@@ -178,12 +178,23 @@ float FresnelWaterToAir(float cosI)
 // it fades with the extinction sigma (absorption + out-scattering) and the depth changes as z(t) = z0 - mu * t
 // (mu = cosine of the ray to the up direction). Integrated exactly, so rays slightly above and slightly below the
 // horizontal meet in the same colour, and the surface seen from below (its reflected ray) uses the same law.
+float3 DaylightLoss()
+{
+    return Absorption.rgb + UnderwaterColor.w;
+}
+
 float3 WaterInScatter(float3 E0, float z0, float mu, float len)
 {
-    float3 K = Absorption.rgb;
-    float3 sigma = Absorption.rgb + Absorption.w;
-    float3 k = sigma - K * mu; // > 0: sigma > K and |mu| <= 1
-    return ScatterColor.rgb * ScatterColor.w * E0 * exp(-K * max(z0, 0)) * sigma * (1 - exp(-k * len)) / k;
+    // Daylight from above fades per channel (absorption) and evenly (UnderwaterColor.w: particles), so the deep sea
+    // goes from blue to black.
+    float3 K = DaylightLoss();
+    float3 sigma = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
+    // A rising ray leaves the water at the surface.
+    if (mu > 1e-3)
+        len = min(len, max(z0, 0) / mu);
+    float3 k = sigma - K * mu;
+    k = abs(k) < 1e-4 ? 1e-4 : k;
+    return UnderwaterColor.rgb * E0 * exp(-K * max(z0, 0)) * sigma * (1 - exp(-k * len)) / k;
 }
 
 float ChopSlopeAmp(uint i)
@@ -712,7 +723,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor;
     float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, upC, 1) * frame_.Light.ambientDiffuseFactor;
     // Extinction along the view ray: absorption plus out-scattering (grey), so everything fades into the water colour.
-    float3 extinction = Absorption.rgb + Absorption.w;
+    float3 extinction = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
     float3 transmit = exp(-extinction * path);
     float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
 
@@ -720,7 +731,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     [branch] if (!surface && !sky)
     {
         // The scene was lit by the full sun and sky: take off what the water above it absorbs on the way down.
-        transmit *= exp(-Absorption.rgb * zPoint);
+        transmit *= exp(-DaylightLoss() * zPoint);
         // Caustics on the sunlit seabed (M4 pattern), only where the seabed's own shadow lookup sees the sun.
         float minSigma = min(extinction.r, min(extinction.g, extinction.b));
         [branch] if (WaterParams.w > 0 && sunUp > 0.05 && path < 300 && minSigma * (path + zPoint) < 4.6)
