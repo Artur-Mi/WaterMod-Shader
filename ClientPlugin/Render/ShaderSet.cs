@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using VRage.FileSystem;
+using SharpDX.Direct3D;
 using VRageRender;
 
 namespace ClientPlugin.Render;
@@ -24,7 +25,40 @@ public static class ShaderSet
         RegexOptions.Compiled);
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
-    public static MyPixelShaders.Id PixelShader = MyPixelShaders.Id.NULL;
+    /// <summary>Pixel shader per shadow permutation, indexed by <see cref="ShadowVariant"/>.</summary>
+    public static readonly MyPixelShaders.Id[] PixelShaders = { MyPixelShaders.Id.NULL, MyPixelShaders.Id.NULL, MyPixelShaders.Id.NULL, MyPixelShaders.Id.NULL };
+
+    // Same defines as the game's main-view shadow gather (MyShadowCascadesPostProcess.InitShaders).
+    private static readonly ShaderMacro[][] PixelMacros =
+    {
+        new[] { new ShaderMacro("NO_SHADOWS", null) },
+        new[] { new ShaderMacro("ENABLE_PCF", null), new ShaderMacro("PoissonSamplesNum", 8) },
+        new[]
+        {
+            new ShaderMacro("ENABLE_PCF", null), new ShaderMacro("PoissonSamplesNum", 12),
+            new ShaderMacro("HIGHER_CASCADE_PREFERENCE", null), new ShaderMacro("ENABLE_CASCADE_BLEND", null),
+        },
+        new[]
+        {
+            new ShaderMacro("ENABLE_PCF", null), new ShaderMacro("PoissonSamplesNum", 16),
+            new ShaderMacro("HIGHER_CASCADE_PREFERENCE", null), new ShaderMacro("ENABLE_DISTORTION", null),
+            new ShaderMacro("ENABLE_CASCADE_BLEND", null),
+        },
+    };
+
+    /// <summary>The permutation matching the game's current shadow settings (as MyLightsRendering and the shadow gather pick).</summary>
+    public static int ShadowVariant()
+    {
+        if (!MyRender11.Settings.EnableShadows || !MyRender11.DebugOverrides.Shadows ||
+            MyRender11.Settings.User.ShadowQuality == MyShadowsQuality.DISABLED)
+            return 0;
+        switch (MyRender11.Settings.User.ShadowGPUQuality)
+        {
+            case MyRenderQualityEnum.LOW: return 1;
+            case MyRenderQualityEnum.NORMAL: return 2;
+            default: return 3;
+        }
+    }
 
     private static bool attempted;
     private static bool ok;
@@ -49,13 +83,17 @@ public static class ShaderSet
         Flatten(Path.Combine(sourceDir, "WaterPS.hlsl"), psFlat);
 
         VertexShader = MyVertexShaders.Create(vsFlat);
-        PixelShader = MyPixelShaders.Create(psFlat);
-        ok = VertexShader != MyVertexShaders.Id.NULL && PixelShader != MyPixelShaders.Id.NULL;
+        ok = VertexShader != MyVertexShaders.Id.NULL;
+        for (int i = 0; i < PixelShaders.Length; i++)
+        {
+            PixelShaders[i] = MyPixelShaders.Create(psFlat, PixelMacros[i]);
+            ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;
+        }
 
         if (ok)
             Log.Info($"Shaders compiled from {sourceDir} in {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms");
         else
-            Log.Warn($"Shader compilation failed (vs {VertexShader != MyVertexShaders.Id.NULL}, ps {PixelShader != MyPixelShaders.Id.NULL}); see the game log above for compiler errors");
+            Log.Warn($"Shader compilation failed (vs {VertexShader != MyVertexShaders.Id.NULL}, ps {string.Join(",", Array.ConvertAll(PixelShaders, p => p != MyPixelShaders.Id.NULL))}); see the game log above for compiler errors");
         return ok;
     }
 

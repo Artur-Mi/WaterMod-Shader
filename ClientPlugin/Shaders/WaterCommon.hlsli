@@ -8,6 +8,8 @@
 
 #define MAX_INSTANCES 512
 #define INSTANCE_STRIDE 7
+#define CHOP_WAVES 8
+#define RIPPLE_LAYERS 2
 
 cbuffer WaterGlobals : register(b8)
 {
@@ -20,6 +22,13 @@ cbuffer WaterGlobals : register(b8)
     float4 SunColor;           // rgb sun radiance used for N.L shading
     float4 WaveParams;         // x wave amplitude (WaveHeight * weather), y noise units per unit of direction (Radius * WaveScale * 0.01),
                                // z noise units per metre (WaveScale * 0.01), w 1 = waves on
+    // M3 (pixel shader only)
+    float4 DetailParams;       // x detail wave strength, y foam amount, z debug view, w sea state scale
+    float4 ShadingParams;      // x albedo scale of the sea colour, y base slope variance, z foam albedo, w unused
+    float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
+    float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
+    float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre
+    float4 RippleFrac[RIPPLE_LAYERS];  // xyz noise offset of the camera from that cell, w height amplitude (m)
 };
 
 // Per patch, INSTANCE_STRIDE float4:

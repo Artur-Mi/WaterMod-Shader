@@ -1,10 +1,13 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using ClientPlugin.Bridge;
 using SharpDX.Direct3D;
 using VRage.Render11.RenderContext;
 using VRage.Render11.Resources;
+using VRage.Render11.Common;
+using VRage.Render11.Resources.Textures;
+using VRage.Render11.LightingStage.EnvironmentProbe;
 using VRageMath;
 using VRageRender;
 
@@ -29,12 +32,46 @@ public static class WaterRenderer
         public Vector4 SeaColor;
         public Vector4 SunColor;
         public Vector4 WaveParams;
+        public Vector4 DetailParams;
+        public Vector4 ShadingParams;
+        // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
     }
+
+    // Visual-only detail waves (PLAN 5.4). Fixed world-axis directions spread over the sphere, so
+    // every point of a planet has several waves running roughly along its surface; the shader fades
+    // each one by how tangential it is. Wavelengths in metres, slope amplitudes (A*k) at sea state 1.
+    private static readonly Vector3D[] ChopDirections =
+    {
+        Vector3D.Normalize(new Vector3D(1, 0.3, 0.2)),
+        Vector3D.Normalize(new Vector3D(-0.4, 1, 0.1)),
+        Vector3D.Normalize(new Vector3D(0.2, -0.3, 1)),
+        Vector3D.Normalize(new Vector3D(0.8, 0.7, -0.5)),
+        Vector3D.Normalize(new Vector3D(-0.6, -0.2, 0.9)),
+        Vector3D.Normalize(new Vector3D(0.5, -1, -0.4)),
+        Vector3D.Normalize(new Vector3D(-1, 0.5, -0.6)),
+        Vector3D.Normalize(new Vector3D(0.1, 0.8, 0.8)),
+    };
+    private static readonly double[] ChopWavelengths = { 2.3, 3.7, 5.3, 7.9, 11.0, 16.0, 23.0, 33.0 };
+    private const float ChopSlope = 0.05f;
+    private const int ChopWaves = 8;
+
+    // Ripple layers: noise units per metre, height amplitude (m), drift velocity (m/s, world axes).
+    private static readonly double[] RippleFrequency = { 0.8, 0.3 };
+    private static readonly float[] RippleHeight = { 0.025f, 0.06f };
+    private static readonly Vector3D[] RippleVelocity = { new Vector3D(0.7, 0.25, -0.35), new Vector3D(-0.3, 0.55, 0.4) };
+    private const int RippleLayers = 2;
+
+    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 2;
+    private static readonly Vector4[] detailVectors = new Vector4[DetailVectorCount];
+
+    // Detail-wave clock in seconds: follows the simulation speed and stops on pause.
+    private static double detailTime;
+    private static long detailStamp;
 
     private const int GlobalsSlot = 8;
     private const int InstancesSlot = 9;
     private const int InstancesPerDraw = 512; // matches MAX_INSTANCES in WaterCommon.hlsli
-    private static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals));
+    private static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals)) + DetailVectorCount * 16;
     private static readonly int InstancesSize = InstancesPerDraw * OceanQuadtree.Stride * 16;
 
     private static readonly OceanQuadtree quadtree = new OceanQuadtree();
@@ -113,6 +150,7 @@ public static class WaterRenderer
         Vector3D cameraPos = MyRender11.Environment.Matrices.CameraPosition;
         Matrix viewProj = MyRender11.Environment.Matrices.ViewProjectionAt0;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        AdvanceDetailTime(now, planets[0].TicksPerSecond);
 
         bool begun = false;
         try
@@ -131,7 +169,7 @@ public static class WaterRenderer
                 if (!begun)
                 {
                     rc.BeginProfilingBlock("WaterSurface");
-                    Begin(rc);
+                    Begin(rc, ShaderSet.ShadowVariant());
                     begun = true;
                 }
 
@@ -149,7 +187,17 @@ public static class WaterRenderer
         }
     }
 
-    private static void Begin(MyRenderContext rc)
+    private static void AdvanceDetailTime(long now, double ticksPerSecond)
+    {
+        if (detailStamp != 0)
+        {
+            double dt = (now - detailStamp) / (double)System.Diagnostics.Stopwatch.Frequency;
+            detailTime += Math.Min(Math.Max(dt, 0), 0.1) * ticksPerSecond / 60.0;
+        }
+        detailStamp = now;
+    }
+
+    private static void Begin(MyRenderContext rc, int shadowVariant)
     {
         // Drop the G-buffer SRVs a previous pass may have left bound: depth is bound writable
         // below, and D3D would silently unbind it behind the stage caches otherwise.
@@ -164,7 +212,22 @@ public static class WaterRenderer
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         rc.VertexShader.Set(ShaderSet.VertexShader);
-        rc.PixelShader.Set(ShaderSet.PixelShader);
+        rc.PixelShader.Set(ShaderSet.PixelShaders[shadowVariant]);
+
+        // The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.
+        rc.PixelShader.SetConstantBuffer(0, MyCommon.FrameConstants);
+        rc.PixelShader.SetSamplers(0, MySamplerStateManager.StandardSamplers);
+        rc.PixelShader.SetSrv(10, MyManagers.Textures.GetTempTexture(MyRender11.Environment.Data.Skybox,
+            new MyTextureStreamingManager.QueryArgs { SkipQualityReduction = true, TextureType = MyFileTextureEnum.CUBEMAP }, 10000));
+        rc.PixelShader.SetSrv(11, MyManagers.EnvironmentProbe.CloseCubemapFinal);
+        rc.PixelShader.SetSrv(17, MyManagers.EnvironmentProbe.FarCubemapFinal);
+        rc.PixelShader.SetSrv(15, MyCommon.GetAmbientBrdfLut());
+        if (shadowVariant != 0)
+        {
+            rc.PixelShader.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBuffer);
+            rc.PixelShader.SetSampler(15, MySamplerStateManager.Shadowmap);
+            rc.PixelShader.SetSrv(16, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
+        }
     }
 
     private static void End(MyRenderContext rc)
@@ -177,7 +240,15 @@ public static class WaterRenderer
         rc.SetRasterizerState(null);
         rc.SetBlendState(null);
         rc.SetRtvNull();
-        // b0 (frame), b4 (cascades) and the samplers the transparent stage set are untouched.
+
+        rc.PixelShader.SetSrv(10, null);
+        rc.PixelShader.SetSrv(11, null);
+        rc.PixelShader.SetSrv(15, null);
+        rc.PixelShader.SetSrv(16, null);
+        rc.PixelShader.SetSrv(17, null);
+        // The transparent stage expects the previous frame's cascades at b4 on every stage.
+        rc.AllShaderStages.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBufferOld);
+        // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
     }
 
     private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, bool waves, double amplitude)
@@ -200,12 +271,56 @@ public static class WaterRenderer
             WaveParams = new Vector4((float)amplitude, (float)(water.Radius * noisePerMetre), (float)noisePerMetre, waves ? 1f : 0f),
         };
 
+        var config = Config.Current;
+        float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
+        g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
+        g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, 0f);
+        WriteDetailVectors(cameraPos - water.Center, seaState);
+
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
         mapping.WriteAndPosition(ref g);
+        mapping.WriteAndPosition(detailVectors, DetailVectorCount, 0);
         mapping.Unmap();
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
+    }
+
+    /// <summary>
+    /// Phases and lattice cells are computed in double at the camera, so the shader only adds
+    /// small camera-relative offsets: no precision loss on large planets or after long sessions.
+    /// </summary>
+    private static void WriteDetailVectors(Vector3D cameraFromCenter, float seaState)
+    {
+        double t = detailTime;
+        float slope = ChopSlope * (float)Math.Sqrt(seaState);
+        for (int i = 0; i < ChopWaves; i++)
+        {
+            double k = 2 * Math.PI / ChopWavelengths[i];
+            Vector3D kv = ChopDirections[i] * k;
+            double omega = Math.Sqrt(9.81 * k);
+            double phase = Vector3D.Dot(kv, cameraFromCenter) - omega * t;
+            phase -= Math.Floor(phase / (2 * Math.PI)) * 2 * Math.PI;
+            detailVectors[i] = new Vector4((Vector3)kv, (float)phase);
+        }
+        for (int i = 0; i < ChopWaves / 4; i++)
+            detailVectors[ChopWaves + i] = new Vector4(slope);
+
+        int cellBase = ChopWaves + ChopWaves / 4;
+        float heightScale = (float)Math.Sqrt(seaState);
+        for (int r = 0; r < RippleLayers; r++)
+        {
+            double f = RippleFrequency[r];
+            Vector3D p = (cameraFromCenter - RippleVelocity[r] * t) * f;
+            var cell = new Vector3D(Math.Floor(p.X), Math.Floor(p.Y), Math.Floor(p.Z));
+            Vector3D frac = p - cell;
+            detailVectors[cellBase + r] = new Vector4(
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cell.X), 0),
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cell.Y), 0),
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cell.Z), 0),
+                (float)f);
+            detailVectors[cellBase + RippleLayers + r] = new Vector4((Vector3)frac, RippleHeight[r] * heightScale);
+        }
     }
 
     private static void DrawInstances(MyRenderContext rc)
