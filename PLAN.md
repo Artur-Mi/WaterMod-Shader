@@ -582,6 +582,8 @@ Check (user, in game): a spotlight on a pier or a boat aimed down into the water
    localDebug += lampsBelow;
    ```
 
+4. Added after the in-game check: lamps above the water seen from below through Snell's window. `LocalLightsThroughWindow` (WaterLights.hlsli) gives each lamp above the water the sun's lobe around the refracted ray (falloff, cone, mask, shadow; gloss factor), added to `through` next to `sunLobe` in the `!above` branch.
+
 Check (user, in game): under water at night the headlamp's beam is a soft cone in the water, bright near the lamp and fading with distance; a submerged spotlight's beam is a cone cut by terrain and darker where the game shadows it; looking up near a lamp under the water, its image shows in the underside of the surface outside Snell's window; day scenes without lights are unchanged.
 
 **Step 5: under the water, local light kept apart from daylight** (closes the M6 TODO "lighting in deep water").

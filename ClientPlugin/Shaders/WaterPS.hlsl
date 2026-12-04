@@ -599,7 +599,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
             // The sun seen through the surface: a lobe around the refracted ray, as sharp as the surface is smooth.
             float spec = clamp(2 / max(variance, 1e-6) - 2, 4, 4000);
             float sunLobe = pow(saturate(dot(T, toSun)), spec) * (spec + 2) / (2 * M_PI);
-            through = airView + sunLight * sunLobe;
+            // M7: lamps above the water, seen through the window the same way.
+            float3 lampsAbove = LocalLightsThroughWindow(P, T, spec, pixelF);
+            through = airView + sunLight * sunLobe + lampsAbove;
+            localDebug += lampsAbove * (1 - F);
         }
         shaded = through * (1 - F) + waterBody * F;
         // M7: lamps under the water mirror in the underside (water-to-air Fresnel: total internal reflection outside the window).

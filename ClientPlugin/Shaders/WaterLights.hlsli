@@ -192,6 +192,34 @@ float3 LocalLightsDiffuse(float3 x, float3 n, float2 pixel)
     return acc / M_PI;
 }
 
+// Lamps above the water seen from below, through Snell's window (M7, added after the step 4 in-game check; the sun gets
+// the same lobe in WaterPS.hlsl): each lamp's irradiance at the surface point x (falloff, cone, mask, shadow) spread over
+// a lobe around the refracted view ray T, as sharp as the surface is smooth (spec). The water-to-air Fresnel is applied by
+// the caller.
+float3 LocalLightsThroughWindow(float3 x, float3 T, float spec, float2 pixel)
+{
+    float3 acc = 0;
+    uint count = (uint)LightParams.x;
+    [loop] for (uint i = 0; i < count; i++)
+    {
+        if (!LightTouchesPixel(i, pixel))
+            continue;
+        float above = LightAboveWater(i);
+        float3 toLight = Lights[i].PosRange.xyz - x;
+        float d = length(toLight);
+        float range = Lights[i].PosRange.w;
+        if (above <= 0 || d >= range)
+            continue;
+        float3 L = toLight / d;
+        float lobe = pow(saturate(dot(T, L)), spec) * (spec + 2) / (2 * M_PI);
+        if (lobe <= 1e-6)
+            continue;
+        float2 att = GetAttenuation(d, range, Lights[i].ColorFalloff.w);
+        acc += Lights[i].ColorFalloff.rgb * (att.x * att.y * Lights[i].Factors.x * lobe * above * SpotFactor(i, x, L, true));
+    }
+    return acc;
+}
+
 // Clips [t0, t1] to the part of the ray o + t d inside the forward cone with apex c, unit axis a and cos of the half
 // aperture cosA (< 1). The forward cone is convex, so the result is one interval. Returns false when nothing is left.
 bool ClipToCone(float3 o, float3 d, float3 c, float3 a, float cosA, inout float t0, inout float t1)
