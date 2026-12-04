@@ -20,6 +20,7 @@ public enum WaterDebugView
     Caustics,
     Reflections,
     Underwater,
+    LocalLights,
 }
 
 public enum WaterQuality
@@ -36,6 +37,13 @@ public enum SsrQuality
     Off,
     Low,
     High,
+}
+
+public enum LocalLightsMode
+{
+    Off,
+    Surface,
+    Full,
 }
 
 public class Config : INotifyPropertyChanged
@@ -64,6 +72,10 @@ public class Config : INotifyPropertyChanged
     private bool overrideUnderwaterColor = false;
     private float darkDepth = 250f;
     private Color underwaterColor = new Color(10, 60, 140);
+    private LocalLightsMode localLights = LocalLightsMode.Full;
+    private float localLightCount = 16f;
+    private bool localLightShadows = true;
+    private float lightScatter = 1f;
     private bool costSweep = false;
     private bool applyingPreset;
 
@@ -81,7 +93,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref enabled, value);
     }
 
-    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow and Mesh detail. Changing one of those switches to Custom.")]
+    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, Local lights, Local light count and Local light shadows. Changing one of those switches to Custom.")]
     public WaterQuality Quality
     {
         get => quality;
@@ -205,6 +217,35 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref seaColor, value);
     }
 
+    [Separator("Lights")]
+    [Dropdown(description: "Ship, station and character lights on the sea. Surface: highlights on the water and lit foam. Full: also light glowing in the water, spotlight beams, and under water local light kept apart from daylight.")]
+    public LocalLightsMode LocalLights
+    {
+        get => localLights;
+        set => SetDriven(ref localLights, value);
+    }
+
+    [Slider(4f, 32f, 4f, description: "How many of the nearest lights the sea uses.")]
+    public float LocalLightCount
+    {
+        get => localLightCount;
+        set => SetDriven(ref localLightCount, value);
+    }
+
+    [Checkbox(description: "Spotlight shadows on the sea and in light beams (the game's spotlight shadow maps, at most 4).")]
+    public bool LocalLightShadows
+    {
+        get => localLightShadows;
+        set => SetDriven(ref localLightShadows, value);
+    }
+
+    [Slider(0f, 3f, 0.05f, description: "How brightly the water glows around lights and in spotlight beams.")]
+    public float LightScatter
+    {
+        get => lightScatter;
+        set => SetField(ref lightScatter, value);
+    }
+
     [Separator("Debug")]
     [Dropdown(description: "Show one term of the sea shading instead of the final colour")]
     public WaterDebugView DebugView
@@ -259,6 +300,9 @@ public class Config : INotifyPropertyChanged
             Ripples = q >= 1;
             Glow = q >= 1 ? 1f : 0f;
             MeshDetail = q switch { 0 => 3f, 1 => 3.5f, 2 => 4f, _ => 5f };
+            LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full;
+            LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f };
+            LocalLightShadows = q >= 2;
         }
         finally
         {

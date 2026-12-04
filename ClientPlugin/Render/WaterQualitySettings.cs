@@ -14,6 +14,9 @@ public sealed class WaterQualitySettings
     public bool Ripples;
     public float Glow;
     public float MeshDetail;
+    public LocalLightsMode LocalLights;
+    public float LocalLightCount;
+    public bool LocalLightShadows;
     public bool Budgeted = true;
 
     public static WaterQualitySettings FromConfig(Config c) => new WaterQualitySettings
@@ -26,6 +29,9 @@ public sealed class WaterQualitySettings
         Ripples = c.Ripples,
         Glow = c.Glow,
         MeshDetail = c.MeshDetail,
+        LocalLights = c.LocalLights,
+        LocalLightCount = c.LocalLightCount,
+        LocalLightShadows = c.LocalLightShadows,
     };
 
     /// <summary>The preset's values, as <see cref="Config"/> applies them.</summary>
@@ -42,6 +48,9 @@ public sealed class WaterQualitySettings
             Ripples = q >= 1,
             Glow = q >= 1 ? 1f : 0f,
             MeshDetail = q switch { 0 => 3f, 1 => 3.5f, 2 => 4f, _ => 5f },
+            LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full,
+            LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f },
+            LocalLightShadows = q >= 2,
         };
     }
 
@@ -56,7 +65,7 @@ public sealed class WaterQualitySettings
     }
 
     public override string ToString() =>
-        $"{Label} (Refraction {Refraction}, Reflections {Reflections}, Caustics {Caustics}, Ripples {Ripples}, Glow {Glow:F2}, MeshDetail {MeshDetail:F2})";
+        $"{Label} (Refraction {Refraction}, Reflections {Reflections}, Caustics {Caustics}, Ripples {Ripples}, Glow {Glow:F2}, MeshDetail {MeshDetail:F2}, LocalLights {LocalLights}, LocalLightCount {LocalLightCount:F0}, LocalLightShadows {LocalLightShadows})";
 }
 
 /// <summary>

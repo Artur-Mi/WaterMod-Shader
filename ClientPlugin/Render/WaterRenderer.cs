@@ -90,8 +90,8 @@ public static class WaterRenderer
     private const int GlobalsSlot = 8;
     private const int InstancesSlot = 9;
     private const int InstancesPerDraw = 512; // matches MAX_INSTANCES in WaterCommon.hlsli
-    private static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals)) + DetailVectorCount * 16;
-    private static readonly int InstancesSize = InstancesPerDraw * OceanQuadtree.Stride * 16;
+    internal static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals)) + DetailVectorCount * 16;
+    internal static readonly int InstancesSize = InstancesPerDraw * OceanQuadtree.Stride * 16;
 
     private const int SceneColorSlot = 20;
     private const int SceneDepthSlot = 21;
@@ -217,6 +217,23 @@ public static class WaterRenderer
                 volumePlanet = i;
         }
         LogCameraSide(volumePlanet < 0 ? 1 : cameraStates[volumePlanet].Side);
+
+        // M7: the frame's lights near the sea, against the sea the camera is closest to.
+        if (settings.LocalLights != LocalLightsMode.Off)
+        {
+            int nearest = 0;
+            for (int i = 1; i < planets.Length; i++)
+            {
+                if (Math.Abs(cameraStates[i].Height) < Math.Abs(cameraStates[nearest].Height))
+                    nearest = i;
+            }
+            var ns = cameraStates[nearest];
+            float scatter = settings.LocalLights == LocalLightsMode.Full ? Config.Current.LightScatter : 0f;
+            WaterLights.Select(planets[nearest], cameraPos, ref viewProj, (int)Math.Round(settings.LocalLightCount),
+                settings.LocalLightShadows, scatter, ns.Side == 1, ns.Amplitude);
+        }
+        else
+            WaterLights.Clear();
         bool refraction = settings.Refraction || volumePlanet >= 0;
         volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
 
