@@ -495,6 +495,11 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float3 transmit = exp(-Absorption.rgb * path);
         float3 seabedLight = exp(-Absorption.rgb * vertical);
         float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * bodyLight * (1 - transmit);
+        // M7: light of the local lights scattered by the water under the surface, along the straight view ray (the seabed
+        // and the lamps are drawn at their true place, PLAN 16.3 D3).
+        float3 glow = LocalLightsInScatter(P, P / dist, min(pathBehind, 200), pixelF);
+        body += glow;
+        localDebug += glow;
 
         // Surface reflection on top, weighted by Fresnel (Schlick, F0 0.02).
         float F = 0.02 + 0.98 * pow(1 - saturate(dot(n, V)), 5);
