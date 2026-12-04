@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -27,6 +27,12 @@ public static class WaterModBridge
     public static WaterFrame Current => current;
 
     public static bool ApiReady { get; private set; }
+
+    /// <summary>The mod's compiled script assembly for this session (null until the API arrives).</summary>
+    public static Assembly ModAssembly { get; private set; }
+
+    /// <summary>Raised on the game thread when a session ends.</summary>
+    public static event Action SessionUnloading;
 
     // API delegates (exact keys and types from WaterAPIComponent / WaterModAPI V3.22)
     private static Func<MyPlanet, bool> hasWater;
@@ -101,6 +107,8 @@ public static class WaterModBridge
         {
             Log.Error(e, "Could not unregister the Water Mod API handler");
         }
+        try { SessionUnloading?.Invoke(); }
+        catch (Exception e) { Log.Error(e, "Session unload handler failed"); }
         if (registered || ApiReady)
             Log.Info("Session unloading: bridge cleared");
         Clear();
@@ -110,6 +118,7 @@ public static class WaterModBridge
     {
         registered = false;
         ApiReady = false;
+        ModAssembly = null;
         hasWater = null; getPhysicalData = null; getWaveData = null; getRenderData = null;
         getTideData = null; getTideDirection = null; getClosestSurfacePoint = null;
         waterComponentType = null; waveTimerField = null; settingsField = null;
@@ -149,6 +158,7 @@ public static class WaterModBridge
             Log.Info($"Water Mod API received ({dict.Count} entries); core API {(ApiReady ? "ready" : "MISSING, bridge off")}");
 
             Assembly modAssembly = hasWater?.Method?.DeclaringType?.Assembly;
+            ModAssembly = modAssembly;
             if (modAssembly != null)
                 ResolveReflection(modAssembly);
             else

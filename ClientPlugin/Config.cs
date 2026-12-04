@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using ClientPlugin.Settings;
@@ -20,7 +20,7 @@ public class Config : INotifyPropertyChanged
     public readonly string Title = "Water Mod Shader";
 
     [Separator("General")]
-    [Checkbox(description: "Turn the plugin on (M0: the water data bridge; rendering arrives in M1)")]
+    [Checkbox(description: "Draw the sea with the GPU water surface. Off gives the sea back to the Water Mod at once.")]
     public bool Enabled
     {
         get => enabled;

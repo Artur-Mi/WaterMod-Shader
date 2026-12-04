@@ -1,8 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 
-/* Uncomment to enable publicizer support, extend with the game assemblies you need to publicize
-
-[assembly: IgnoresAccessChecksTo("Sandbox.Game")]
-[assembly: IgnoresAccessChecksTo("SpaceEngineers.Game")]
-
-*/
+// The renderer internals (MyRenderContext, MyGBuffer, shader registries) live in VRage.Render11.
+[assembly: IgnoresAccessChecksTo("VRage.Render11")]

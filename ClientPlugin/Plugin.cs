@@ -2,6 +2,7 @@
 using System.Reflection;
 using ClientPlugin.Bridge;
 using ClientPlugin.DebugView;
+using ClientPlugin.Render;
 using ClientPlugin.Settings;
 using ClientPlugin.Settings.Layouts;
 using HarmonyLib;
@@ -37,6 +38,7 @@ public class Plugin : IPlugin
             var harmony = new Harmony(Name);
             harmony.PatchAll(Assembly.GetExecutingAssembly());
             WaterModBridge.Init();
+            WaterTakeover.Init();
             Log.Info($"Initialized (Enabled {Config.Current.Enabled}, DebugDraw {Config.Current.DebugDraw}, assets {AssetFolder ?? "none"})");
         }
         catch (Exception e)
@@ -48,23 +50,34 @@ public class Plugin : IPlugin
     public void Dispose()
     {
         // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
+        WaterTakeover.Dispose();
         WaterModBridge.Dispose();
         Instance = null;
     }
 
     public void Update()
     {
-        if (updateFailed || !Config.Current.Enabled)
+        if (updateFailed)
             return;
         try
         {
+            // The bridge keeps running while disabled, so turning Enabled off hands
+            // the sea back to the mod at once and turning it on takes it again.
             WaterModBridge.Update();
-            WaterDebugDraw.Draw();
+            WaterTakeover.Update();
+            if (Config.Current.Enabled)
+                WaterDebugDraw.Draw();
         }
         catch (Exception e)
         {
             updateFailed = true;
-            Log.Error(e, "Update failed; plugin off until restart");
+            try
+            {
+                WaterRenderer.PublishHandled(new Bridge.WaterSnapshot[0]);
+                ModSurfaceSuppression.Remove();
+            }
+            catch { }
+            Log.Error(e, "Update failed; plugin off until restart, the mod's sea is restored");
         }
     }
 
