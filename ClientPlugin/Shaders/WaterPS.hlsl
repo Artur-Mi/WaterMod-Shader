@@ -76,6 +76,77 @@ float CausticPattern(float3 q)
     return c * c * 4;
 }
 
+// Integer hash -> three values in [0, 1).
+float3 Hash3(int3 c)
+{
+    uint h = (uint)c.x * 73856093u ^ (uint)c.y * 19349663u ^ (uint)c.z * 83492791u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    uint3 v = uint3(h, h * 747796405u + 2891336453u, h * 2654435769u + 1013904223u);
+    v ^= v >> 16;
+    return (v & 0xFFFFu) / 65536.0;
+}
+
+// Cellular noise: distances to the nearest and second-nearest feature point (lattice split like the ripples).
+float2 Worley(int3 cell, float3 offset)
+{
+    int3 c = cell + (int3)floor(offset);
+    float3 f = frac(offset);
+    float d1 = 9, d2 = 9;
+    [unroll] for (int z = -1; z <= 1; z++)
+    [unroll] for (int y = -1; y <= 1; y++)
+    [unroll] for (int x = -1; x <= 1; x++)
+    {
+        int3 o = int3(x, y, z);
+        float3 d = o + Hash3(c + o) - f;
+        float dd = dot(d, d);
+        if (dd < d1) { d2 = d1; d1 = dd; }
+        else if (dd < d2) d2 = dd;
+    }
+    return sqrt(float2(d1, d2));
+}
+
+// Shore foam at a point with the given vertical water depth. The waterline itself is the mod's: it moves
+// only as the mod's swell and tide move the surface. Returns the foam amount.
+float ShoreFoam(float3 P, float vertical, float footprint, float seaState)
+{
+    // Surf scales with the sea: calm water keeps only a faint line at the edge.
+    float surf = saturate((seaState - 0.3) / 0.7) * min(seaState, 1.5);
+    float width = 0.1 + 0.25 * surf;          // foam zone, metres of vertical depth
+    float band = 1 - saturate(vertical / width);
+    float atEdge = smoothstep(0, 0.006, vertical);
+
+    // Thin bright line right at the waterline.
+    float line0 = atEdge * exp(-vertical / 0.035) * (0.35 + 0.65 * surf);
+    if (band <= 0 || surf <= 0)
+        return saturate(line0);
+
+    // Patches (~3 m) break the band up; their noise also warps the bubbles so no cell shape shows.
+    float4 patchNoise = WaveNoiseGrad(asint(ShoreCell[1].xyz), ShoreFrac[1].xyz + P * ShoreCell[1].w);
+    float patches = saturate(0.75 + 1.2 * patchNoise.w);
+
+    // A gentle pulse, out of step along the shore.
+    float t = ShadingParams.w / ShoreFrac[0].w;
+    float pulse = 0.75 + 0.25 * sin(6.2831853 * (t + patchNoise.w * 1.5));
+
+    float density = band * patches * pulse * saturate(surf * 1.3);
+
+    // Bubbly foam: cellular noise read as holes (the cells) in a foam sheet; the holes shrink where the foam
+    // is dense and open up where it thins. Two scales, warped.
+    float3 warp = patchNoise.xyz * 0.6;
+    float f1 = Worley(asint(ShoreCell[0].xyz), ShoreFrac[0].xyz + P * ShoreCell[0].w + warp).x;
+    float f2 = Worley(asint(ShoreCell[2].xyz), ShoreFrac[2].xyz + P * ShoreCell[2].w + warp * 2.3).x;
+    float hole = lerp(0.7, 0.05, saturate(density * 1.6));
+    float sheet = smoothstep(hole - 0.12, hole + 0.08, f1);
+    float fine = smoothstep(hole * 0.9 - 0.1, hole * 0.9 + 0.1, f2);
+    float bubbles = sheet * lerp(1, fine, 0.6);
+
+    // Far away the bubbles would alias: fade to their average coverage.
+    float detail = saturate(1.5 - footprint * ShoreCell[2].w * 2);
+    float coverage = lerp(saturate(density * 1.4) * 0.75, bubbles * saturate(density * 3), detail);
+
+    return saturate(line0 + coverage * atEdge);
+}
+
 // Blinn-Phong exponent of the game's SpecularPhong, inverted: gloss for a given total slope variance
 // (Beckmann m^2 = slope variance, Blinn-Phong n = 2/m^2 - 2).
 float GlossFromVariance(float variance)
@@ -84,7 +155,7 @@ float GlossFromVariance(float variance)
     return saturate((exp2(-10.0 / sqrt(n)) - 0.03) / 0.968);
 }
 
-float4 __pixel_shader(WaterVertexOut input) : SV_Target0
+float4 WaterSurfacePS(WaterVertexOut input)
 {
     float3 P = input.ViewPos;
     float dist = length(P);
@@ -104,6 +175,9 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
     thickness = min(max(sceneDepth0 - depth, 0) * dist / max(depth, 1e-3), SKY_THICKNESS);
     // Calm the shallows: normals and specular settle where the water thins to nothing.
     calm = above ? saturate(thickness / (WaterParams.y * 2.5)) : 1;
+    // Vertical water depth at the point behind.
+    float3 bed0 = P * (min(sceneDepth0, 1e6) / max(depth, 1e-3));
+    float vertical0 = max(dot(P - bed0, up), 0);
 #endif
 
     // Metres covered by one pixel, for filtering the detail waves.
@@ -254,26 +328,19 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
             + MainDirectionalLight(specSurface) * shadow;
         shaded = body * (1 - F) + reflection;
 
-        // Shore foam: an animated, broken-up band where the water thins out; lit like crest foam.
-        // Measured by the vertical water depth at the unshifted point behind: on a beach that is a wide band,
-        // on a vertical face (hull, block, rock) only a thin line at the waterline. The view-ray thickness
-        // painted whole submerged faces white.
-        float3 bed0 = P * (min(sceneDepth0, 1e6) / max(depth, 1e-3));
-        float vertical0 = max(dot(P - bed0, up), 0);
-        float band = 1 - saturate(vertical0 / WaterParams.z);
-        float t = ShadingParams.w;
-        float surf = 0.5 + 0.5 * sin(vertical0 * 14.0 - t * 1.3 + rippleBreakup * 2.0);
-        float shoreFoam = band * band * saturate(surf * 1.4 + rippleBreakup * 0.8 - 0.2) * saturate(DetailParams.y);
-        shoreFoam *= saturate(vertical0 / 0.03);
+        // Shore foam (PLAN 5.7, 5.9), measured by the vertical water depth at the unshifted point behind, a
+        // property of the world point. On a beach that varies slowly; on a vertical face (hull, block, rock) it
+        // grows at once below the waterline, so faces get only a thin line.
+        float foamAmount = ShoreFoam(P, vertical0, footprint, seaState) * saturate(DetailParams.y);
         float3 foamLit = ShadingParams.z * bodyLight;
-        shaded = lerp(shaded, foamLit, saturate(shoreFoam));
+        shaded = lerp(shaded, foamLit, foamAmount);
 
         // Soft edge (applied after fog, since the scene copy is already fogged): fade to the unshifted
-        // scene where the thickness goes to zero.
-        float edge = saturate(thickness / WaterParams.y);
-        edgeWeight = edge * edge * (3 - 2 * edge);
+        // scene at the waterline and where the view-ray thickness goes to zero.
+        float edgeV = smoothstep(0, 0.02, vertical0);
+        float edgeT = saturate(thickness / WaterParams.y);
+        edgeWeight = edgeV * edgeT * edgeT * (3 - 2 * edgeT);
         sceneBehind = SceneColor.Load(int3(pixel, 0)).rgb;
-
         if (debugView == DEBUG_THICKNESS)
             debugOut = float3(saturate(thickness / 2), saturate(thickness / 10), saturate(thickness / 50));
         else if (debugView == DEBUG_REFRACTION)
@@ -324,4 +391,9 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
         return float4(foam.xxx, 1);
 
     return float4(lerp(sceneBehind, Fog(shaded, depth), edgeWeight), 1);
+}
+
+float4 __pixel_shader(WaterVertexOut input) : SV_Target0
+{
+    return WaterSurfacePS(input);
 }

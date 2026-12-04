@@ -35,6 +35,8 @@ cbuffer WaterGlobals : register(b8)
     float4 RippleFrac[RIPPLE_LAYERS];  // xyz noise offset of the camera from that cell, w height amplitude (m)
     float4 CausticCell[RIPPLE_LAYERS]; // as RippleCell, at the caustic scale (w noise units per metre)
     float4 CausticFrac[RIPPLE_LAYERS]; // as RippleFrac, at the caustic scale
+    float4 ShoreCell[3];               // world-fixed lattice cells at the camera: [0] bubbles, [1] patches/warp, [2] fine bubbles (w units per metre)
+    float4 ShoreFrac[3];               // offsets of the camera from those cells; [0].w foam pulse period (s)
 };
 
 // Per patch, INSTANCE_STRIDE float4:

@@ -67,7 +67,15 @@ public static class WaterRenderer
     // Caustic layers (PLAN 5.7): the ripple layers' drift, at a finer noise scale.
     private static readonly double[] CausticScale = { 1.6, 2.3 };
 
-    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4;
+    // Shore foam anchors (static, world-fixed), units per metre: 0 = bubbles, 1 = patches and warp, 2 = fine bubbles.
+    private static readonly double[] ShoreAnchorScale = { 3.0, 0.3, 7.0 };
+    private const int ShoreAnchors = 3;
+
+    /// <summary>Period of the gentle shore-foam pulse in seconds; the shader clock wraps at a whole number of periods.</summary>
+    private const double FoamPulsePeriod = 7.0;
+    private const double ShoreClockWrap = FoamPulsePeriod * 512;
+
+    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2;
     private static readonly Vector4[] detailVectors = new Vector4[DetailVectorCount];
 
     // Detail-wave clock in seconds: follows the simulation speed and stops on pause.
@@ -316,7 +324,7 @@ public static class WaterRenderer
 
         float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
-        g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, (float)(detailTime % 4096.0));
+        g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, (float)(detailTime % ShoreClockWrap));
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
 
@@ -395,6 +403,20 @@ public static class WaterRenderer
                 BitConverter.ToSingle(BitConverter.GetBytes((int)cc.Z), 0),
                 (float)fc);
             detailVectors[cellBase + 3 * RippleLayers + r] = new Vector4((Vector3)(pc - cc), 0f);
+        }
+
+        int shoreBase = cellBase + 4 * RippleLayers;
+        for (int a = 0; a < ShoreAnchors; a++)
+        {
+            double f = ShoreAnchorScale[a];
+            Vector3D p = cameraFromCenter * f;
+            var cell = new Vector3D(Math.Floor(p.X), Math.Floor(p.Y), Math.Floor(p.Z));
+            detailVectors[shoreBase + a] = new Vector4(
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cell.X), 0),
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cell.Y), 0),
+                BitConverter.ToSingle(BitConverter.GetBytes((int)cell.Z), 0),
+                (float)f);
+            detailVectors[shoreBase + ShoreAnchors + a] = new Vector4((Vector3)(p - cell), a == 0 ? (float)FoamPulsePeriod : 0f);
         }
     }
 
