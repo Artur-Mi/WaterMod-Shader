@@ -34,6 +34,9 @@ public static class WaterRenderer
         public Vector4 WaveParams;
         public Vector4 DetailParams;
         public Vector4 ShadingParams;
+        public Vector4 WaterParams;
+        public Vector4 Absorption;
+        public Vector4 ScatterColor;
         // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
     }
 
@@ -73,6 +76,11 @@ public static class WaterRenderer
     private const int InstancesPerDraw = 512; // matches MAX_INSTANCES in WaterCommon.hlsli
     private static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals)) + DetailVectorCount * 16;
     private static readonly int InstancesSize = InstancesPerDraw * OceanQuadtree.Stride * 16;
+
+    private const int SceneColorSlot = 20;
+    private const int SceneDepthSlot = 21;
+    private static IBorrowedRtvTexture sceneColorCopy;
+    private static IBorrowedDepthStencilTexture sceneDepthCopy;
 
     private static readonly OceanQuadtree quadtree = new OceanQuadtree();
 
@@ -169,7 +177,7 @@ public static class WaterRenderer
                 if (!begun)
                 {
                     rc.BeginProfilingBlock("WaterSurface");
-                    Begin(rc, ShaderSet.ShadowVariant());
+                    Begin(rc, ShaderSet.Variant(Config.Current.Refraction));
                     begun = true;
                 }
 
@@ -197,12 +205,27 @@ public static class WaterRenderer
         detailStamp = now;
     }
 
-    private static void Begin(MyRenderContext rc, int shadowVariant)
+    private static void Begin(MyRenderContext rc, int variant)
     {
+        int shadowVariant = variant % ShaderSet.ShadowVariants;
+        bool refraction = variant >= ShaderSet.ShadowVariants;
+
         // Drop the G-buffer SRVs a previous pass may have left bound: depth is bound writable
         // below, and D3D would silently unbind it behind the stage caches otherwise.
         rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
         rc.VertexShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
+
+        if (refraction)
+        {
+            // Scene copies (PLAN 5.5 step 1): the lit opaque scene and its depth, before the sea is drawn
+            // into them. Same recipe as MyTransparentRendering's decal depth copy. MSAA never gets here.
+            var gbuffer = MyGBuffer.Main;
+            var size = gbuffer.LBuffer.Size;
+            sceneColorCopy = MyManagers.RwTexturesPool.BorrowRtv("WaterSceneColor", size.X, size.Y, MyGBuffer.LBufferFormat);
+            rc.CopyResource(gbuffer.LBuffer, sceneColorCopy);
+            sceneDepthCopy = MyManagers.RwTexturesPool.BorrowDepthStencil("WaterSceneDepth", size.X, size.Y, MyRender11.Settings.User.HqDepth);
+            rc.CopyResource(gbuffer.DepthStencil, sceneDepthCopy);
+        }
 
         rc.SetScreenViewport();
         rc.SetRtv(MyGBuffer.Main.DepthStencil.Dsv, MyGBuffer.Main.LBuffer);
@@ -212,7 +235,7 @@ public static class WaterRenderer
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         rc.VertexShader.Set(ShaderSet.VertexShader);
-        rc.PixelShader.Set(ShaderSet.PixelShaders[shadowVariant]);
+        rc.PixelShader.Set(ShaderSet.PixelShaders[variant]);
 
         // The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.
         rc.PixelShader.SetConstantBuffer(0, MyCommon.FrameConstants);
@@ -227,6 +250,11 @@ public static class WaterRenderer
             rc.PixelShader.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBuffer);
             rc.PixelShader.SetSampler(15, MySamplerStateManager.Shadowmap);
             rc.PixelShader.SetSrv(16, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
+        }
+        if (refraction)
+        {
+            rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
+            rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
         }
     }
 
@@ -246,6 +274,12 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(15, null);
         rc.PixelShader.SetSrv(16, null);
         rc.PixelShader.SetSrv(17, null);
+        rc.PixelShader.SetSrv(SceneColorSlot, null);
+        rc.PixelShader.SetSrv(SceneDepthSlot, null);
+        sceneColorCopy?.Release();
+        sceneColorCopy = null;
+        sceneDepthCopy?.Release();
+        sceneDepthCopy = null;
         // The transparent stage expects the previous frame's cascades at b4 on every stage.
         rc.AllShaderStages.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBufferOld);
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
@@ -258,6 +292,12 @@ public static class WaterRenderer
         Vector3 toSun = -light.SunLightDirection;
         Vector3 sun = light.SunColorRaw * light.SunDiffuseFactor / MathHelper.Pi;
         var fog = (Vector3)water.FogColor;
+        var config = Config.Current;
+        if (config.OverrideColor)
+        {
+            var c = config.SeaColor.ToVector3();
+            fog = new Vector3((float)Math.Pow(c.X, 2.2), (float)Math.Pow(c.Y, 2.2), (float)Math.Pow(c.Z, 2.2));
+        }
 
         var g = new Globals
         {
@@ -271,10 +311,10 @@ public static class WaterRenderer
             WaveParams = new Vector4((float)amplitude, (float)(water.Radius * noisePerMetre), (float)noisePerMetre, waves ? 1f : 0f),
         };
 
-        var config = Config.Current;
         float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
-        g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, 0f);
+        g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, (float)(detailTime % 4096.0));
+        WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
@@ -284,6 +324,26 @@ public static class WaterRenderer
         mapping.Unmap();
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
+    }
+
+    /// <summary>
+    /// Absorption and scattering (PLAN 5.7) derived from the planet's sea colour: channels the colour lacks are
+    /// absorbed faster (red first in a blue sea), so shallow water over a bright seabed reads turquoise and
+    /// deep water converges on the sea colour, which is also the in-scattered albedo.
+    /// </summary>
+    private static void WriteWaterOptics(ref Globals g, Vector3 sea, Config config)
+    {
+        float max = Math.Max(Math.Max(sea.X, sea.Y), Math.Max(sea.Z, 1e-3f));
+        Vector3 norm = sea / max;
+        float clarity = Math.Max(config.Clarity, 0.05f);
+        // Per metre at Clarity 1: ~0.30 for a missing channel, 0.04 for the dominant one.
+        Vector3 sigma = (new Vector3(0.04f) + (Vector3.One - norm) * 0.26f) / clarity;
+        g.Absorption = new Vector4(sigma, 0f);
+        // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
+        Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
+        g.ScatterColor = new Vector4(scatter, 0f);
+        // x refraction strength, y shore soft width (m), z shore foam width (m), w caustics on
+        g.WaterParams = new Vector4(0.6f, 0.6f, 2.5f, config.Caustics ? 1f : 0f);
     }
 
     /// <summary>

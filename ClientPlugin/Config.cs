@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using ClientPlugin.Settings;
 using ClientPlugin.Settings.Elements;
+using VRageMath;
 
 namespace ClientPlugin;
 
@@ -14,6 +15,9 @@ public enum WaterDebugView
     Normals,
     Gloss,
     FoamMask,
+    Thickness,
+    Refraction,
+    Caustics,
 }
 
 public class Config : INotifyPropertyChanged
@@ -25,6 +29,11 @@ public class Config : INotifyPropertyChanged
     private bool parityProbe = false;
     private float detailWaves = 1f;
     private float foam = 1f;
+    private bool refraction = true;
+    private bool caustics = true;
+    private float clarity = 1f;
+    private bool overrideColor = false;
+    private Color seaColor = new Color(20, 70, 90);
     private WaterDebugView debugView = WaterDebugView.None;
 
     #endregion
@@ -53,6 +62,42 @@ public class Config : INotifyPropertyChanged
     {
         get => foam;
         set => SetField(ref foam, value);
+    }
+
+    [Separator("Transparency")]
+    [Checkbox(description: "See-through water: seabed visible through the surface, refraction, depth colour, soft shore and shore foam. Copies the scene colour and depth each frame. Off is the Low preset (opaque sea, no copies).")]
+    public bool Refraction
+    {
+        get => refraction;
+        set => SetField(ref refraction, value);
+    }
+
+    [Checkbox(description: "Animated light patterns on the sunlit seabed seen through shallow water. Needs Refraction.")]
+    public bool Caustics
+    {
+        get => caustics;
+        set => SetField(ref caustics, value);
+    }
+
+    [Slider(0.2f, 4f, 0.05f, description: "How clear the water is. Higher sees deeper; lower turns to the sea colour sooner.")]
+    public float Clarity
+    {
+        get => clarity;
+        set => SetField(ref clarity, value);
+    }
+
+    [Checkbox(description: "Use the colour below as the deep sea colour instead of the planet's colour from the Water Mod")]
+    public bool OverrideColor
+    {
+        get => overrideColor;
+        set => SetField(ref overrideColor, value);
+    }
+
+    [Color(description: "Deep sea colour used when the override is on")]
+    public Color SeaColor
+    {
+        get => seaColor;
+        set => SetField(ref seaColor, value);
     }
 
     [Separator("Debug")]

@@ -17,6 +17,23 @@
 #define DEBUG_NORMALS 3
 #define DEBUG_GLOSS 4
 #define DEBUG_FOAM 5
+#define DEBUG_THICKNESS 6
+#define DEBUG_REFRACTION 7
+#define DEBUG_CAUSTICS 8
+
+#ifdef WATER_REFRACTION
+// Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
+Texture2D<float4> SceneColor : register(t20);
+Texture2D<float> SceneDepth : register(t21);
+
+#define SKY_THICKNESS 10000.0
+
+// Linear view depth of the scene copy (reversed-Z, infinite far plane: sky = 0 -> very deep).
+float SceneViewDepth(float hw)
+{
+    return hw <= 0 ? 1e7 : compute_depth(hw);
+}
+#endif
 
 float SunShadow(float3 worldPosition, uint2 pixel)
 {
@@ -46,6 +63,20 @@ float ChopSlopeAmp(uint i)
     return ChopSlope[i / 4][i % 4];
 }
 
+// Procedural caustics: two drifting ripple-noise layers; light focuses where both pass through zero.
+float CausticPattern(float3 q)
+{
+    float c = 1;
+    [unroll]
+    for (uint r = 0; r < RIPPLE_LAYERS; r++)
+    {
+        float f = RippleCell[r].w * (r == 0 ? 1.6 : 2.3);
+        float n = WaveNoiseGrad(asint(RippleCell[r].xyz), RippleFrac[r].xyz * (r == 0 ? 1.6 : 2.3) + q * f).w;
+        c *= saturate(1 - abs(n) * 3.5);
+    }
+    return c * c * 4;
+}
+
 // Blinn-Phong exponent of the game's SpecularPhong, inverted: gloss for a given total slope variance
 // (Beckmann m^2 = slope variance, Blinn-Phong n = 2/m^2 - 2).
 float GlossFromVariance(float variance)
@@ -60,6 +91,21 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
     float dist = length(P);
     float3 V = -P / max(dist, 1e-4);
     float3 up = normalize(input.Normal);
+
+    bool above = dot(V, up) >= 0;
+    uint debugView = (uint)DetailParams.z;
+    uint2 pixel = (uint2)input.Position.xy;
+    float depth = -world_to_view(P).z; // linear view depth, as compute_depth()
+
+    // Thickness: water along the view ray, from the surface to the scene behind it.
+    float thickness = 1e4;
+    float calm = 1;
+#ifdef WATER_REFRACTION
+    float sceneDepth0 = SceneViewDepth(SceneDepth.Load(int3(pixel, 0)));
+    thickness = min(max(sceneDepth0 - depth, 0) * dist / max(depth, 1e-3), SKY_THICKNESS);
+    // Calm the shallows: normals and specular settle where the water thins to nothing.
+    calm = above ? saturate(thickness / (WaterParams.y * 2.5)) : 1;
+#endif
 
     // Metres covered by one pixel, for filtering the detail waves.
     float footprint = max(length(ddx(P)), length(ddy(P)));
@@ -108,6 +154,7 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
         rippleBreakup += g.w;
     }
 
+    grad *= calm;
     float3 tangentGrad = grad - dot(grad, up) * up;
     float3 n = normalize(up - tangentGrad);
 
@@ -124,14 +171,12 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
     float variance = ShadingParams.y + lostVariance + pixelVariance;
     float gloss = GlossFromVariance(variance);
 
-    float depth = -world_to_view(P).z; // linear view depth, as compute_depth()
     float ambientFarFactor = GetAmbientFarFactor(depth);
-    float shadow = SunShadow(P, (uint2)input.Position.xy);
+    float shadow = SunShadow(P, pixel);
 
     // Water body: a dark dielectric with the mod's sea colour as albedo.
     SurfaceInterface surface = (SurfaceInterface)0;
     float3 albedo = SeaColor.rgb * ShadingParams.x;
-    uint debugView = (uint)DetailParams.z;
     if (debugView == DEBUG_LIGHTING)
         albedo = 0.5;
     surface.base_color = albedo;
@@ -148,10 +193,98 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
     surface.native_depth = input.Position.z;
 
     float3 shaded = 0;
-    shaded += AmbientDiffuse(albedo, n, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
-    if (debugView != DEBUG_LIGHTING)
-        shaded += AmbientSpecular(surface.f0, gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
-    shaded += MainDirectionalLight(surface) * shadow;
+    float3 debugOut = -1;
+    float edgeWeight = 1;
+    float3 sceneBehind = 0;
+#ifdef WATER_REFRACTION
+    if (above && debugView != DEBUG_LIGHTING)
+    {
+        // Light reaching into the water body: sun x shadow on the surface plus sky light (PLAN 5.7).
+        float3 toSun = -frame_.Light.directionalLightVec;
+        float sunUp = saturate(dot(toSun, up));
+        float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
+        float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+
+        // Refraction: shift by the surface slope, more through thicker water, less with distance.
+        float2 res = frame_.Screen.resolution;
+        float3 slopeView = world_to_view(n - up);
+        float shiftMetres = WaterParams.x * min(thickness, 6) * calm;
+        float2 shift = float2(slopeView.x, -slopeView.y) * shiftMetres * 0.5
+            * float2(frame_.Environment.projection_matrix._11, frame_.Environment.projection_matrix._22) / max(depth, 0.5);
+        float2 uv0 = (input.Position.xy) / res;
+        float2 uv = saturate(uv0 + shift);
+        float sceneDepth = SceneViewDepth(SceneDepth.SampleLevel(PointSampler, uv, 0));
+        bool reject = sceneDepth < depth; // the shifted sample is in front of the water: no halo
+        float3 refracted;
+        if (reject)
+        {
+            refracted = SceneColor.Load(int3(pixel, 0)).rgb;
+            sceneDepth = sceneDepth0;
+        }
+        else
+            refracted = SceneColor.SampleLevel(LinearSampler, uv, 0).rgb;
+        float path = min(max(sceneDepth - depth, 0) * dist / max(depth, 1e-3), SKY_THICKNESS);
+
+        // Seabed point behind the water (camera-relative world) and its depth below the surface.
+        float3 bed = -V * (dist * min(sceneDepth, 1e6) / max(depth, 1e-3));
+        float vertical = max(dot(P - bed, up), 0);
+
+        // Caustics on the sunlit seabed, projected along the sun, faded with depth and distance.
+        float caustic = 0;
+        if (WaterParams.w > 0 && path < 60 && dist < 300 && sunUp > 0.05)
+        {
+            float bedShadow = SunShadow(bed, pixel);
+            float3 entry = bed + toSun * (vertical / max(sunUp, 0.2));
+            caustic = CausticPattern(entry) * exp(-vertical / 5) * saturate(vertical / 0.3)
+                * saturate(1 - dist / 300) * bedShadow * shadow * sunUp;
+            refracted *= 1 + caustic * 1.5;
+        }
+
+        // Beer-Lambert over the view path, plus the vertical path of the light reaching the seabed.
+        float3 transmit = exp(-Absorption.rgb * path);
+        float3 seabedLight = exp(-Absorption.rgb * vertical);
+        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * bodyLight * (1 - transmit);
+
+        // Surface reflection on top, weighted by Fresnel (Schlick, F0 0.02).
+        float F = 0.02 + 0.98 * pow(1 - saturate(dot(n, V)), 5);
+        SurfaceInterface specSurface = surface;
+        specSurface.albedo = 0;
+        specSurface.base_color = 0;
+        specSurface.gloss = lerp(saturate(gloss * 0.6), gloss, calm);
+        float3 reflection = AmbientSpecular(surface.f0, specSurface.gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor
+            + MainDirectionalLight(specSurface) * shadow;
+        shaded = body * (1 - F) + reflection;
+
+        // Shore foam: an animated, broken-up band where the water thins out; lit like crest foam.
+        float band = 1 - saturate(thickness / WaterParams.z);
+        float t = ShadingParams.w;
+        float surf = 0.5 + 0.5 * sin(thickness * 3.0 - t * 1.3 + rippleBreakup * 2.0);
+        float shoreFoam = band * band * saturate(surf * 1.4 + rippleBreakup * 0.8 - 0.2) * saturate(DetailParams.y);
+        shoreFoam *= saturate(thickness / 0.15);
+        float3 foamLit = ShadingParams.z * bodyLight;
+        shaded = lerp(shaded, foamLit, saturate(shoreFoam));
+
+        // Soft edge (applied after fog, since the scene copy is already fogged): fade to the unshifted
+        // scene where the thickness goes to zero.
+        float edge = saturate(thickness / WaterParams.y);
+        edgeWeight = edge * edge * (3 - 2 * edge);
+        sceneBehind = SceneColor.Load(int3(pixel, 0)).rgb;
+
+        if (debugView == DEBUG_THICKNESS)
+            debugOut = float3(saturate(thickness / 2), saturate(thickness / 10), saturate(thickness / 50));
+        else if (debugView == DEBUG_REFRACTION)
+            debugOut = reject ? float3(1, 0, 0) : float3(0, saturate(length(shift * res) / 20), 0);
+        else if (debugView == DEBUG_CAUSTICS)
+            debugOut = caustic;
+    }
+    else
+#endif
+    {
+        shaded += AmbientDiffuse(albedo, n, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        if (debugView != DEBUG_LIGHTING)
+            shaded += AmbientSpecular(surface.f0, gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
+        shaded += MainDirectionalLight(surface) * shadow;
+    }
 
     // Crest foam: high and steep swell + chop, broken up by the ripples. Lit diffusely only.
     float chopAmp = 0;
@@ -162,7 +295,7 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
     float steep = length(tangentGrad);
     float foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
     foam *= saturate(0.45 + 0.9 * rippleBreakup);
-    foam *= DetailParams.y * saturate(seaState - 0.3);
+    foam *= DetailParams.y * saturate(seaState - 0.3) * calm;
     foam = saturate(foam);
     if (foam > 0)
     {
@@ -173,6 +306,10 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
         shaded = lerp(shaded, foamLit, foam);
     }
 
+    if (debugOut.x >= 0)
+        return float4(debugOut, 1);
+    if (debugView >= DEBUG_THICKNESS)
+        return float4(0.3, 0, 0.3, 1); // view needs Refraction (and the camera above the water)
     if (debugView == DEBUG_SHADOW)
         return float4(shadow.xxx, 1);
     if (debugView == DEBUG_NORMALS)
@@ -182,5 +319,5 @@ float4 __pixel_shader(WaterVertexOut input) : SV_Target0
     if (debugView == DEBUG_FOAM)
         return float4(foam.xxx, 1);
 
-    return float4(Fog(shaded, depth), 1);
+    return float4(lerp(sceneBehind, Fog(shaded, depth), edgeWeight), 1);
 }

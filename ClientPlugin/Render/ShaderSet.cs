@@ -26,7 +26,11 @@ public static class ShaderSet
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Pixel shader per shadow permutation, indexed by <see cref="ShadowVariant"/>.</summary>
-    public static readonly MyPixelShaders.Id[] PixelShaders = { MyPixelShaders.Id.NULL, MyPixelShaders.Id.NULL, MyPixelShaders.Id.NULL, MyPixelShaders.Id.NULL };
+    /// <summary>Pixel shader per permutation: shadow variant, plus <see cref="ShadowVariants"/> for the refraction (scene copy) set.</summary>
+    public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 2));
+    public const int ShadowVariants = 4;
+
+    public static int Variant(bool refraction) => ShadowVariant() + (refraction ? ShadowVariants : 0);
 
     // Same defines as the game's main-view shadow gather (MyShadowCascadesPostProcess.InitShaders).
     private static readonly ShaderMacro[][] PixelMacros =
@@ -86,7 +90,15 @@ public static class ShaderSet
         ok = VertexShader != MyVertexShaders.Id.NULL;
         for (int i = 0; i < PixelShaders.Length; i++)
         {
-            PixelShaders[i] = MyPixelShaders.Create(psFlat, PixelMacros[i]);
+            var macros = PixelMacros[i % ShadowVariants];
+            if (i >= ShadowVariants)
+            {
+                var withRefraction = new ShaderMacro[macros.Length + 1];
+                macros.CopyTo(withRefraction, 0);
+                withRefraction[macros.Length] = new ShaderMacro("WATER_REFRACTION", null);
+                macros = withRefraction;
+            }
+            PixelShaders[i] = MyPixelShaders.Create(psFlat, macros);
             ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;
         }
 

@@ -24,7 +24,11 @@ cbuffer WaterGlobals : register(b8)
                                // z noise units per metre (WaveScale * 0.01), w 1 = waves on
     // M3 (pixel shader only)
     float4 DetailParams;       // x detail wave strength, y foam amount, z debug view, w sea state scale
-    float4 ShadingParams;      // x albedo scale of the sea colour, y base slope variance, z foam albedo, w unused
+    float4 ShadingParams;      // x albedo scale of the sea colour, y base slope variance, z foam albedo, w detail clock (s, wraps)
+    // M4 (pixel shader only)
+    float4 WaterParams;        // x refraction strength, y shore soft width (m), z shore foam width (m), w caustics on
+    float4 Absorption;         // rgb Beer-Lambert absorption per metre
+    float4 ScatterColor;       // rgb in-scattered albedo of the water body
     float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre
