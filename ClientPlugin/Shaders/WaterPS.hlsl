@@ -688,6 +688,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
 }
 
 #ifdef WATER_VOLUME
+#include <GBuffer/GBuffer.hlsli>
+// M7: the LBuffer copy taken before the game's directional pass: the point and spot light only (LocalLightSplit.cs).
+Texture2D<float4> WaterLocalLight : register(t31);
+
 // Underwater volume pass (M6): a full-screen pass right after the atmosphere. For every pixel whose near-plane point
 // is under the water: absorption and in-scattering over the water along the view ray, from the camera to what the
 // ray meets first (the seabed, an object, or the sea surface from below, which the surface pass already shaded).
@@ -749,6 +753,9 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 lightScatter = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, position.xy);
     inScatter += lightScatter;
 
+    float3 viewTransmit = transmit;
+    float3 localFix = 0;
+    float3 localShown = 0;
     float caustic = 0;
     [branch] if (!surface && !sky)
     {
@@ -764,9 +771,24 @@ VolumeOut UnderwaterVolumePS(float4 position)
                 caustic *= SunShadow(q, pixel);
             transmit *= 1 + caustic * 1.5;
         }
+
+        // M7: transmit now dims daylight (sun and sky light) by the water above the point. The game added the local lights
+        // to this pixel before its directional pass, and the copy taken then (t31) holds exactly them: give them their own
+        // loss (the water between each light and the point, then the view path), and keep emissive surfaces bright.
+        [branch] if (LightParams.w > 0)
+        {
+            float3 local = WaterLocalLight.Load(int3(pixel, 0)).rgb;
+            float3 localTransmit = viewTransmit * LocalLightLoss(q, position.xy, viewTransmit);
+            SurfaceInterface g = read_gbuffer(pixel);
+            float3 emissive = g.albedo * g.emissive * frame_.Post.BloomEmissiveness;
+            localFix = local * (localTransmit - transmit) + emissive * (viewTransmit - transmit);
+            localShown = local * localTransmit;
+        }
     }
 
-    o.InScatter = float4(inScatter * (1 - meniscus), 0);
+    // localFix can be negative (local light dimmed more than daylight): never clamp it. The blend computes
+    // LBuffer x transmit + InScatter = daylight x transmit + local x localTransmit + emissive x viewTransmit.
+    o.InScatter = float4((inScatter + localFix) * (1 - meniscus), 0);
     o.Transmit = float4(transmit * (1 - meniscus), 1);
     if (debugView == DEBUG_UNDERWATER)
     {
@@ -778,7 +800,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     }
     if (debugView == DEBUG_LOCAL_LIGHTS)
     {
-        o.InScatter = float4(lightScatter, 0);
+        o.InScatter = float4(lightScatter + localShown, 0);
         o.Transmit = 0;
     }
     return o;

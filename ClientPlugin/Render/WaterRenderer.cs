@@ -187,6 +187,7 @@ public static class WaterRenderer
         }
 
         var planets = handled;
+        LocalLightSplit.WantedNext = false; // armed again below when a sea is drawn and the camera is near it (M7)
         if (planets.Length == 0 || !Config.Current.Enabled)
             return;
         if (MyGBuffer.Main == null || MyGBuffer.Main.SamplesCount > 1)
@@ -234,6 +235,16 @@ public static class WaterRenderer
         }
         else
             WaterLights.Clear();
+
+        // M7: arm the local-light copy for the next frame a little before the camera reaches the water, so the first
+        // frame under water already has it.
+        bool nearWater = false;
+        for (int i = 0; i < planets.Length; i++)
+        {
+            if (cameraStates[i].Height < Math.Max(2.0, 2 * cameraStates[i].Amplitude))
+                nearWater = true;
+        }
+        LocalLightSplit.WantedNext = settings.LocalLights == LocalLightsMode.Full && !Config.Current.UseModUnderwaterFog && nearWater;
         bool refraction = settings.Refraction || volumePlanet >= 0;
         volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
 
@@ -396,8 +407,18 @@ public static class WaterRenderer
 
         WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState);
         // M7: map b10 again; what the surface pass put in a buffer of this size is not reliable any more (PLAN 16.2 (7)).
-        WaterLights.Bind(rc, false);
+        // With the local-light copy (taken before the game's directional pass), the shader dims daylight and local light
+        // each by its own water path and keeps emissive bright (G-buffer).
+        bool split = LocalLightSplit.ThisFrame && LocalLightSplit.Texture != null;
+        WaterLights.Bind(rc, split);
+        if (split)
+        {
+            rc.PixelShader.SetSrv(31, LocalLightSplit.Texture);
+            rc.PixelShader.SetSrvs(0, MyGBuffer.Main);
+        }
         rc.Draw(3, 0);
+        if (split)
+            rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
 
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
