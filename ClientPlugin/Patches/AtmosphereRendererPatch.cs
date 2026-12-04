@@ -19,3 +19,16 @@ public static class AtmosphereRendererPatch
         WaterRenderer.Draw(rc);
     }
 }
+
+/// <summary>
+/// Render thread, right after the transparent stage's context was executed on the immediate context:
+/// read back the sea pass's GPU timestamps (M5).
+/// </summary>
+[HarmonyPatch(typeof(MyTransparentRendering), nameof(MyTransparentRendering.ConsumeWork))]
+public static class TransparentConsumeWorkPatch
+{
+    public static void Postfix()
+    {
+        GpuTimer.Collect();
+    }
+}

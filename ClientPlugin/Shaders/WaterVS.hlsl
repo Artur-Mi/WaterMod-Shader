@@ -1,13 +1,8 @@
-// Water surface vertex shader: cube-sphere CDLOD patch, instanced, no vertex buffer.
+﻿// Water surface vertex shader: cube-sphere CDLOD patch, instanced, no vertex buffer.
 // Height = the Water Mod's surface (WaterComponent.GetClosestSurfacePointFromNormalLocal):
 // noise((n * R + WaveTimer) * WaveScale) * WaveHeight * weather + dot(n, TideDir) * TideHeight.
 #include "WaterCommon.hlsli"
 
-static const float2 QuadCorners[6] =
-{
-    float2(0, 0), float2(1, 0), float2(0, 1),
-    float2(0, 1), float2(1, 0), float2(1, 1)
-};
 
 WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
@@ -24,8 +19,9 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     float invCells = GridParams.y;
     float radius = PlanetCenterRadius.w;
 
-    uint quad = vertexId / 6;
-    float2 grid = float2(quad % (uint)cells, quad / (uint)cells) + QuadCorners[vertexId % 6];
+    // Indexed draw (M5): the vertex id is the grid point, (cells + 1)^2 per patch, shared by its quads.
+    uint row = (uint)cells + 1;
+    float2 grid = float2(vertexId % row, vertexId / row);
 
     // Unmorphed position, only for the morph distance.
     float3 dir = normalize(i0.xyz + grid.x * invCells * i1.xyz + grid.y * invCells * i2.xyz);

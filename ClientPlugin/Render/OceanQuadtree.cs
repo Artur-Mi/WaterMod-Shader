@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using VRageMath;
 
 namespace ClientPlugin.Render;
@@ -19,7 +19,8 @@ public sealed class OceanQuadtree
     // A node splits when its nearest point is closer than RangeFactor * its edge. With 4,
     // neighbours differ by at most one level and the morph zones stay crack-free (see the
     // morph bounds in Select).
-    private const double RangeFactor = 4.0;
+    /// <summary>Set from <see cref="Config.MeshDetail"/> each frame (render thread).</summary>
+    public static double RangeFactor = 4.0;
     private const double MinEdge = 8.0;        // metres; finest patch spacing = MinEdge / GridCells
     private const int MaxDepth = 24;
     // Morph must be complete wherever a neighbour is one level coarser (from 1.0 x the parent

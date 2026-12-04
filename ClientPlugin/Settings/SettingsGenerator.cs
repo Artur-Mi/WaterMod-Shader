@@ -53,10 +53,18 @@ internal class SettingsGenerator
         Dialog = new SettingsScreen(
             Name,
             OnRecreateControls,
-            UpdateEnabled,
+            OnDialogUpdate,
             size: ActiveLayout.SettingsPanelSize
         );
+        // A preset changes other settings: rebuild the controls on the next dialog update so they show it.
+        Config.Current.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Config.Quality))
+                recreatePending = true;
+        };
     }
+
+    private bool recreatePending;
 
     private List<MyGuiControlBase> OnRecreateControls()
     {
@@ -97,6 +105,17 @@ internal class SettingsGenerator
     }
 
     // Called on every update of the dialog, so a row follows its enabling option while the dialog is open
+    private void OnDialogUpdate()
+    {
+        if (recreatePending)
+        {
+            recreatePending = false;
+            Dialog.RecreateControls(false);
+            return;
+        }
+        UpdateEnabled();
+    }
+
     private void UpdateEnabled()
     {
         foreach (var (isEnabled, row) in enabledRows)

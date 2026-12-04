@@ -1,4 +1,4 @@
-// Exact port of the Water Mod's FastNoiseLite 3D Perlin (Utils/FastNoiseLite.cs, GetNoise(Vector3D)),
+﻿// Exact port of the Water Mod's FastNoiseLite 3D Perlin (Utils/FastNoiseLite.cs, GetNoise(Vector3D)),
 // with a lattice split for precision (PLAN 5.4) and the analytic gradient.
 //
 // The mod evaluates noise at p = (n * Radius + WaveTimer) * WaveScale * 0.01 (FREQUENCY applied
@@ -14,33 +14,30 @@
 #define WN_HASH_MUL 668265261 // 0x27d4eb2d
 #define WN_OUTPUT_SCALE 0.964921414852142333984375
 
-// GRADIENTS_3D, one entry per 4 floats of the mod's table (the 4th is always 0).
-static const float3 WaveGrad3[64] =
+// GRADIENTS_3D of the mod (one float3 per 4 floats; the 4th is always 0), computed instead of looked up:
+// a dynamically indexed constant table is slow on GPUs (M5). Bit-identical to the table, checked offline:
+// entries 0..59 repeat 12 edge vectors (group j/4 has its zero in x, y or z; bit 0 / bit 1 negate the
+// first / second non-zero axis), 60..63 are (1,1,0), (0,-1,1), (-1,1,0), (0,-1,-1).
+float3 WaveGradFromIndex(uint i)
 {
-    float3(0, 1, 1), float3(0,-1, 1), float3(0, 1,-1), float3(0,-1,-1),
-    float3(1, 0, 1), float3(-1, 0, 1), float3(1, 0,-1), float3(-1, 0,-1),
-    float3(1, 1, 0), float3(-1, 1, 0), float3(1,-1, 0), float3(-1,-1, 0),
-    float3(0, 1, 1), float3(0,-1, 1), float3(0, 1,-1), float3(0,-1,-1),
-    float3(1, 0, 1), float3(-1, 0, 1), float3(1, 0,-1), float3(-1, 0,-1),
-    float3(1, 1, 0), float3(-1, 1, 0), float3(1,-1, 0), float3(-1,-1, 0),
-    float3(0, 1, 1), float3(0,-1, 1), float3(0, 1,-1), float3(0,-1,-1),
-    float3(1, 0, 1), float3(-1, 0, 1), float3(1, 0,-1), float3(-1, 0,-1),
-    float3(1, 1, 0), float3(-1, 1, 0), float3(1,-1, 0), float3(-1,-1, 0),
-    float3(0, 1, 1), float3(0,-1, 1), float3(0, 1,-1), float3(0,-1,-1),
-    float3(1, 0, 1), float3(-1, 0, 1), float3(1, 0,-1), float3(-1, 0,-1),
-    float3(1, 1, 0), float3(-1, 1, 0), float3(1,-1, 0), float3(-1,-1, 0),
-    float3(0, 1, 1), float3(0,-1, 1), float3(0, 1,-1), float3(0,-1,-1),
-    float3(1, 0, 1), float3(-1, 0, 1), float3(1, 0,-1), float3(-1, 0,-1),
-    float3(1, 1, 0), float3(-1, 1, 0), float3(1,-1, 0), float3(-1,-1, 0),
-    float3(1, 1, 0), float3(0,-1, 1), float3(-1, 1, 0), float3(0,-1,-1)
-};
+    if (i >= 60)
+    {
+        uint t = i - 60;
+        return float3(t == 0 ? 1 : (t == 2 ? -1 : 0), (t & 1) ? -1 : 1, (t & 1) ? ((t == 1) ? 1 : -1) : 0);
+    }
+    uint j = i % 12;
+    float a = (j & 1) ? -1 : 1;
+    float b = (j & 2) ? -1 : 1;
+    uint g = j >> 2;
+    return g == 0 ? float3(0, a, b) : (g == 1 ? float3(a, 0, b) : float3(a, b, 0));
+}
 
 // HLSL int multiply and >> wrap and shift like C# unchecked int (two's complement, arithmetic shift).
 float3 WaveGradient(int xp, int yp, int zp)
 {
     int hash = (xp ^ yp ^ zp) * WN_HASH_MUL;
     hash ^= hash >> 15;
-    return WaveGrad3[(hash & (63 << 2)) >> 2];
+    return WaveGradFromIndex((uint)((hash & (63 << 2)) >> 2));
 }
 
 float WaveFade(float t)

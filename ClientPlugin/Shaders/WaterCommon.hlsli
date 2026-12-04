@@ -1,4 +1,4 @@
-// Shared declarations of the water surface pass.
+﻿// Shared declarations of the water surface pass.
 // Compiled by the game's shader registry: entry points __vertex_shader (vs_5_0) and __pixel_shader (ps_5_0).
 // Slots b8/b9 are above the game's reserved b0-b7, bound straight on the device context.
 #ifndef WATER_COMMON_HLSLI
@@ -16,7 +16,7 @@ cbuffer WaterGlobals : register(b8)
     float4x4 ViewProj;        // ViewProjectionAt0 (camera at the origin), uploaded transposed
     float4 PlanetCenterRadius; // xyz planet centre relative to camera (low precision, unused for positions), w water radius
     float4 TideDirHeight;      // xyz tide direction (planet-local = world axes), w tide height
-    float4 GridParams;         // x cells per patch side, y 1/x
+    float4 GridParams;         // x cells per patch side, y 1/x, z 1 = camera above the water surface at its position
     float4 SunDirAmbient;      // xyz direction towards the sun, w ambient factor
     float4 SeaColor;           // rgb sea colour (linear), w unused
     float4 SunColor;           // rgb sun radiance used for N.L shading
@@ -29,6 +29,8 @@ cbuffer WaterGlobals : register(b8)
     float4 WaterParams;        // x refraction strength, y shore soft width (m), z shore foam width (m), w caustics on
     float4 Absorption;         // rgb Beer-Lambert absorption per metre
     float4 ScatterColor;       // rgb in-scattered albedo of the water body
+    // M5 (pixel shader only)
+    float4 QualityParams;      // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
     float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre

@@ -37,6 +37,7 @@ public static class WaterRenderer
         public Vector4 WaterParams;
         public Vector4 Absorption;
         public Vector4 ScatterColor;
+        public Vector4 QualityParams;
         // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
     }
 
@@ -92,6 +93,7 @@ public static class WaterRenderer
     private const int SceneDepthSlot = 21;
     private static IBorrowedRtvTexture sceneColorCopy;
     private static IBorrowedDepthStencilTexture sceneDepthCopy;
+    private static bool loggedCopySize;
 
     private static readonly OceanQuadtree quadtree = new OceanQuadtree();
 
@@ -104,6 +106,15 @@ public static class WaterRenderer
     private static volatile WaterSnapshot[] handled = new WaterSnapshot[0];
 
     public static bool Failed => failed;
+
+    /// <summary>Patches drawn last frame (all planets), for the GPU timing log.</summary>
+    public static volatile int LastPatchCount;
+
+    /// <summary>The quality settings used last frame, for the GPU timing log.</summary>
+    public static volatile WaterQualitySettings LastSettings;
+    private static WaterQualitySettings frameSettings;
+
+    private static IIndexBuffer patchIndices;
     public static bool ShadersReady => shadersReady;
 
     /// <summary>Set once when the renderer switches off; the game thread shows it on the HUD.</summary>
@@ -170,8 +181,12 @@ public static class WaterRenderer
         Matrix viewProj = MyRender11.Environment.Matrices.ViewProjectionAt0;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         AdvanceDetailTime(now, planets[0].TicksPerSecond);
+        var settings = frameSettings = CostSweep.Override ?? WaterQualitySettings.FromConfig(Config.Current);
+        LastSettings = settings;
+        OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2f, 6f);
 
         bool begun = false;
+        int patches = 0;
         try
         {
             foreach (var water in planets)
@@ -185,14 +200,15 @@ public static class WaterRenderer
                 if (quadtree.Count == 0)
                     continue;
 
+                patches += quadtree.Count;
                 if (!begun)
                 {
-                    rc.BeginProfilingBlock("WaterSurface");
-                    Begin(rc, ShaderSet.Variant(Config.Current.Refraction));
+                    GpuTimer.Begin(rc);
+                    Begin(rc, ShaderSet.Variant(settings.Refraction, settings.Preset));
                     begun = true;
                 }
 
-                WriteGlobals(rc, water, cameraPos, ref viewProj, waves, amplitude);
+                WriteGlobals(rc, water, cameraPos, ref viewProj, waves, amplitude, timer);
                 DrawInstances(rc);
             }
         }
@@ -201,8 +217,9 @@ public static class WaterRenderer
             if (begun)
             {
                 End(rc);
-                rc.EndProfilingBlock();
+                GpuTimer.End(rc);
             }
+            LastPatchCount = patches;
         }
     }
 
@@ -232,6 +249,11 @@ public static class WaterRenderer
             // into them. Same recipe as MyTransparentRendering's decal depth copy. MSAA never gets here.
             var gbuffer = MyGBuffer.Main;
             var size = gbuffer.LBuffer.Size;
+            if (!loggedCopySize)
+            {
+                loggedCopySize = true;
+                Log.Info($"Scene copy size {size.X}x{size.Y}, render resolution {MyRender11.ResolutionI.X}x{MyRender11.ResolutionI.Y}");
+            }
             sceneColorCopy = MyManagers.RwTexturesPool.BorrowRtv("WaterSceneColor", size.X, size.Y, MyGBuffer.LBufferFormat);
             rc.CopyResource(gbuffer.LBuffer, sceneColorCopy);
             sceneDepthCopy = MyManagers.RwTexturesPool.BorrowDepthStencil("WaterSceneDepth", size.X, size.Y, MyRender11.Settings.User.HqDepth);
@@ -296,7 +318,7 @@ public static class WaterRenderer
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
     }
 
-    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, bool waves, double amplitude)
+    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, bool waves, double amplitude, double timer)
     {
         double noisePerMetre = water.WaveScale * WaveNoiseMirror.Frequency;
         var light = MyRender11.Environment.Data.EnvironmentLight;
@@ -315,7 +337,7 @@ public static class WaterRenderer
             ViewProj = Matrix.Transpose(viewProj),
             PlanetCenterRadius = new Vector4((Vector3)(water.Center - cameraPos), (float)water.Radius),
             TideDirHeight = new Vector4((Vector3)water.TideDirection, water.TideHeight),
-            GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, 0f, 0f),
+            GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, CameraAboveWater(water, cameraPos, waves, amplitude, timer) ? 1f : 0f, 0f),
             SunDirAmbient = new Vector4(toSun, 0.04f),
             SeaColor = new Vector4(fog, 1f),
             SunColor = new Vector4(sun, 0f),
@@ -325,6 +347,10 @@ public static class WaterRenderer
         float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
         g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, (float)(detailTime % ShoreClockWrap));
+        // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
+        var q = frameSettings;
+        int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 24, SsrQuality.Low => 12, _ => 0 };
+        g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
 
@@ -336,6 +362,35 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
     }
+
+    /// <summary>
+    /// Whether the camera is above the drawn surface at its own position (swell + tide, same function as the
+    /// vertex shader). One answer for the whole frame: a per-pixel test against the local surface tilt flipped
+    /// distant pixels to the "from below" look whenever a crest passed near a low camera (M5 fix).
+    /// </summary>
+    private static bool CameraAboveWater(WaterSnapshot water, Vector3D cameraPos, bool waves, double amplitude, double timer)
+    {
+        Vector3D rel = cameraPos - water.Center;
+        double r = rel.Length();
+        if (r <= 0)
+            return false;
+        Vector3D dir = rel / r;
+        double surface = water.Radius + Vector3D.Dot(dir, water.TideDirection) * water.TideHeight;
+        if (waves)
+        {
+            WaveNoiseMirror.Split(dir, water.Radius, timer, water.WaveScale, out Vector3I cell, out Vector3 offset);
+            surface += WaveNoiseMirror.NoiseGrad(cell, offset).W * amplitude;
+        }
+        bool above = r >= surface;
+        if (above != lastCameraAbove)
+        {
+            lastCameraAbove = above;
+            Log.Info($"Camera {(above ? "above" : "below")} the water surface ({r - surface:F2} m)");
+        }
+        return above;
+    }
+
+    private static bool lastCameraAbove = true;
 
     /// <summary>
     /// Absorption and scattering (PLAN 5.7) derived from the planet's sea colour: channels the colour lacks are
@@ -353,8 +408,8 @@ public static class WaterRenderer
         // In-scattered albedo: the sea colour, kept dark like a real water body, never black.
         Vector3 scatter = Vector3.Max(sea * 0.3f, new Vector3(0.002f));
         g.ScatterColor = new Vector4(scatter, 0f);
-        // x refraction strength, y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
-        g.WaterParams = new Vector4(0.6f, 0.6f, 0.45f, config.Caustics ? 1f : 0f);
+        // x refraction shift (metres of displacement per unit of surface slope), y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
+        g.WaterParams = new Vector4(0.5f, 0.6f, 0.45f, frameSettings.Caustics ? 1f : 0f);
     }
 
     /// <summary>
@@ -422,7 +477,9 @@ public static class WaterRenderer
 
     private static void DrawInstances(MyRenderContext rc)
     {
-        int verticesPerPatch = OceanQuadtree.GridCells * OceanQuadtree.GridCells * 6;
+        int indicesPerPatch = OceanQuadtree.GridCells * OceanQuadtree.GridCells * 6;
+        EnsureIndices();
+        rc.SetIndexBuffer(patchIndices);
         IConstantBuffer cb = rc.GetObjectCB(InstancesSize);
         for (int first = 0; first < quadtree.Count; first += InstancesPerDraw)
         {
@@ -431,7 +488,35 @@ public static class WaterRenderer
             mapping.WriteAndPosition(quadtree.Instances, count * OceanQuadtree.Stride, first * OceanQuadtree.Stride);
             mapping.Unmap();
             rc.DeviceContext.VertexShader.SetConstantBuffer(InstancesSlot, cb.Buffer);
-            rc.DrawInstanced(verticesPerPatch, count, 0, 0);
+            rc.DrawIndexedInstanced(indicesPerPatch, count, 0, 0, 0);
+        }
+        rc.SetIndexBuffer(null);
+    }
+
+    /// <summary>One shared patch grid: (cells + 1)^2 vertices, so each vertex runs the wave function once instead of up to six times.</summary>
+    private static void EnsureIndices()
+    {
+        if (patchIndices != null)
+            return;
+        int cells = OceanQuadtree.GridCells, row = cells + 1;
+        var indices = new ushort[cells * cells * 6];
+        int k = 0;
+        for (int y = 0; y < cells; y++)
+        for (int x = 0; x < cells; x++)
+        {
+            ushort i00 = (ushort)(y * row + x), i10 = (ushort)(i00 + 1), i01 = (ushort)(i00 + row), i11 = (ushort)(i01 + 1);
+            indices[k++] = i00; indices[k++] = i10; indices[k++] = i01;
+            indices[k++] = i01; indices[k++] = i10; indices[k++] = i11;
+        }
+        var pin = GCHandle.Alloc(indices, GCHandleType.Pinned);
+        try
+        {
+            patchIndices = MyManagers.Buffers.CreateIndexBuffer("WaterPatchIndices", indices.Length, pin.AddrOfPinnedObject(),
+                MyIndexBufferFormat.UShort, SharpDX.Direct3D11.ResourceUsage.Immutable, isGlobal: true);
+        }
+        finally
+        {
+            pin.Free();
         }
     }
 }

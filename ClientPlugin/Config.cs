@@ -18,6 +18,23 @@ public enum WaterDebugView
     Thickness,
     Refraction,
     Caustics,
+    Reflections,
+}
+
+public enum WaterQuality
+{
+    Low,
+    Medium,
+    High,
+    Ultra,
+    Custom,
+}
+
+public enum SsrQuality
+{
+    Off,
+    Low,
+    High,
 }
 
 public class Config : INotifyPropertyChanged
@@ -35,6 +52,14 @@ public class Config : INotifyPropertyChanged
     private bool overrideColor = false;
     private Color seaColor = new Color(20, 70, 90);
     private WaterDebugView debugView = WaterDebugView.None;
+    private WaterQuality quality = WaterQuality.High;
+    private SsrQuality ssr = SsrQuality.Low;
+    private float glow = 1f;
+    private bool ripples = true;
+    private float meshDetail = 4f;
+    private bool gpuTiming = false;
+    private bool costSweep = false;
+    private bool applyingPreset;
 
     #endregion
 
@@ -48,6 +73,38 @@ public class Config : INotifyPropertyChanged
     {
         get => enabled;
         set => SetField(ref enabled, value);
+    }
+
+    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow and Mesh detail. Changing one of those switches to Custom.")]
+    public WaterQuality Quality
+    {
+        get => quality;
+        set
+        {
+            if (SetField(ref quality, value))
+                ApplyPreset(value);
+        }
+    }
+
+    [Slider(2f, 6f, 0.25f, description: "Mesh density: a patch splits when the camera is closer than this many patch sizes. Higher is smoother far away and costs more vertices.")]
+    public float MeshDetail
+    {
+        get => meshDetail;
+        set => SetDriven(ref meshDetail, value);
+    }
+
+    [Checkbox(description: "The two scrolling ripple-noise layers on top of the directional chop. Off is cheaper.")]
+    public bool Ripples
+    {
+        get => ripples;
+        set => SetDriven(ref ripples, value);
+    }
+
+    [Slider(0f, 2f, 0.05f, description: "Sub-surface glow: sunlight shining through backlit wave crests, tinted by the sea colour.")]
+    public float Glow
+    {
+        get => glow;
+        set => SetDriven(ref glow, value);
     }
 
     [Slider(0f, 2f, 0.05f, description: "Strength of the visual-only small waves (chop and ripples) on top of the physics swell. 0 shows the swell alone.")]
@@ -69,14 +126,21 @@ public class Config : INotifyPropertyChanged
     public bool Refraction
     {
         get => refraction;
-        set => SetField(ref refraction, value);
+        set => SetDriven(ref refraction, value);
     }
 
     [Checkbox(description: "Animated light patterns on the sunlit seabed seen through shallow water. Needs Refraction.")]
     public bool Caustics
     {
         get => caustics;
-        set => SetField(ref caustics, value);
+        set => SetDriven(ref caustics, value);
+    }
+
+    [Dropdown(description: "Screen-space reflections of ships, cliffs and shores (needs Refraction, which makes the scene copies). Low marches fewer steps. Misses fall back to the sky reflection.")]
+    public SsrQuality Reflections
+    {
+        get => ssr;
+        set => SetDriven(ref ssr, value);
     }
 
     [Slider(0.2f, 4f, 0.05f, description: "How clear the water is. Higher sees deeper; lower turns to the sea colour sooner.")]
@@ -108,6 +172,20 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref debugView, value);
     }
 
+    [Checkbox(description: "Measure the sea pass on the GPU with timestamp queries and log a rolling average every 5 seconds")]
+    public bool GpuTiming
+    {
+        get => gpuTiming;
+        set => SetField(ref gpuTiming, value);
+    }
+
+    [Checkbox(description: "With GpuTiming on and the camera still: step through the presets and High with one feature off, one per timing window, and log each. Turns itself off when done. Does not change your settings.")]
+    public bool CostSweep
+    {
+        get => costSweep;
+        set => SetField(ref costSweep, value);
+    }
+
     [Checkbox(description: "Draw each water sphere outline and the mod's surface points around the camera")]
     public bool DebugDraw
     {
@@ -120,6 +198,38 @@ public class Config : INotifyPropertyChanged
     {
         get => parityProbe;
         set => SetField(ref parityProbe, value);
+    }
+
+    #endregion
+
+    #region Presets
+
+    private void ApplyPreset(WaterQuality preset)
+    {
+        if (preset == WaterQuality.Custom)
+            return;
+        applyingPreset = true;
+        try
+        {
+            int q = (int)preset; // Low 0 .. Ultra 3
+            Refraction = q >= 1;
+            Caustics = q >= 2;
+            Reflections = q == 3 ? SsrQuality.High : q == 2 ? SsrQuality.Low : SsrQuality.Off;
+            Ripples = q >= 1;
+            Glow = q >= 1 ? 1f : 0f;
+            MeshDetail = q switch { 0 => 3f, 1 => 3.5f, 2 => 4f, _ => 5f };
+        }
+        finally
+        {
+            applyingPreset = false;
+        }
+    }
+
+    /// <summary>A setting a preset drives: changing it by hand switches the preset to Custom.</summary>
+    private void SetDriven<T>(ref T field, T value, [CallerMemberName] string propertyName = null)
+    {
+        if (SetField(ref field, value, propertyName) && !applyingPreset && quality != WaterQuality.Custom)
+            SetField(ref quality, WaterQuality.Custom, nameof(Quality));
     }
 
     #endregion

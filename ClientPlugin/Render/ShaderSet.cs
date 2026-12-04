@@ -30,7 +30,20 @@ public static class ShaderSet
     public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 2));
     public const int ShadowVariants = 4;
 
-    public static int Variant(bool refraction) => ShadowVariant() + (refraction ? ShadowVariants : 0);
+    /// <summary>
+    /// Low and Medium cap the shadow filter at the game's LOW gather (8 PCF taps), High at NORMAL (12 taps): the moving sea hides the
+    /// difference, and the shadow lookup is one of the larger costs of the pass (M5).
+    /// </summary>
+    public static int Variant(bool refraction, WaterQuality preset)
+    {
+        int shadow = ShadowVariant();
+        if (shadow > 1 && (preset == WaterQuality.Low || preset == WaterQuality.Medium))
+            shadow = 1;
+        else if (shadow > 2 && preset == WaterQuality.High)
+            shadow = 2; // 12 taps with cascade blend, no distortion
+
+        return shadow + (refraction ? ShadowVariants : 0);
+    }
 
     // Same defines as the game's main-view shadow gather (MyShadowCascadesPostProcess.InitShaders).
     private static readonly ShaderMacro[][] PixelMacros =
