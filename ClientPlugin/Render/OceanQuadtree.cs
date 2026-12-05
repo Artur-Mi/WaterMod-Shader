@@ -16,18 +16,18 @@ public sealed class OceanQuadtree
     public const int Stride = 7;               // float4 per instance, INSTANCE_STRIDE in WaterCommon.hlsli
     public const int MaxInstances = 4096;
 
-    // A node splits when its nearest point is closer than RangeFactor * its edge. With 4,
-    // neighbours differ by at most one level and the morph zones stay crack-free (see the
-    // morph bounds in Select).
+    // A node splits when its nearest point on the plain sphere is closer than RangeFactor * its edge.
+    // Neighbours then differ by at most one level. The vertex shader morphs each vertex between
+    // (RangeFactor + 1.8) and 1.9 * RangeFactor edges (WaterVS.hlsl): a finer neighbour exists only up
+    // to about RangeFactor + 1.6 edges (the far side of a node that split) and a coarser one only from
+    // 2 * RangeFactor, so a patch is unmorphed wherever it meets a finer patch and fully morphed wherever
+    // it meets a coarser one. Needs RangeFactor >= 2.5 for a morph window (M7 fix; checked offline).
     /// <summary>Set from <see cref="Config.MeshDetail"/> each frame (render thread).</summary>
     public static double RangeFactor = 4.0;
     private const double MinEdge = 8.0;        // metres; finest patch spacing = MinEdge / GridCells
-    private const int MaxDepth = 24;
-    // Morph must be complete wherever a neighbour is one level coarser (from 1.0 x the parent
-    // range). With the swell, a partly morphed edge vertex leaves a visible crack, so keep a
-    // wide margin for edge-length differences between neighbours on the cube-sphere.
-    private const double MorphStart = 0.5;
-    private const double MorphEnd = 0.8;
+    // Cube coordinates stay exact in float down to steps of 2^-24 (depth 20 with 16 cells); MinEdge stops
+    // the split long before that on any planet.
+    private const int MaxDepth = 20;
 
     private static readonly Vector3D[] FaceNormal =
     {
@@ -98,14 +98,17 @@ public sealed class OceanQuadtree
         Vector3D mid = Vector3D.Normalize(corner + 0.5 * (eu + ev));
 
         double edge = radius * Math.Max((c10 - c00).Length(), (c01 - c00).Length());
-        double bound = radius * Math.Max(Math.Max((c00 - mid).Length(), (c10 - mid).Length()),
-                                         Math.Max((c01 - mid).Length(), (c11 - mid).Length()))
-                       + Math.Abs(tideHeight) + waveAmplitude + 1.0;
+        double chord = Math.Max(Math.Max((c00 - mid).Length(), (c10 - mid).Length()),
+                                Math.Max((c01 - mid).Length(), (c11 - mid).Length()));
+        double slack = Math.Abs(tideHeight) + waveAmplitude + 1.0;
+        double bound = radius * chord + slack;
 
-        // Horizon: the node is hidden if even its nearest edge is past the horizon.
+        // Horizon: the node is hidden if even its nearest edge is past the horizon. The node's angular
+        // radius is the arc of its farthest corner, not the chord: a root face's chord (0.82) is well short
+        // of its arc (0.96 rad), which culled the whole sea with the camera near a cube corner (M7 fix).
         if (horizonCos > -1.5)
         {
-            double angular = Math.Min(Math.PI, bound / radius);
+            double angular = Math.Min(Math.PI, 2.0 * Math.Asin(Math.Min(1.0, chord * 0.5)) + slack / radius);
             double horizonAngle = Math.Acos(Math.Min(1.0, horizonCos));
             double nodeAngle = Math.Acos(MathHelper.Clamp(Vector3D.Dot(mid, cameraDirFromCenter), -1.0, 1.0));
             if (nodeAngle - angular > horizonAngle)
@@ -116,7 +119,10 @@ public sealed class OceanQuadtree
         if (!InFrustum(centerPoint, bound))
             return;
 
-        double nearest = Math.Max(0.0, centerPoint.Length() - bound);
+        // Split by the distance to the plain sphere (no tide, no swell), the same distance the vertex
+        // shader morphs by. The swell and tide slack in the split pushed finer patches further out than
+        // the morph window allowed for (M7 fix).
+        double nearest = Math.Max(0.0, (centerRel + mid * radius).Length() - radius * chord);
         if (depth < MaxDepth && edge * 0.5 >= MinEdge && nearest < RangeFactor * edge)
         {
             double h = size * 0.5;
@@ -127,9 +133,7 @@ public sealed class OceanQuadtree
             return;
         }
 
-        // Selected: morph towards the parent's grid as the distance approaches the
-        // parent's split range (RangeFactor * 2 * edge), fully morphed before it.
-        double parentRange = RangeFactor * 2.0 * edge;
+        // Selected. The shader morphs towards the parent's grid per vertex (see RangeFactor).
         // The shader adds (dir - nodeDir) * R with nodeDir as a float. Anchor the patch at that
         // same rounded direction, computed in double, so neighbouring patches land shared edge
         // vertices on the same point (a rounding of nodeDir alone is ~3e-8 * R = mm-wide cracks).
@@ -140,9 +144,12 @@ public sealed class OceanQuadtree
         WaveNoiseMirror.Split(anchorDir, radius, waveTimer, waveScale, out Vector3I cell, out Vector3 cellOffset);
 
         int k = Count * Stride;
-        Instances[k + 0] = new Vector4((Vector3)corner, (float)(parentRange * MorphStart));
-        Instances[k + 1] = new Vector4((Vector3)eu, (float)(parentRange * MorphEnd));
-        Instances[k + 2] = new Vector4((Vector3)ev, 0f);
+        // Face axes (exact unit axes), the corner's cube coordinates and the grid step, all exact in float:
+        // the shader builds every vertex's cube coordinates as u0 + i * step, so patches put a shared edge
+        // vertex on bit-identical coordinates (M7 fix).
+        Instances[k + 0] = new Vector4((Vector3)n, (float)u0);
+        Instances[k + 1] = new Vector4((Vector3)u, (float)v0);
+        Instances[k + 2] = new Vector4((Vector3)v, (float)(size / GridCells));
         Instances[k + 3] = new Vector4((Vector3)(centerRel + anchorDir * radius), 0f);
         Instances[k + 4] = new Vector4(midF, 0f);
         Instances[k + 5] = new Vector4(IntBits(cell.X), IntBits(cell.Y), IntBits(cell.Z), 0f);

@@ -104,7 +104,7 @@ public class Config : INotifyPropertyChanged
         }
     }
 
-    [Slider(2f, 6f, 0.25f, description: "Mesh density: a patch splits when the camera is closer than this many patch sizes. Higher is smoother far away and costs more vertices.")]
+    [Slider(2.5f, 6f, 0.25f, description: "Mesh density: a patch splits when the camera is closer than this many patch sizes. Higher is smoother far away and costs more vertices.")]
     public float MeshDetail
     {
         get => meshDetail;

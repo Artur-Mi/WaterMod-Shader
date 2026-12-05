@@ -68,7 +68,7 @@ The sea becomes a real surface in the depth buffer, drawn right after the scene 
 - **Precision.** The game renders camera-relative (camera at the origin). Node origins are computed in double precision on the CPU relative to the camera; the GPU only adds small offsets. Worst-case vertex error is a few millimetres.
 - The mesh is displaced only by the large swell and the tide (5.4). Small waves are per-pixel normals.
 
-**As built (M1, M5):** the patch is 16×16 cells (17×17 shared vertices, indexed since M5), and the per-patch data is a constant-buffer array at b9 (512 patches), not a structured buffer. The finest edge is 8 m; the split factor is the `MeshDetail` setting (3–5, set by the quality preset).
+**As built (M1, M5):** the patch is 16×16 cells (17×17 shared vertices, indexed since M5), and the per-patch data is a constant-buffer array at b9 (512 patches), not a structured buffer. The finest edge is 8 m; the split factor is the `MeshDetail` setting (3–5, set by the quality preset; 2.5–6 by hand).
 
 ### 5.4 Waves that match the physics
 

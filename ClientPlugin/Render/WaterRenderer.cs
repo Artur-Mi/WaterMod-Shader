@@ -200,7 +200,7 @@ public static class WaterRenderer
         AdvanceDetailTime(now, planets[0].TicksPerSecond);
         var settings = frameSettings = CostSweep.Override ?? WaterQualitySettings.FromConfig(Config.Current);
         LastSettings = settings;
-        OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2f, 6f);
+        OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2.5f, 6f);
 
         // Where the camera is against each sea (M6). Any sea the camera is in or near forces the scene copies: the
         // surface seen from below needs them, and so does the underwater volume pass.
@@ -635,7 +635,7 @@ public static class WaterRenderer
             ViewProj = Matrix.Transpose(viewProj),
             PlanetCenterRadius = new Vector4((Vector3)(water.Center - cameraPos), (float)water.Radius),
             TideDirHeight = new Vector4((Vector3)water.TideDirection, water.TideHeight),
-            GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, 0f, 0f),
+            GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, (float)OceanQuadtree.RangeFactor, 0f),
             CameraCell = new Vector4(IntBits(st.Cell.X), IntBits(st.Cell.Y), IntBits(st.Cell.Z), st.HeightAboveTide),
             CameraFrac = new Vector4(st.Frac, NearClip()),
             UnderwaterParams = new Vector4(st.Side, 0.55f, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),

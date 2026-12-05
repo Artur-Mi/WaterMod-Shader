@@ -53,6 +53,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-04 | The glow above the water costs ~1 ms with 4 lights on a GTX 1050 Ti, over the 0.3 ms target: **accepted by the user** | `LocalLights` Surface keeps highlights and lit foam for ~0.15 ms | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-04 | **Dropped:** the glow at half resolution in its own pass (`07a4968`, reverted in `3883ad0`) | Grainy inside the beams even after a wider upsample; the user did not like the look | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-04 | Glare and light beams dimmed and tinted on the CPU per flare or beam | They are drawn after the volume pass, so the water never touched them | [M7](milestones/m7-local-lights.md#progress-log) |
+| 2026-12-05 | The quadtree splits by the distance to the plain sphere; each vertex morphs between (MeshDetail + 1.8) and 1.9 × MeshDetail patch edges, from the patch edge at the vertex; vertices are built from exact cube coordinates; `MeshDetail` from 2.5 | Replaces the 0.5–0.8 window of M2: a coarse patch had started morphing where it met a finer one, which left slits (flickering white dots). Checked offline over the real node selection | [M7](milestones/m7-local-lights.md#progress-log) |
 
 ## Still to decide
 

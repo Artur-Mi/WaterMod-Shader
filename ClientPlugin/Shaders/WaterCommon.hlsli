@@ -16,7 +16,7 @@ cbuffer WaterGlobals : register(b8)
     float4x4 ViewProj;        // ViewProjectionAt0 (camera at the origin), uploaded transposed
     float4 PlanetCenterRadius; // xyz planet centre relative to camera (low precision, unused for positions), w water radius
     float4 TideDirHeight;      // xyz tide direction (planet-local = world axes), w tide height
-    float4 GridParams;         // x cells per patch side, y 1/x, z 1 = camera above the water surface at its position
+    float4 GridParams;         // x cells per patch side, y 1/x, z the quadtree's RangeFactor (MeshDetail), w unused
     float4 SunDirAmbient;      // xyz direction towards the sun, w ambient factor
     float4 SeaColor;           // rgb sea colour (linear), w unused
     float4 SunColor;           // rgb sun radiance used for N.L shading
@@ -47,9 +47,10 @@ cbuffer WaterGlobals : register(b8)
 };
 
 // Per patch, INSTANCE_STRIDE float4:
-//  [0] xyz cube-space corner (u0,v0) of the patch, w morph start distance
-//  [1] xyz cube-space edge along u (full patch size), w morph end distance
-//  [2] xyz cube-space edge along v, w unused
+//  [0] xyz the cube face's normal (a unit axis), w cube coordinate u0 of the patch corner along u
+//  [1] xyz the face's u axis, w cube coordinate v0 along v
+//  [2] xyz the face's v axis, w grid step in cube coordinates (patch size / cells)
+//  (all exact in float: a vertex is at n + (u0 + i * step) * u + (v0 + j * step) * v)
 //  [3] xyz camera-relative point on the sphere (radius only) at the patch centre (double on the CPU)
 //  [4] xyz unit direction of the patch centre
 //  [5] xyz integer noise lattice cell of the patch centre (int bits, read with asint)
