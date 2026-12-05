@@ -51,10 +51,11 @@ cbuffer WaterGlobals : register(b8)
 //  [1] xyz the face's u axis, w cube coordinate v0 along v
 //  [2] xyz the face's v axis, w grid step in cube coordinates (patch size / cells)
 //  (all exact in float: a vertex is at n + (u0 + i * step) * u + (v0 + j * step) * v)
-//  [3] xyz camera-relative point on the sphere (radius only) at the patch centre (double on the CPU)
-//  [4] xyz unit direction of the patch centre
-//  [5] xyz integer noise lattice cell of the patch centre (int bits, read with asint)
-//  [6] xyz noise offset of the patch centre from that cell (0..1)
+//  [3] xyz camera-relative point on the sphere (radius only) at the frame's anchor (double on the CPU)
+//  [4] xyz the anchor's unit direction: the camera's direction from the planet centre, rounded to float
+//  [5] xyz integer noise lattice cell at the anchor (int bits, read with asint)
+//  [6] xyz noise offset of the anchor from that cell (0..1)
+//  [3]-[6] are the same for every patch (M7 fix), so patches sharing a vertex compute it from the same bits.
 cbuffer WaterInstances : register(b9)
 {
     float4 Instances[MAX_INSTANCES * INSTANCE_STRIDE];

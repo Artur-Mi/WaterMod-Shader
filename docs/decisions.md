@@ -35,7 +35,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 |---|---|---|---|
 | 2026-12-03 | Per-patch data in a constant-buffer array (b9), not a structured buffer | Simpler with the game's buffer API | [M1](milestones/m1-flat-sea.md) |
 | 2026-12-03 | Read the radius as a double by reflection instead of from the API | The API casts it to float: ≈4 mm steps at 60 km | [M2](milestones/m2-waves.md) |
-| 2026-12-03 | Anchor patches at the float-rounded direction, and morph between 0.5 and 0.8 of the parent range | Removed the dotted seams; more margin against cracks | [M2](milestones/m2-waves.md) |
+| 2026-12-03 | Anchor patches at the float-rounded direction, and morph between 0.5 and 0.8 of the parent range | Removed the dotted seams; more margin against cracks. Both replaced in M7 (2026-12-05): one anchor for all patches at the camera's float-rounded direction, and the morph window below | [M2](milestones/m2-waves.md) |
 | 2026-12-04 | Shore foam measured by the vertical water depth, not the view-ray thickness | Thickness painted whole submerged block faces white | [M4](milestones/m4-transparency.md) |
 | 2026-12-04 | **Dropped:** an independent swash (run-up and back-wash) | It made the visible waterline drift from the mod's, which has none | [M4](milestones/m4-transparency.md) |
 | 2026-12-04 | **Dropped** (the user's choice): wet sand, both as a band above the waterline and as a second pass looking back 40 s | The band ran ahead of the water; the user chose to remove it | [M4](milestones/m4-transparency.md) |
@@ -53,7 +53,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-04 | The glow above the water costs ~1 ms with 4 lights on a GTX 1050 Ti, over the 0.3 ms target: **accepted by the user** | `LocalLights` Surface keeps highlights and lit foam for ~0.15 ms | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-04 | **Dropped:** the glow at half resolution in its own pass (`07a4968`, reverted in `3883ad0`) | Grainy inside the beams even after a wider upsample; the user did not like the look | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-04 | Glare and light beams dimmed and tinted on the CPU per flare or beam | They are drawn after the volume pass, so the water never touched them | [M7](milestones/m7-local-lights.md#progress-log) |
-| 2026-12-05 | The quadtree splits by the distance to the plain sphere; each vertex morphs between (MeshDetail + 1.8) and 1.9 × MeshDetail patch edges, from the patch edge at the vertex; vertices are built from exact cube coordinates; `MeshDetail` from 2.5 | Replaces the 0.5–0.8 window of M2: a coarse patch had started morphing where it met a finer one, which left slits (flickering white dots). Checked offline over the real node selection | [M7](milestones/m7-local-lights.md#progress-log) |
+| 2026-12-05 | The quadtree splits by the distance to the plain sphere; each vertex morphs between (MeshDetail + 1.8) and 1.9 × MeshDetail patch edges, from the patch edge at the vertex and the distance from the planet centre; odd vertices slide towards the face's centre lines; vertices are built from exact cube coordinates; `MeshDetail` from 2.5 | Replaces the 0.5–0.8 window of M2: a coarse patch had started morphing where it met a finer one, which left slits (flickering white dots). Checked offline over the real node selection | [M7](milestones/m7-local-lights.md#progress-log) |
 
 ## Still to decide
 

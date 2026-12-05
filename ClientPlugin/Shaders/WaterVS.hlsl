@@ -11,7 +11,7 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     float4 i1 = Instances[b + 1];
     float4 i2 = Instances[b + 2];
     float3 originRel = Instances[b + 3].xyz;
-    float3 nodeDir = Instances[b + 4].xyz;
+    float3 anchorDir = Instances[b + 4].xyz;    // the same for every patch (OceanQuadtree.Select)
     int3 cell = asint(Instances[b + 5].xyz);
     float3 cellOffset = Instances[b + 6].xyz;
 
@@ -29,30 +29,32 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     // bits for it, and so does everything below that depends only on them (M7 fix).
     float2 ab = float2(i0.w, i1.w) + grid * step;
     float3 dir = normalize(faceN + ab.x * faceU + ab.y * faceV);
-    float3 approx = originRel + (dir - nodeDir) * radius;
 
     // CDLOD morph window (see OceanQuadtree.RangeFactor), from this level's patch edge at this vertex: the
-    // cube-sphere's stretch at the point times the patch size. A function of the vertex alone, so neighbours of the
-    // same level agree; quantised to 1/256 so the tiny difference in their distances (rounding) cannot split them.
+    // cube-sphere's stretch at the point times the patch size. Everything here is a function of the vertex's bits and
+    // per-frame constants only, so every patch sharing the vertex gets the same morph: the distance is taken from the
+    // planet centre (a few mm of rounding, the same for all), not from the patch's own origin.
     float2 ab2 = ab * ab;
     float p2 = 1 + ab2.x + ab2.y;
     float edge = radius * step * cells * sqrt(1 + max(ab2.x, ab2.y)) / p2;
     float morphStart = (rangeFactor + 1.8) * edge;
     float morphEnd = max(1.9 * rangeFactor * edge, morphStart + 1e-3);
-    float morph = saturate((length(approx) - morphStart) / (morphEnd - morphStart));
-    morph = round(morph * 256) / 256;
+    float morph = saturate((length(dir * radius + PlanetCenterRadius.xyz) - morphStart) / (morphEnd - morphStart));
 
-    // Odd grid vertices slide onto the parent's (2x coarser) grid: exact at morph 0 and 1.
-    ab -= frac(grid * 0.5) * 2.0 * morph * step;
+    // Odd grid vertices slide onto the parent's (2x coarser) grid, towards the face's centre lines (smaller |a|, |b|):
+    // two faces meeting at a cube edge can number that edge in opposite directions, and sliding "down" the grid there
+    // moved a shared vertex two ways (M7 fix). Odd vertices never sit on a centre line; exact at morph 0 and 1.
+    ab -= sign(ab) * frac(grid * 0.5) * 2.0 * morph * step;
     dir = normalize(faceN + ab.x * faceU + ab.y * faceV);
 
-    // Noise point relative to the patch centre's lattice cell: small floats only.
-    float3 noiseOffset = cellOffset + (dir - nodeDir) * WaveParams.y;
+    // Noise point relative to the anchor's lattice cell: small floats near the camera.
+    float3 noiseOffset = cellOffset + (dir - anchorDir) * WaveParams.y;
     float swell = SwellNoise(cell, noiseOffset).w * WaveParams.x;
     float height = swell + dot(dir, TideDirHeight.xyz) * TideDirHeight.w;
 
-    // Offsets from the patch centre keep the numbers small near the camera.
-    float3 pos = originRel + (dir - nodeDir) * radius + dir * height;
+    // Offsets from the anchor (the camera's direction) keep the numbers small near the camera; one anchor for all
+    // patches gives a shared vertex the same bits in each (M7 fix).
+    float3 pos = originRel + (dir - anchorDir) * radius + dir * height;
 
     WaterVertexOut o;
     o.Position = mul(float4(pos, 1), ViewProj);

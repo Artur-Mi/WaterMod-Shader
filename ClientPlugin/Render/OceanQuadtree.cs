@@ -49,6 +49,12 @@ public sealed class OceanQuadtree
     private double cameraDistance;
     private double horizonCos;    // cosine of the horizon angle seen from the planet centre; -2 = no culling
     private readonly Vector4D[] planes = new Vector4D[4];
+    // The frame's anchor, the same for every patch (M7 fix): the camera's direction rounded to float, the
+    // camera-relative point on the sphere there (double, then float), and the noise lattice split there.
+    private Vector3 anchorDirF;
+    private Vector3 anchorOrigin;
+    private Vector3I anchorCell;
+    private Vector3 anchorOffset;
 
     public void Select(Vector3D centerRelToCamera, double waterRadius, Vector3D tideDirection, double tideAmplitude,
         double swellAmplitude, double timer, double scale, ref Matrix viewProjAt0)
@@ -67,6 +73,17 @@ public sealed class OceanQuadtree
         cameraDirFromCenter = cameraDistance > 0 ? camFromCenter / cameraDistance : Vector3D.Up;
         double lowRadius = radius - Math.Abs(tideHeight) - waveAmplitude - 1.0;
         horizonCos = cameraDistance > lowRadius ? lowRadius / cameraDistance : -2.0;
+
+        // Every patch places its vertices as anchorOrigin + (dir - anchorDirF) * R and takes the swell from the
+        // lattice split at anchorDirF. Each patch used to have its own anchor at its centre: two patches then did
+        // different float sums for a shared edge vertex and put it a fraction of a mm apart in ~60 % of cases,
+        // and the rasterizer now and then left a one-pixel hole there (rare flickering dots). With one anchor the
+        // sums are the same and so are the bits. Precision is as before: the offsets are small near the camera,
+        // where it matters, and the error grows with distance like the old origin's rounding did.
+        anchorDirF = (Vector3)cameraDirFromCenter;
+        Vector3D anchorDir = anchorDirF;
+        anchorOrigin = (Vector3)(centerRel + anchorDir * radius);
+        WaveNoiseMirror.Split(anchorDir, radius, waveTimer, waveScale, out anchorCell, out anchorOffset);
 
         ExtractSidePlanes(ref viewProjAt0);
 
@@ -133,16 +150,8 @@ public sealed class OceanQuadtree
             return;
         }
 
-        // Selected. The shader morphs towards the parent's grid per vertex (see RangeFactor).
-        // The shader adds (dir - nodeDir) * R with nodeDir as a float. Anchor the patch at that
-        // same rounded direction, computed in double, so neighbouring patches land shared edge
-        // vertices on the same point (a rounding of nodeDir alone is ~3e-8 * R = mm-wide cracks).
-        Vector3 midF = (Vector3)mid;
-        Vector3D anchorDir = midF;
-
-        // The lattice split of the mod's noise point at the patch centre, in double (PLAN 5.4).
-        WaveNoiseMirror.Split(anchorDir, radius, waveTimer, waveScale, out Vector3I cell, out Vector3 cellOffset);
-
+        // Selected. The shader morphs towards the parent's grid per vertex (see RangeFactor) and places
+        // every vertex from the frame's anchor (see Select), written into each instance.
         int k = Count * Stride;
         // Face axes (exact unit axes), the corner's cube coordinates and the grid step, all exact in float:
         // the shader builds every vertex's cube coordinates as u0 + i * step, so patches put a shared edge
@@ -150,10 +159,10 @@ public sealed class OceanQuadtree
         Instances[k + 0] = new Vector4((Vector3)n, (float)u0);
         Instances[k + 1] = new Vector4((Vector3)u, (float)v0);
         Instances[k + 2] = new Vector4((Vector3)v, (float)(size / GridCells));
-        Instances[k + 3] = new Vector4((Vector3)(centerRel + anchorDir * radius), 0f);
-        Instances[k + 4] = new Vector4(midF, 0f);
-        Instances[k + 5] = new Vector4(IntBits(cell.X), IntBits(cell.Y), IntBits(cell.Z), 0f);
-        Instances[k + 6] = new Vector4(cellOffset, 0f);
+        Instances[k + 3] = new Vector4(anchorOrigin, 0f);
+        Instances[k + 4] = new Vector4(anchorDirF, 0f);
+        Instances[k + 5] = new Vector4(IntBits(anchorCell.X), IntBits(anchorCell.Y), IntBits(anchorCell.Z), 0f);
+        Instances[k + 6] = new Vector4(anchorOffset, 0f);
         Count++;
     }
 

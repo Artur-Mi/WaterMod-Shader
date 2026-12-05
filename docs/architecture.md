@@ -130,7 +130,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b0 | the game's frame constants | `BindLighting` | all |
 | b4 | `CascadeConstantBuffer`; restored to `CascadeConstantBufferOld` on all stages afterwards | `BindLighting`, with shadows | all |
 | b8 | `WaterGlobals` (vertex and pixel shader) | `WriteGlobals` | all |
-| b9 | `WaterInstances`: per patch 7 `float4` (face axes with the corner's cube coordinates and grid step, centre, direction, noise cell and offset) | per draw | surface |
+| b9 | `WaterInstances`: per patch 7 `float4` (face axes with the corner's cube coordinates and grid step; then the frame's anchor, the same for every patch: sphere point, direction, noise cell and offset) | per draw | surface |
 | b10 | `WaterLights`: header + 32 × `WaterLightData` (160 bytes each) | `WaterLights.Bind` | surface, volume |
 | t0–t4 | the G-buffer, for emissive | `DrawVolume`, only with the local-light split | volume |
 | t10 | skybox | `BindLighting` | all |
