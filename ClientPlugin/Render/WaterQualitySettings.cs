@@ -95,6 +95,10 @@ public static class CostSweep
             high.With("High-NoRipples", s => s.Ripples = false),
             high.With("High-NoGlow", s => s.Glow = 0),
             high.With("High-Mesh3", s => s.MeshDetail = 3f),
+            // M7: High-NoLocalLights is the M6 sea (PLAN 16.7 rule 10), the baseline for the local lights' cost.
+            high.With("High-NoLocalLights", s => s.LocalLights = LocalLightsMode.Off),
+            high.With("High-LightsSurface", s => s.LocalLights = LocalLightsMode.Surface),
+            high.With("High-NoLightShadows", s => s.LocalLightShadows = false),
         };
     }
 

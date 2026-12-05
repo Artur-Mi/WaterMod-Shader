@@ -361,6 +361,7 @@ public static class WaterRenderer
         }
         try
         {
+            TimeLocalLightCopy(rc);
             GpuTimer.VolumeBegin(rc);
             DrawVolumeInternal(rc);
             GpuTimer.VolumeEnd(rc);
@@ -376,6 +377,31 @@ public static class WaterRenderer
         {
             GpuTimer.Finish(rc);
             ReleaseCopies();
+        }
+    }
+
+    /// <summary>
+    /// M7 cost measurement (PLAN 16.6 step 6): only while a frame is timed and the local-light split ran, the same
+    /// clear and LBuffer copy that <see cref="LocalLightSplit"/> does on the lighting job, into a scratch texture,
+    /// timed on its own. Bindings are not touched; the extra GPU work exists only with GpuTiming on.
+    /// </summary>
+    private static void TimeLocalLightCopy(MyRenderContext rc)
+    {
+        if (!GpuTimer.Recording || !LocalLightSplit.ThisFrame || LocalLightSplit.Texture == null)
+            return;
+        var lbuffer = MyGBuffer.Main.LBuffer;
+        var size = lbuffer.Size;
+        var scratch = MyManagers.RwTexturesPool.BorrowRtv("WaterLocalLightTiming", size.X, size.Y, MyGBuffer.LBufferFormat);
+        try
+        {
+            GpuTimer.CopyBegin(rc);
+            rc.ClearRtv(scratch, default(SharpDX.Mathematics.Interop.RawColor4));
+            rc.CopyResource(lbuffer, scratch);
+            GpuTimer.CopyEnd(rc);
+        }
+        finally
+        {
+            scratch.Release();
         }
     }
 

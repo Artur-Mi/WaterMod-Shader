@@ -21,8 +21,8 @@ public static class GpuTimer
 
     private sealed class Slot
     {
-        public Query Disjoint, Start, End, VolumeStart, VolumeEnd;
-        public bool HasVolume;
+        public Query Disjoint, Start, End, VolumeStart, VolumeEnd, CopyStart, CopyEnd;
+        public bool HasVolume, HasCopy;
         public volatile int State; // 0 free, 1 recorded (not yet executed), 2 submitted
         public int Width, Height;
     }
@@ -37,6 +37,8 @@ public static class GpuTimer
     private static int count, disjointFrames;
     private static double volumeSum, volumeMax;
     private static int volumeCount;
+    private static double copySum;
+    private static int copyCount;
     private static long windowStart;
     private static int lastWidth, lastHeight;
 
@@ -61,6 +63,8 @@ public static class GpuTimer
                     End = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                     VolumeStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                     VolumeEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                    CopyStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                    CopyEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                 };
             }
             if (slot.State != 0)
@@ -70,6 +74,7 @@ public static class GpuTimer
             slot.Width = size.X;
             slot.Height = size.Y;
             slot.HasVolume = false;
+            slot.HasCopy = false;
             rc.Begin(slot.Disjoint);
             rc.End(slot.Start);
             recording = slot;
@@ -106,6 +111,30 @@ public static class GpuTimer
             return;
         rc.End(slot.VolumeEnd);
         slot.HasVolume = true;
+    }
+
+    /// <summary>True while a frame is being timed, so a caller can skip work done only for the timing.</summary>
+    public static bool Recording => recording != null;
+
+    /// <summary>
+    /// M7: the local-light copy (LocalLightSplit) is recorded on the lighting job's context, outside this bracket.
+    /// The volume pass repeats the same clear and copy into a scratch texture here, timed, as a stand-in for it.
+    /// </summary>
+    public static void CopyBegin(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.CopyStart);
+    }
+
+    public static void CopyEnd(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.CopyEnd);
+        slot.HasCopy = true;
     }
 
     public static void Finish(MyRenderContext rc)
@@ -161,6 +190,17 @@ public static class GpuTimer
                         volumeCount++;
                     }
                 }
+                if (slot.HasCopy &&
+                    rc.GetData(slot.CopyStart, AsynchronousFlags.DoNotFlush, out long c0) &&
+                    rc.GetData(slot.CopyEnd, AsynchronousFlags.DoNotFlush, out long c1))
+                {
+                    double cms = (c1 - c0) * 1000.0 / d.Frequency;
+                    if (cms >= 0 && cms < 1000)
+                    {
+                        copySum += cms;
+                        copyCount++;
+                    }
+                }
                 sum += ms;
                 max = Math.Max(max, ms);
                 count++;
@@ -199,6 +239,8 @@ public static class GpuTimer
             count = disjointFrames = 0;
             volumeSum = volumeMax = 0;
             volumeCount = 0;
+            copySum = 0;
+            copyCount = 0;
             return;
         }
         double avg = sum / count;
@@ -209,9 +251,12 @@ public static class GpuTimer
         Log.Info($"GPU WaterSurface: avg {avg:F3} ms, max {max:F3} ms over {count} frames at {lastWidth}x{lastHeight}; " +
                  $"x{scale:F2} to 1440p = {avg * scale:F3} ms, {verdict}. {(sweepStep != null ? "Sweep step " : "Preset ")}{settings}, " +
                  $"patches {WaterRenderer.LastPatchCount}, disjoint {disjointFrames}" +
-                 (volumeCount > 0 ? $"; underwater volume pass avg {volumeSum / volumeCount:F3} ms, max {volumeMax:F3} ms over {volumeCount} frames, x{scale:F2} = {volumeSum / volumeCount * scale:F3} ms" : "; no underwater volume pass"));
+                 (volumeCount > 0 ? $"; underwater volume pass avg {volumeSum / volumeCount:F3} ms, max {volumeMax:F3} ms over {volumeCount} frames, x{scale:F2} = {volumeSum / volumeCount * scale:F3} ms" : "; no underwater volume pass") +
+                 (copyCount > 0 ? $"; local-light copy avg {copySum / copyCount:F3} ms over {copyCount} frames (volume + copy {volumeSum / Math.Max(1, volumeCount) + copySum / copyCount:F3} ms)" : ""));
         volumeSum = volumeMax = 0;
         volumeCount = 0;
+        copySum = 0;
+        copyCount = 0;
         LastAverageMs = (float)avg;
         sum = max = 0;
         count = disjointFrames = 0;
