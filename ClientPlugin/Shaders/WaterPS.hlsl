@@ -723,29 +723,33 @@ float4 UnderwaterGlowPS(float4 position)
     return float4(glow, sky ? GLOW_DEPTH_SKY : min(viewDepth, GLOW_DEPTH_SKY));
 }
 
-// The half-resolution glow at full-resolution pixel centre `at`: the 4 nearest texels, bilinear weights times a depth
-// match (3 % of the view depth), so the glow of a near object does not bleed onto the far water around it and back.
-// Where no texel matches (a thin edge), the closest in depth.
+// The half-resolution glow at full-resolution pixel centre `at`: the 4 x 4 nearest texels with tent weights (radius 2
+// texels) times a depth match (5 % of the view depth), so the glow of a near object does not bleed onto the far water
+// around it and back. Where no texel matches (a thin edge), the closest in depth. The wide tent averages the shadow
+// taps' per-texel offsets over about 3 x 3 texels, where the noise is designed to even out: with only the 2 x 2
+// bilinear neighbours the beams were grainy all over at half resolution (M7 step 6 fix).
 float3 UpsampleGlow(float2 at, float depth)
 {
     // Texel i is centred on full-resolution position 2i + 1: every pixel lies a quarter or three quarters between two.
     float2 t = (at - 1) * 0.5;
     int2 i0 = (int2)floor(t);
     float2 f = t - i0;
+    float4 wx = float4(1 - f.x, 2 - f.x, 1 + f.x, f.x); // texels i0 - 1 .. i0 + 2
+    float4 wy = float4(1 - f.y, 2 - f.y, 1 + f.y, f.y);
     int2 last = (int2)LightParams2.zw - 1;
-    float tol = max(depth * 0.03, 0.05);
+    float tol = max(depth * 0.05, 0.1);
     float3 acc = 0;
     float wsum = 0;
     float3 nearest = 0;
     float best = 1e30;
-    [unroll] for (int k = 0; k < 4; k++)
+    [unroll] for (int k = 0; k < 16; k++)
     {
-        int2 o = int2(k & 1, k >> 1);
-        float4 g = WaterGlowHalf.Load(int3(clamp(i0 + o, 0, last), 0));
+        int2 o = int2(k & 3, k >> 2);
+        float4 g = WaterGlowHalf.Load(int3(clamp(i0 + o - 1, 0, last), 0));
         if (g.a < 0)
             continue;
         float dd = abs(g.a - depth);
-        float w = (o.x ? f.x : 1 - f.x) * (o.y ? f.y : 1 - f.y) * exp(-dd / tol);
+        float w = wx[o.x] * wy[o.y] * exp(-dd / tol);
         acc += g.rgb * w;
         wsum += w;
         if (dd < best)
