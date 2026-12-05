@@ -201,8 +201,9 @@ N0 and N1 are detailed below. N2 to N6 are outlined in section 10: write their s
 3. **In-game check (user):** with `DebugDraw` on, in the test world:
    - the log has `Nascente render API received: version 1, 32 cells per chunk; ready`, one `Nascente spring ...` line
      per spring, and every 10 s `Nascente bridge: x ms per tick (peak y), n chunk copies, m surface builds in 10 s`;
-   - yellow points at the water cells' surfaces within 60 m of the camera, orange ones on the banks, all on Nascente's
-     own water;
+   - yellow points at the water cells' surfaces within 60 m of the camera, all on Nascente's own water. Orange bank
+     markers are usually hidden: a bank cell has ground at or above the water level − 0.05 m (`BankTolerance`) and its
+     marker is drawn at the water level, so it sits flush with or under the terrain and the depth test hides it;
    - Nascente looks exactly as before (the plugin asks for no layer yet).
    Report the bridge's ms per tick with a flowing river in view.
 
@@ -376,4 +377,10 @@ measure them), or the look.
 
 ## 12. Progress log
 
-(Empty. Log each milestone here as PLAN.md section 15 does.)
+### N0 — done 2026-12-05 (verified in game, still lake only)
+
+- In-game result (game log `SpaceEngineers_20261205_011328683.log` and a screenshot): the log had `Nascente render API received: version 1, 32 cells per chunk; ready` and one spring line, `R0 61116.03 m, cell 2 m, 2266 chunk(s)`.
+- Bridge cost per 10 s: averages 0.116, 0.119, 0.152 and 0.147 ms per tick. Peaks 7.86 ms in the first 10 s after load, then 2.30, 2.76 and 1.72 ms. 28 to 374 chunk copies and 22 to 108 surface builds per 10 s.
+- The test world's spring was a still lake: Nascente's log shows `#377(lago)` with 2301 chunks, 0 to 3 of them awake, and one leak. The cost with a flowing river is still unmeasured; N1.2 check 8 measures it. The single-tick peaks of 1.7–2.8 ms after load are above the plan's estimate: watch them in N1.2.
+- `DebugDraw`: yellow points on a 2 m grid on the lake, cut off at 60 m. Orange bank markers were not seen, by design: a bank cell has ground ≥ water level − 0.05 m (`BankTolerance`) and its marker is drawn at the water level, so the terrain hides it (N0.2 point 3 now says so).
+- Nascente's look: the user reported no difference.
