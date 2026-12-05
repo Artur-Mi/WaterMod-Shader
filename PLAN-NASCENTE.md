@@ -384,3 +384,28 @@ measure them), or the look.
 - The test world's spring was a still lake: Nascente's log shows `#377(lago)` with 2301 chunks, 0 to 3 of them awake, and one leak. The cost with a flowing river is still unmeasured; N1.2 check 8 measures it. The single-tick peaks of 1.7–2.8 ms after load are above the plan's estimate: watch them in N1.2.
 - `DebugDraw`: yellow points on a 2 m grid on the lake, cut off at 60 m. Orange bank markers were not seen, by design: a bank cell has ground ≥ water level − 0.05 m (`BankTolerance`) and its marker is drawn at the water level, so the terrain hides it (N0.2 point 3 now says so).
 - Nascente's look: the user reported no difference.
+
+### N1 — done 2026-12-05 (look verified in game; both costs over the N2 thresholds)
+
+- Commits: `25121ed` (N1.1, the patch as planned) and `ee82c1b` (the one fix from N1.2).
+- **Fix from N1.2:** one awake lake chunk turned white. Nascente's lakes keep a few mm of level noise between cells, and in
+  deep water Manning's formula turned that into the 6 m/s cap. Surface slopes under `StillSlope` = 0.01 now count as
+  still, and the speed ramps in between 0.01 and 0.02. A lake case was added to `NascenteBuilderTest`. Side effect: rivers
+  whose surface slope is under 1 % show no flow (no drifting ripples, no white water). If gentle rivers look dead, lower
+  `StillSlope`; the noise slope is about 0.001 (3 mm over the 4 m central difference).
+- **In-game result** (game log `SpaceEngineers_20261205_012739885.log`, 01:28–01:41, 1600 × 900, GTX 1050 Ti, preset
+  Custom with refraction, reflections High, caustics; a world with no sea, so checks 1 and the river–sea junction were not
+  tried): the user reported the N1.2 checks passed. The log has `Nascente drawn (1 spring(s))`, clean swaps when
+  `NascenteWater` and `Enabled` were toggled, and no errors in 13 minutes. No multiplayer session (check 9 not run).
+- **GPU `WaterSurface`** (all of it Nascente's, as there is no sea): 3.2–3.6 ms with the camera still over the lake,
+  2–6 ms moving, and 5 s averages up to 10.3 ms while a new spring's lake filled. For scale, M5 measured the sea at High
+  at 2.42 ms in the same setup, so per screen of water Nascente costs about what the sea does. The N2 threshold (grows by
+  more than ~0.5 ms with rivers in view) is exceeded. Not yet known: how much of it is the vertex side (2285 chunks of
+  32 × 32 cells, no level of detail) against the per-pixel shading shared with the sea. Measure that first in N2.
+- **Bridge:** 0.09–0.14 ms per tick normally. For about 3 minutes (01:34:26–01:37:00), while spring #2938 replaced #377
+  and its lake filled, it ran at 2.3–2.6 ms per tick with peaks up to 11.9 ms. Both budgets were saturated: 8 surface
+  builds and 16 chunk copies per tick (4800 builds and up to 9596 copies per 10 s). That is far over the 0.3 ms target,
+  so N2's "pool surfaces and lower the budgets" applies. A build costs far more in game than the .NET 10 benchmark's
+  ~75 µs.
+- **Nascente's own drawing** fell from 0.7–1.0 ms per frame (the N0 run) to 0.06–0.10 ms per frame with the plugin drawing.
+- The bridge logs `Nascente spring ...` once per session, so the new spring #2938 got no line. It was drawn all the same.
