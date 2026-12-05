@@ -95,6 +95,7 @@ def main():
     dll = ctypes.WinDLL("d3dcompiler_47")
     ok = compile_one(dll, game, "WaterVS.hlsl", "vs_5_0", [])
     ok &= compile_one(dll, game, "UnderwaterVS.hlsl", "vs_5_0", [])
+    ok &= compile_one(dll, game, "NascenteVS.hlsl", "vs_5_0", [])
     for shader_set in range(3):  # 0 opaque, 1 WATER_REFRACTION, 2 WATER_VOLUME (ShaderSet.VolumeSet)
         for shadow in SHADOW_VARIANTS:
             macros = list(shadow)

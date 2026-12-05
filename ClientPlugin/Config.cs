@@ -77,6 +77,9 @@ public class Config : INotifyPropertyChanged
     private bool localLightShadows = true;
     private float lightScatter = 1f;
     private bool costSweep = false;
+    private bool nascenteWater = true;
+    private Color freshWaterColor = new Color(25, 80, 75);
+    private float nascenteDistance = 3000f;
     private bool applyingPreset;
 
     #endregion
@@ -244,6 +247,28 @@ public class Config : INotifyPropertyChanged
     {
         get => lightScatter;
         set => SetField(ref lightScatter, value);
+    }
+
+    [Separator("Nascente")]
+    [Checkbox(description: "Draw the rivers and lakes of the Nascente mod with the GPU water surface (needs Nascente with its render API). Off gives them back to Nascente.")]
+    public bool NascenteWater
+    {
+        get => nascenteWater;
+        set => SetField(ref nascenteWater, value);
+    }
+
+    [Color(description: "Deep colour of Nascente's rivers and lakes")]
+    public Color FreshWaterColor
+    {
+        get => freshWaterColor;
+        set => SetField(ref freshWaterColor, value);
+    }
+
+    [Slider(500f, 8000f, 250f, description: "How far Nascente's rivers, and lakes near players (read cell by cell), are drawn (m). Still lakes are drawn up to 8 km.")]
+    public float NascenteDistance
+    {
+        get => nascenteDistance;
+        set => SetField(ref nascenteDistance, value);
     }
 
     [Separator("Debug")]

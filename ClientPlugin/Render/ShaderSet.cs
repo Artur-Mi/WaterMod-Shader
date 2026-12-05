@@ -18,7 +18,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "NascenteVS.hlsl" };
 
     private static readonly Regex IncludeRegex = new Regex(
         @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",
@@ -27,6 +27,8 @@ public static class ShaderSet
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>
     public static MyVertexShaders.Id VolumeVertexShader = MyVertexShaders.Id.NULL;
+    /// <summary>Nascente's chunks (PLAN-NASCENTE.md N1), with the same pixel shaders as the sea.</summary>
+    public static MyVertexShaders.Id NascenteVertexShader = MyVertexShaders.Id.NULL;
     /// <summary>
     /// Pixel shader per permutation: shadow variant + <see cref="ShadowVariants"/> × set, where set 0 is the opaque sea,
     /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6).
@@ -105,10 +107,13 @@ public static class ShaderSet
         Flatten(Path.Combine(sourceDir, "WaterPS.hlsl"), psFlat);
         string volumeVsFlat = Path.Combine(flatDir, "UnderwaterVS.flat.hlsl");
         Flatten(Path.Combine(sourceDir, "UnderwaterVS.hlsl"), volumeVsFlat);
+        string nascenteVsFlat = Path.Combine(flatDir, "NascenteVS.flat.hlsl");
+        Flatten(Path.Combine(sourceDir, "NascenteVS.hlsl"), nascenteVsFlat);
 
         VertexShader = MyVertexShaders.Create(vsFlat);
         VolumeVertexShader = MyVertexShaders.Create(volumeVsFlat);
-        ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL;
+        NascenteVertexShader = MyVertexShaders.Create(nascenteVsFlat);
+        ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL && NascenteVertexShader != MyVertexShaders.Id.NULL;
         for (int i = 0; i < PixelShaders.Length; i++)
         {
             var macros = PixelMacros[i % ShadowVariants];

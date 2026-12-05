@@ -41,6 +41,8 @@ public static class WaterTakeover
         WaterRenderer.PublishHandled(new WaterSnapshot[0]);
         BeamTint.Publish(new WaterSnapshot[0]);
         WaterRenderer.WantShaders = false;
+        WaterRenderer.PublishNascente(false);
+        NascenteBridge.WantedLayers = 0;
         ModSurfaceSuppression.Remove();
         patchedFor = null;
         lastState = null;
@@ -88,7 +90,10 @@ public static class WaterTakeover
         bool msaa = MyRender11.MultisamplingEnabled;
         var candidates = WaterModBridge.Current.Waters.Where(IsCandidate).ToArray();
 
-        WaterRenderer.WantShaders = enabled && !msaa && candidates.Length > 0;
+        // Nascente (PLAN-NASCENTE.md N1): its rivers and lakes need the same shaders, with or without a sea.
+        bool nascenteReady = NascenteBridge.ApiReady && NascenteBridge.Current.Springs.Length > 0;
+        bool nascenteWanted = enabled && !msaa && Config.Current.NascenteWater && nascenteReady;
+        WaterRenderer.WantShaders = enabled && !msaa && (candidates.Length > 0 || nascenteWanted);
 
         WaterSnapshot[] handled;
         string reason;
@@ -103,10 +108,16 @@ public static class WaterTakeover
         ModSurfaceSuppression.SetHandled(handled);
         WaterRenderer.PublishHandled(handled);
         BeamTint.Publish(handled);
+        // Nascente stops drawing its water sheets within a tick of this (NascenteBridge.Update sends the layers).
+        bool nascenteHandled = nascenteWanted && !WaterRenderer.Failed && WaterRenderer.ShadersReady;
+        NascenteBridge.WantedLayers = nascenteHandled ? NascenteBridge.LayerSheets : 0;
+        WaterRenderer.PublishNascente(nascenteHandled);
         Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
 
         string state = $"{reason}; handled {handled.Length} of {WaterModBridge.Current.Waters.Count} water planet(s)" +
-                       (handled.Length > 0 ? " [" + string.Join(", ", handled.Select(h => h.PlanetId + " " + h.Texture)) + "]" : "");
+                       (handled.Length > 0 ? " [" + string.Join(", ", handled.Select(h => h.PlanetId + " " + h.Texture)) + "]" : "") +
+                       (nascenteHandled ? $"; Nascente drawn ({NascenteBridge.Current.Springs.Length} spring(s))"
+                        : nascenteReady ? "; Nascente left to the mod" : "");
         if (state != lastState && reason != "waiting for shaders")
         {
             lastState = state;

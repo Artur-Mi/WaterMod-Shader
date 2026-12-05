@@ -42,6 +42,7 @@ public static class WaterRenderer
         public Vector4 CameraFrac;
         public Vector4 UnderwaterParams;
         public Vector4 UnderwaterColor;
+        public Vector4 RiverParams;          // Nascente (PLAN-NASCENTE.md N1); 0 for the sea
         // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
     }
 
@@ -132,6 +133,11 @@ public static class WaterRenderer
 
     public static void PublishHandled(WaterSnapshot[] planets) => handled = planets;
 
+    /// <summary>True while the game thread hands Nascente's rivers and lakes to the plugin (PLAN-NASCENTE.md N1).</summary>
+    private static volatile bool nascenteHandled;
+
+    public static void PublishNascente(bool handledNow) => nascenteHandled = handledNow;
+
     /// <summary>True while the game thread has candidate planets, so the shaders get compiled.</summary>
     public static volatile bool WantShaders;
 
@@ -141,6 +147,7 @@ public static class WaterRenderer
         failed = false;
         failureMessage = null;
         handled = new WaterSnapshot[0];
+        nascenteHandled = false;
     }
 
     /// <summary>Returns false when the atmosphere pass should be skipped (camera fully under water, M6).</summary>
@@ -188,8 +195,9 @@ public static class WaterRenderer
         }
 
         var planets = handled;
+        var fresh = nascenteHandled ? NascenteBridge.Current : NascenteFrame.Empty;
         LocalLightSplit.WantedNext = false; // armed again below when a sea is drawn and the camera is near it (M7)
-        if (planets.Length == 0 || !Config.Current.Enabled)
+        if ((planets.Length == 0 && fresh.Springs.Length == 0) || !Config.Current.Enabled)
             return;
         if (MyGBuffer.Main == null || MyGBuffer.Main.SamplesCount > 1)
             return;
@@ -197,7 +205,7 @@ public static class WaterRenderer
         Vector3D cameraPos = MyRender11.Environment.Matrices.CameraPosition;
         Matrix viewProj = MyRender11.Environment.Matrices.ViewProjectionAt0;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        AdvanceDetailTime(now, planets[0].TicksPerSecond);
+        AdvanceDetailTime(now, planets.Length > 0 ? planets[0].TicksPerSecond : NascenteBridge.TicksPerSecond);
         var settings = frameSettings = CostSweep.Override ?? WaterQualitySettings.FromConfig(Config.Current);
         LastSettings = settings;
         OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2f, 6f);
@@ -229,6 +237,7 @@ public static class WaterRenderer
 
         // M7 fix: the game's light glare is drawn after the volume pass; dim it by the water between the camera and
         // each light, with the extinction of the volume pass and the local-light glow (WaterExtinction in the shader).
+        if (planets.Length > 0)
         {
             var water = planets[nearest];
             Vector3 extinction = WaterOptics.Extinction(WaterOptics.SeaColorLinear(water, Config.Current), Config.Current);
@@ -236,7 +245,7 @@ public static class WaterRenderer
         }
 
         // M7: the frame's lights near the sea, against the sea the camera is closest to.
-        if (settings.LocalLights != LocalLightsMode.Off)
+        if (settings.LocalLights != LocalLightsMode.Off && planets.Length > 0)
         {
             var ns = cameraStates[nearest];
             float scatter = settings.LocalLights == LocalLightsMode.Full ? Config.Current.LightScatter : 0f;
@@ -257,6 +266,9 @@ public static class WaterRenderer
         LocalLightSplit.WantedNext = settings.LocalLights == LocalLightsMode.Full && !Config.Current.UseModUnderwaterFog && nearWater;
         bool refraction = settings.Refraction || volumePlanet >= 0;
         volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
+
+        // Nascente's chunks in view (CPU culling, PLAN-NASCENTE.md N1).
+        int freshChunks = fresh.Springs.Length > 0 ? NascenteRenderer.Select(fresh, cameraPos, ref viewProj, Config.Current.NascenteDistance) : 0;
 
         bool begun = false;
         int patches = 0;
@@ -281,6 +293,19 @@ public static class WaterRenderer
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
                 DrawInstances(rc);
+            }
+            // Nascente's rivers and lakes: the same pass and pixel shader, their own vertex shader and globals.
+            if (freshChunks > 0)
+            {
+                if (!begun)
+                {
+                    GpuTimer.Begin(rc);
+                    Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
+                    begun = true;
+                }
+                WriteGlobals(rc, FreshWater(fresh.Springs[0]), cameraPos, ref viewProj, FreshCameraState, fresh: true);
+                NascenteRenderer.Draw(rc, ShaderSet.NascenteVertexShader);
+                rc.VertexShader.Set(ShaderSet.VertexShader);
             }
             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
             if (volumePending && !begun)
@@ -619,7 +644,18 @@ public static class WaterRenderer
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
     }
 
-    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st)
+    /// <summary>Nascente's water as a sea for <see cref="WriteGlobals"/>: no swell, no tide, its own colour (PLAN-NASCENTE.md N1).</summary>
+    private static WaterSnapshot FreshWater(NascenteSpringView s) => new WaterSnapshot(
+        s.PlanetId, s.Centre, s.R0, 0f, 0f, 1f, 0f, 0f, Vector3D.Zero,
+        WaterOptics.FreshColorLinear(Config.Current), true, true, false, "Nascente", true, double.NaN, 0, 0, 1f, 1f);
+
+    /// <summary>N1: the camera is taken to be above Nascente's water (underwater comes in N3).</summary>
+    private static readonly CameraState FreshCameraState = new CameraState { Side = 1, Height = 1e4, HeightAboveTide = 1e4f };
+
+    /// <summary>Visual chop on Nascente's water, as a fraction of a calm sea's: ponds and rivers do not carry swell-sized waves.</summary>
+    private const float FreshChopScale = 0.3f;
+
+    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st, bool fresh = false)
     {
         bool waves = st.Waves;
         double amplitude = st.Amplitude;
@@ -628,7 +664,7 @@ public static class WaterRenderer
         Vector3 toSun = -light.SunLightDirection;
         Vector3 sun = light.SunColorRaw * light.SunDiffuseFactor / MathHelper.Pi;
         var config = Config.Current;
-        var fog = WaterOptics.SeaColorLinear(water, config);
+        var fog = fresh ? (Vector3)water.FogColor : WaterOptics.SeaColorLinear(water, config);
 
         var g = new Globals
         {
@@ -652,8 +688,11 @@ public static class WaterRenderer
         var q = frameSettings;
         int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 24, SsrQuality.Low => 12, _ => 0 };
         g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
+        g.RiverParams = fresh
+            ? new Vector4(NascenteRenderer.FlowPeriod, config.Foam, NascenteRenderer.LiftBase, NascenteRenderer.LiftPerMetre)
+            : Vector4.Zero;
         WriteWaterOptics(ref g, fog, config);
-        WriteDetailVectors(cameraPos - water.Center, seaState);
+        WriteDetailVectors(cameraPos - water.Center, seaState, fresh ? FreshChopScale : 1f);
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
@@ -686,10 +725,10 @@ public static class WaterRenderer
     /// Phases and lattice cells are computed in double at the camera, so the shader only adds
     /// small camera-relative offsets: no precision loss on large planets or after long sessions.
     /// </summary>
-    private static void WriteDetailVectors(Vector3D cameraFromCenter, float seaState)
+    private static void WriteDetailVectors(Vector3D cameraFromCenter, float seaState, float chopScale)
     {
         double t = detailTime;
-        float slope = ChopSlope * (float)Math.Sqrt(seaState);
+        float slope = ChopSlope * (float)Math.Sqrt(seaState) * chopScale;
         for (int i = 0; i < ChopWaves; i++)
         {
             double k = 2 * Math.PI / ChopWavelengths[i];

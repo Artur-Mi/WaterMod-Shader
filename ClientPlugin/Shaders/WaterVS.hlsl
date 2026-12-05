@@ -46,5 +46,7 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     o.ViewPos = pos;
     o.NoiseOffset = noiseOffset;
     o.NoiseCell = cell;
+    o.BaseGrad = 0;
+    o.Flow = 0;
     return o;
 }

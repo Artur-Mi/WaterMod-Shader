@@ -36,6 +36,8 @@ cbuffer WaterGlobals : register(b8)
     float4 CameraFrac;         // xyz swell noise offset of the camera from that cell, w near clip distance (m)
     float4 UnderwaterParams;
     float4 UnderwaterColor;    // rgb in-scattered colour of the water body seen from inside (linear), w grey loss of daylight with depth (per m)   // x camera side (1 all above, -1 all below, 0 test per pixel), y meniscus darkening, z volume pass on, w underwater fog density multiplier (view-ray extinction)
+    // Nascente rivers and lakes (PLAN-NASCENTE.md N1); all 0 for the sea
+    float4 RiverParams;        // x flow-map period (s, 0 = no flow), y white-water strength, z lift (m), w lift per metre of distance
     float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre
@@ -66,6 +68,8 @@ struct WaterVertexOut
     float3 ViewPos  : TEXCOORD1;
     float3 NoiseOffset : TEXCOORD2; // noise-space offset from NoiseCell
     nointerpolation int3 NoiseCell : TEXCOORD3;
+    float3 BaseGrad : TEXCOORD4;    // slope of the surface that is not swell (Nascente's heightfield), world axes; 0 for the sea
+    float3 Flow     : TEXCOORD5;    // water velocity (m/s, world axes); 0 for the sea
 };
 
 // Swell height above the radius (noise only; tide added separately).

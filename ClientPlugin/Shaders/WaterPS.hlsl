@@ -318,6 +318,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
     // Swell (physics surface): exact analytic gradient.
     float4 swell = SwellNoise(input.NoiseCell, input.NoiseOffset);
     float3 grad = swell.xyz * (WaveParams.z * WaveParams.x);
+    grad += input.BaseGrad;   // Nascente: the heightfield's own slope (0 for the sea)
     float crest = swell.w * WaveParams.x;
 
     float strength = DetailParams.x;
@@ -395,6 +396,13 @@ float4 WaterSurfacePS(WaterVertexOut input)
     calm = above ? saturate(pathBehind / (WaterParams.y * 2.5)) : 1;
 #endif
 
+    // Nascente rivers (RiverParams.x > 0): the ripples ride the current. Two copies of each layer, half a flow period
+    // apart, are crossfaded so each is reset while it is invisible (flow-map technique): they move, never stretch.
+    float3 flow = input.Flow - dot(input.Flow, up) * up;
+    bool flowing = RiverParams.x > 0 && dot(flow, flow) > 1e-4;
+    float flowPhase = flowing ? frac(ShadingParams.w / RiverParams.x) : 0;
+    float flowWeight = 1 - abs(2 * flowPhase - 1);
+
     // Two scrolling procedural ripple layers (3D gradient noise, lattice split at the camera).
     [branch] if (QualityParams.w > 0)
     [unroll]
@@ -409,7 +417,16 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Far away the layer is filtered out entirely: skip its noise (M5 cost).
         [branch] if (filt > 0.01)
         {
-            float4 g = WaveNoiseGrad(asint(RippleCell[r].xyz), RippleFrac[r].xyz + P * f);
+            float3 q = RippleFrac[r].xyz + P * f;
+            float4 g;
+            [branch] if (flowing)
+            {
+                float3 drift = flow * (RiverParams.x * f);
+                g = WaveNoiseGrad(asint(RippleCell[r].xyz), q - drift * flowPhase) * flowWeight
+                  + WaveNoiseGrad(asint(RippleCell[r].xyz), q - drift * frac(flowPhase + 0.5)) * (1 - flowWeight);
+            }
+            else
+                g = WaveNoiseGrad(asint(RippleCell[r].xyz), q);
             grad += g.xyz * (f * h * filt);
             rippleBreakup += g.w;
         }
@@ -641,6 +658,15 @@ float4 WaterSurfacePS(WaterVertexOut input)
     foam *= saturate(0.45 + 0.9 * rippleBreakup);
     foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
     foam = saturate(foam);
+
+    // White water on Nascente rivers (RiverParams.y): fast or steep water foams, broken up by the moving ripples.
+    [branch] if (RiverParams.y > 0 && above)
+    {
+        float3 baseSlope = input.BaseGrad - dot(input.BaseGrad, up) * up;
+        float white = saturate((length(flow) - 1.5) / 2.5) + saturate((length(baseSlope) - 0.15) / 0.35);
+        white *= saturate(0.5 + rippleBreakup);
+        foam = saturate(max(foam, white * RiverParams.y * calm));
+    }
 
     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
     // looking towards a low sun, on high and steep crests; lit by sun x shadow, tinted by the sea colour.

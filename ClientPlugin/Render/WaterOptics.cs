@@ -19,6 +19,9 @@ internal static class WaterOptics
         return Linear(config.SeaColor.ToVector3());
     }
 
+    /// <summary>Nascente's rivers and lakes (PLAN-NASCENTE.md N1): the user's fresh-water colour, linear.</summary>
+    public static Vector3 FreshColorLinear(Config config) => Linear(config.FreshWaterColor.ToVector3());
+
     /// <summary>
     /// Absorption per metre (rgb) and grey out-scattering per metre (w), derived from the sea colour: channels the colour
     /// lacks are absorbed faster (red first in a blue sea).

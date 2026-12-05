@@ -86,6 +86,7 @@ public class Plugin : IPlugin
                 WaterRenderer.PublishHandled(new Bridge.WaterSnapshot[0]);
                 ModSurfaceSuppression.Remove();
                 NascenteBridge.HandBack();
+                WaterRenderer.PublishNascente(false);
             }
             catch { }
             Log.Error(e, "Update failed; plugin off until restart, the mod's sea is restored");
