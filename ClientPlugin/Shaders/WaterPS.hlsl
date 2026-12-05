@@ -643,20 +643,23 @@ float4 WaterSurfacePS(WaterVertexOut input)
     foam = saturate(foam);
 
     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
-    // looking towards a low sun, on high and steep crests; lit by sun x shadow, tinted by the sea colour.
+    // looking towards a low sun, on the upper part of high and steep crests; lit by sun x shadow, tinted by the sea
+    // colour, leaving the water through the surface (1 - Fresnel).
+    // M7 fix: the first form (a cos^4 lobe, the upper half of every wave, boosted at grazing angles, tint pushed towards
+    // green) lit most of the sea in front of a low sun, far brighter than the water body there: a green haze over the
+    // waves at dusk instead of glowing crests.
     [branch] if (above && QualityParams.z > 0 && debugView != DEBUG_LIGHTING)
     {
         float3 toSunG = -frame_.Light.directionalLightVec;
         float back = saturate(dot(-V, toSunG));
-        back *= back; back *= back;                              // ~cos^4 lobe around the sun direction
+        back *= back; back *= back; back *= back;                // ~cos^8 lobe around the sun direction
         float sunAboveHorizon = saturate(dot(toSunG, up) * 5 + 0.2);
         float lowSun = 1 - 0.6 * saturate(dot(toSunG, up));     // a high sun shines down, not through
-        float crestShape = saturate(crestNorm * 1.4 + 0.2) * saturate(steep * 6);
-        float grazing = saturate(1 - dot(n, V));                 // seen through the wave's face
+        float crestShape = smoothstep(0.25, 0.75, crestNorm) * saturate(steep * 6);
+        float exitF = 0.02 + 0.98 * pow(1 - saturate(dot(n, V)), 5);
         float3 tint = SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3));
-        tint = lerp(tint, float3(0.2, 1, 0.75), 0.35);           // thin water passes green-cyan
         float3 sunL = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor;
-        float glow = QualityParams.z * back * sunAboveHorizon * lowSun * crestShape * (0.4 + 0.6 * grazing) * calm;
+        float glow = QualityParams.z * back * sunAboveHorizon * lowSun * crestShape * (1 - exitF) * calm;
         shaded += sunL * shadow * tint * glow * 0.06 * (1 - foam);
     }
 
