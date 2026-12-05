@@ -3,7 +3,7 @@
 Flattens includes exactly like Render/ShaderSet.cs (the plugin's own folder first for quoted includes, then the game's
 Content/Shaders; each file once) and compiles every permutation the plugin creates in game:
 WaterVS and UnderwaterVS (vs_5_0), and WaterPS (ps_5_0) x 3 sets (opaque, WATER_REFRACTION, WATER_VOLUME) x 4 shadow
-variants, plus the half-resolution glow pass (WATER_VOLUME + WATER_GLOW, NO_SHADOWS). Prints compiler errors and exits with 1 if any permutation fails.
+variants. Prints compiler errors and exits with 1 if any permutation fails.
 
 Usage (from the repository root):
     python tools/compile_shaders.py [game Content/Shaders folder]
@@ -103,9 +103,6 @@ def main():
             if shader_set == 2:
                 macros.append(("WATER_VOLUME", None))
             ok &= compile_one(dll, game, "WaterPS.hlsl", "ps_5_0", macros)
-    # M7: the half-resolution glow pass under water (ShaderSet.GlowPixelShader).
-    ok &= compile_one(dll, game, "WaterPS.hlsl", "ps_5_0",
-                      [("NO_SHADOWS", None), ("WATER_REFRACTION", None), ("WATER_VOLUME", None), ("WATER_GLOW", None)])
     print("All permutations compiled" if ok else "Some permutations FAILED")
     sys.exit(0 if ok else 1)
 

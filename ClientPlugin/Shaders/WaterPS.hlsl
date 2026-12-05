@@ -692,74 +692,6 @@ float4 WaterSurfacePS(WaterVertexOut input)
 #include <GBuffer/GBuffer.hlsli>
 // M7: the LBuffer copy taken before the game's directional pass: the point and spot light only (LocalLightSplit.cs).
 Texture2D<float4> WaterLocalLight : register(t31);
-// M7 step 6: the half-resolution glow (rgb) and the view depth it was taken at (a; -1 where the near point is above the
-// water). t9: the game's state cache holds 32 slots, and t5-t9 are unused by every header included here.
-Texture2D<float4> WaterGlowHalf : register(t9);
-// View depth stored for the sky and clamped for everything farther (fp16 storage).
-#define GLOW_DEPTH_SKY 60000.0
-
-// M7 step 6: the light of the local lights in the water at half resolution (a quarter of the pixels), in its own pass
-// before the volume pass. Each texel stands for the centre of its 2x2 block of full-resolution pixels (so every pixel
-// blends its texels with the same weights; a texel exact for one pixel of the block made a 2-pixel lattice), along the
-// ray through that centre, up to the nearest of the block's 4 depths. The glow is LocalLightsInScatter as the volume
-// pass evaluates it, with the shadow-tap noise taken on the half-resolution grid.
-float4 UnderwaterGlowPS(float4 position)
-{
-    float2 res = frame_.Screen.resolution;
-    float2 at = min(position.xy * 2, res); // the block's centre, between its 4 pixels
-    float3 ray = view_to_world(compute_screen_ray(at / res));
-    if (DepthBelowSurfaceNearCamera(ray * CameraFrac.w) <= 0)
-        return float4(0, 0, 0, -1);
-    int2 p0 = (int2)floor(position.xy) * 2;
-    int2 last = (int2)res - 1;
-    // Reversed depth: the largest value is the nearest; 0 is the sky.
-    float hw = max(max(MainDepth.Load(int3(min(p0, last), 0)), MainDepth.Load(int3(min(p0 + int2(1, 0), last), 0))),
-                   max(MainDepth.Load(int3(min(p0 + int2(0, 1), last), 0)), MainDepth.Load(int3(min(p0 + 1, last), 0))));
-    bool sky = hw <= 0;
-    float viewDepth = SceneViewDepth(hw);
-    float rayLen = length(ray);
-    float path = max(sky ? SKY_THICKNESS : (viewDepth - CameraFrac.w) * rayLen, 0);
-    float3 glow = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, at, position.xy);
-    return float4(glow, sky ? GLOW_DEPTH_SKY : min(viewDepth, GLOW_DEPTH_SKY));
-}
-
-// The half-resolution glow at full-resolution pixel centre `at`: the 4 x 4 nearest texels with tent weights (radius 2
-// texels) times a depth match (5 % of the view depth), so the glow of a near object does not bleed onto the far water
-// around it and back. Where no texel matches (a thin edge), the closest in depth. The wide tent averages the shadow
-// taps' per-texel offsets over about 3 x 3 texels, where the noise is designed to even out: with only the 2 x 2
-// bilinear neighbours the beams were grainy all over at half resolution (M7 step 6 fix).
-float3 UpsampleGlow(float2 at, float depth)
-{
-    // Texel i is centred on full-resolution position 2i + 1: every pixel lies a quarter or three quarters between two.
-    float2 t = (at - 1) * 0.5;
-    int2 i0 = (int2)floor(t);
-    float2 f = t - i0;
-    float4 wx = float4(1 - f.x, 2 - f.x, 1 + f.x, f.x); // texels i0 - 1 .. i0 + 2
-    float4 wy = float4(1 - f.y, 2 - f.y, 1 + f.y, f.y);
-    int2 last = (int2)LightParams2.zw - 1;
-    float tol = max(depth * 0.05, 0.1);
-    float3 acc = 0;
-    float wsum = 0;
-    float3 nearest = 0;
-    float best = 1e30;
-    [unroll] for (int k = 0; k < 16; k++)
-    {
-        int2 o = int2(k & 3, k >> 2);
-        float4 g = WaterGlowHalf.Load(int3(clamp(i0 + o - 1, 0, last), 0));
-        if (g.a < 0)
-            continue;
-        float dd = abs(g.a - depth);
-        float w = wx[o.x] * wy[o.y] * exp(-dd / tol);
-        acc += g.rgb * w;
-        wsum += w;
-        if (dd < best)
-        {
-            best = dd;
-            nearest = g.rgb;
-        }
-    }
-    return wsum > 1e-3 ? acc / wsum : nearest;
-}
 
 // Underwater volume pass (M6): a full-screen pass right after the atmosphere. For every pixel whose near-plane point
 // is under the water: absorption and in-scattering over the water along the view ray, from the camera to what the
@@ -819,10 +751,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 transmit = exp(-extinction * path);
     float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
     // M7: light of the local lights scattered towards the camera along the view ray, from the near plane on.
-    // (M7 step 6: from the half-resolution glow pass when LightGlowResolution is Half.)
-    float3 lightScatter = LightParams2.y > 0
-        ? UpsampleGlow(position.xy, sky ? GLOW_DEPTH_SKY : min(viewDepth, GLOW_DEPTH_SKY))
-        : LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, position.xy);
+    float3 lightScatter = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, position.xy);
     inScatter += lightScatter;
 
     float3 viewTransmit = transmit;
@@ -878,17 +807,10 @@ VolumeOut UnderwaterVolumePS(float4 position)
     return o;
 }
 
-#ifdef WATER_GLOW
-float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
-{
-    return UnderwaterGlowPS(position);
-}
-#else
 VolumeOut __pixel_shader(float4 position : SV_Position)
 {
     return UnderwaterVolumePS(position);
 }
-#endif
 #else
 float4 __pixel_shader(WaterVertexOut input) : SV_Target0
 {

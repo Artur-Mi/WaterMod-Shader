@@ -32,8 +32,6 @@ public static class ShaderSet
     /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6).
     /// </summary>
     public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 3));
-    /// <summary>M7: the half-resolution glow pass under water (WATER_VOLUME + WATER_GLOW, no cascade shadows).</summary>
-    public static MyPixelShaders.Id GlowPixelShader = MyPixelShaders.Id.NULL;
     public const int ShadowVariants = 4;
     public const int VolumeSet = 2;
 
@@ -125,13 +123,6 @@ public static class ShaderSet
             PixelShaders[i] = MyPixelShaders.Create(psFlat, macros);
             ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;
         }
-
-        GlowPixelShader = MyPixelShaders.Create(psFlat, new[]
-        {
-            new ShaderMacro("NO_SHADOWS", null), new ShaderMacro("WATER_REFRACTION", null),
-            new ShaderMacro("WATER_VOLUME", null), new ShaderMacro("WATER_GLOW", null),
-        });
-        ok &= GlowPixelShader != MyPixelShaders.Id.NULL;
 
         if (ok)
             Log.Info($"Shaders compiled from {sourceDir} in {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms");
