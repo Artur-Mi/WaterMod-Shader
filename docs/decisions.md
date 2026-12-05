@@ -1,0 +1,61 @@
+# Decisions
+
+The choices that shaped the plugin, with why, so they are not reopened without new information. Newest at the end.
+Each points to where it is worked out in full. "Tried and dropped" entries are decisions too.
+
+Before proposing an alternative to one of these, read its reason; if something has changed since, say what.
+
+## From the original plan (2026-12-03)
+
+The plan listed five open decisions with recommended defaults (old PLAN.md section 12). All five went with the default.
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | **Replace** the mod's sea, not augment its billboards | Augmenting is what Water Shading already does, and it can't reach per-pixel waves, depth, refraction or reflections |
+| 2 | **Visual-only small waves** on top of the physics swell, with capped amplitude | Detail the physics doesn't need; capped so ships still sit visibly on the surface the physics uses |
+| 3 | **Realistic PBR look**, with the mod's per-planet colours as the default and overrides in the settings | Worlds keep their configured look |
+| 4 | **Stand alone**; detect Anomaly later for motion vectors | No dependency for players who don't use it |
+| 5 | **Name and repository**: working name WaterModShader, public repo `Artur-Mi/WaterMod-Shader` on GitHub | PluginHub builds from a public GitHub repo. The final name and the manifest's `RepoId`/`Author` are still open for M8 |
+
+## Design
+
+| Decision | Why | Where |
+|---|---|---|
+| Draw from a prefix on `MyAtmosphereRenderer.RenderGBuffer`, into the LBuffer with depth write | The atmosphere then reads the sea's depth and hazes it like terrain; everything after (bloom, exposure, tone mapping) just works | [design 4, 5.5](design.md#55-the-render-pass) |
+| Light the sea with the game's own shader functions, included from its headers | A light, shadow or sky reflection on the sea matches the same thing on terrain | [design 5.6](design.md#56-shading-reuse-the-games-own-lighting) |
+| Flatten includes and compile through the game's `MyPixelShaders.Create` | The game's cache and device-reset handling; the Linux layer's include handler is broken | [design 5.11](design.md#511-shaders-shipping-and-compiling) |
+| Port the mod's wave noise exactly, with an integer lattice split done in double on the CPU | Float noise input loses precision as the timer and planet grow; the split keeps parity under 1 mm | [design 5.4](design.md#54-waves-that-match-the-physics), [M2](milestones/m2-waves.md) |
+| Hide the mod's sea by patching its `Draw` by name per session; billboard filter only as a fallback | Saves the mod's CPU work; splashes and bubbles stay | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
+| Fail closed: first error → renderer off for the session, sea back to the mod | The player always has water | [design 5.13](design.md#513-fail-safe-rules) |
+| MSAA, volumetric water and non-water textures stay with the mod | Not needed for v1; MSAA is M8 | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
+
+## Taken while building
+
+| Date | Decision | Why | Where |
+|---|---|---|---|
+| 2026-12-03 | Per-patch data in a constant-buffer array (b9), not a structured buffer | Simpler with the game's buffer API | [M1](milestones/m1-flat-sea.md) |
+| 2026-12-03 | Read the radius as a double by reflection instead of from the API | The API casts it to float: ≈4 mm steps at 60 km | [M2](milestones/m2-waves.md) |
+| 2026-12-03 | Anchor patches at the float-rounded direction, and morph between 0.5 and 0.8 of the parent range | Removed the dotted seams; more margin against cracks | [M2](milestones/m2-waves.md) |
+| 2026-12-04 | Shore foam measured by the vertical water depth, not the view-ray thickness | Thickness painted whole submerged block faces white | [M4](milestones/m4-transparency.md) |
+| 2026-12-04 | **Dropped:** an independent swash (run-up and back-wash) | It made the visible waterline drift from the mod's, which has none | [M4](milestones/m4-transparency.md) |
+| 2026-12-04 | **Dropped** (the user's choice): wet sand, both as a band above the waterline and as a second pass looking back 40 s | The band ran ahead of the water; the user chose to remove it | [M4](milestones/m4-transparency.md) |
+| 2026-12-04 | Time the pass with the plugin's own D3D11 timestamp queries | The game's profiling block is compiled out of release builds | [M5](milestones/m5-reflections-presets.md) |
+| 2026-12-04 | Quality presets drive the costly settings; changing one by hand switches to Custom | One choice for players, full control for testing | [M5](milestones/m5-reflections-presets.md) |
+| 2026-12-04 | Refraction is one uniform screen shift from the smooth slope and the surface's own view depth | A shift that varies with the depth behind each pixel made ghost copies of bodies in the water; a depth-aware shift sliced submerged bodies in two. The user confirmed the result | [M5](milestones/m5-reflections-presets.md) |
+| 2026-12-04 | Caustics dimmed only by the seabed's own shadow | The surface point's shadow belongs to another sun ray | [M5](milestones/m5-reflections-presets.md) |
+| 2026-12-04 | Above or below the surface decided per pixel from the near-plane point, with a per-frame shortcut when the whole frame is on one side | M5 first chose per pixel from the surface tilt, which flipped distant pixels, then per frame, which cannot show the waterline crossing the screen; the near-plane test gives a split screen and lets a passing crest wet only part of it | [M6](milestones/m6-underwater.md) |
+| 2026-12-04 | The underwater volume pass runs right after the atmosphere and before clouds and billboards | Haze on underwater paths is attenuated with the scene; the sea is in depth; the mod's bubbles and god rays are not dimmed twice | [M6](milestones/m6-underwater.md) |
+| 2026-12-04 | Cancel the mod's underwater fog and sun dimming by rewriting the game's copy each tick, never the mod's values | The mod's look returns the tick after the flag drops; `UseModUnderwaterFog` keeps it on purpose | [M6](milestones/m6-underwater.md) |
+| 2026-12-04 | Skip the atmosphere and clouds when every pixel is under water | Air haze on underwater paths made a hard band at the horizon | [M6](milestones/m6-underwater.md) |
+| 2026-12-04 | Local lights: the plugin's own light list, forward lighting in the existing passes, single scattering along the straight view ray, an LBuffer copy to split local light from daylight, no new permutations (D1–D6) | The game's light tiles miss lights over deep water; replacing the game's lighting shaders would break on updates | [M7 16.3](milestones/m7-local-lights.md#163-design-decisions) |
+| 2026-12-04 | **Dropped:** bending the light path at the surface for the glow | Tried and reverted during step 3's fixes; the glow stays on the straight view ray (D3) | [M7](milestones/m7-local-lights.md) |
+| 2026-12-04 | Glow integrated in 4 pieces of equal falloff, with 8 jittered shadow taps per ray | One loss per ray, and later one shadow per ray or per piece, showed visible errors in game | [M7 16.3 D3](milestones/m7-local-lights.md#163-design-decisions) |
+| 2026-12-04 | The glow above the water costs ~1 ms with 4 lights on a GTX 1050 Ti, over the 0.3 ms target: **accepted by the user** | `LocalLights` Surface keeps highlights and lit foam for ~0.15 ms | [M7](milestones/m7-local-lights.md#progress-log) |
+| 2026-12-04 | **Dropped:** the glow at half resolution in its own pass (`07a4968`, reverted in `3883ad0`) | Grainy inside the beams even after a wider upsample; the user did not like the look | [M7](milestones/m7-local-lights.md#progress-log) |
+| 2026-12-04 | Glare and light beams dimmed and tinted on the CPU per flare or beam | They are drawn after the volume pass, so the water never touched them | [M7](milestones/m7-local-lights.md#progress-log) |
+
+## Still to decide
+
+- The underwater glow's cost (~2.6 ms over M6 in scene (b)): accept it, or cut glow pieces and shadow taps per ray
+  ([M7, still to do](milestones/m7-local-lights.md#still-to-do)).
+- The final name, and the manifest values, for the PluginHub release (M8).
