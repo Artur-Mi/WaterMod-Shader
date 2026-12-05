@@ -322,7 +322,10 @@ float SpotShadowTapAt(uint i, int slot, float3 x)
 // edge between. Checked against brute-force integration on 160 random scenes: median error 3%, 95th percentile 14%.
 // M7 step 4 fixes: a shadow taken once per ray, at the point nearest the light, cut dark ghost bands through the glow away
 // from the real shadow; one on/off shadow per piece turned shadow shafts into stacked hard-edged slabs.)
-float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
+// pixel: full-resolution pixel position (the lights' screen rectangles); noisePixel: where the shadow taps' per-pixel
+// offset is taken. The half-resolution glow pass (M7 step 6) passes its own texel position there: the noise is made for
+// neighbouring pixels, and sampled at every second pixel it turned into a visible diagonal grid.
+float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel, float2 noisePixel)
 {
     float strength = LightParams.y;
     uint count = (uint)LightParams.x;
@@ -332,7 +335,7 @@ float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
     const float g = 0.5; // Henyey-Greenstein, relative to isotropic: brighter looking into the light
     // Interleaved gradient noise: where in its share of a piece each shadow tap lies, so the steps between pieces become
     // a fine pattern instead of hard edges.
-    float jitter = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    float jitter = frac(52.9829189 * frac(dot(noisePixel, float2(0.06711056, 0.00583715))));
     float3 acc = 0;
     [loop] for (uint i = 0; i < count; i++)
     {
@@ -402,6 +405,11 @@ float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
         acc += Lights[i].ColorFalloff.rgb * sum * (Lights[i].Factors.y * integral / GLOW_PIECES);
     }
     return acc * UnderwaterColor.rgb * ext * (strength / M_PI);
+}
+
+float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
+{
+    return LocalLightsInScatter(o, d, len, pixel, pixel);
 }
 
 // Volume pass: the fraction of the local light at scene point x that the water between the lights and x lets through,

@@ -699,21 +699,28 @@ Texture2D<float4> WaterGlowHalf : register(t9);
 #define GLOW_DEPTH_SKY 60000.0
 
 // M7 step 6: the light of the local lights in the water at half resolution (a quarter of the pixels), in its own pass
-// before the volume pass. Each texel stands for the full-resolution pixel at twice its index, so its depth and its
-// screen ray are exact for that pixel. The glow is LocalLightsInScatter as the volume pass evaluates it.
+// before the volume pass. Each texel stands for the centre of its 2x2 block of full-resolution pixels (so every pixel
+// blends its texels with the same weights; a texel exact for one pixel of the block made a 2-pixel lattice), along the
+// ray through that centre, up to the nearest of the block's 4 depths. The glow is LocalLightsInScatter as the volume
+// pass evaluates it, with the shadow-tap noise taken on the half-resolution grid.
 float4 UnderwaterGlowPS(float4 position)
 {
-    uint2 pixel = min((uint2)position.xy * 2, (uint2)frame_.Screen.resolution - 1);
-    float2 at = pixel + 0.5;
-    float3 ray = view_to_world(compute_screen_ray(at / frame_.Screen.resolution));
+    float2 res = frame_.Screen.resolution;
+    float2 at = min(position.xy * 2, res); // the block's centre, between its 4 pixels
+    float3 ray = view_to_world(compute_screen_ray(at / res));
     if (DepthBelowSurfaceNearCamera(ray * CameraFrac.w) <= 0)
         return float4(0, 0, 0, -1);
-    float hw = MainDepth.Load(int3(pixel, 0));
+    int2 p0 = (int2)floor(position.xy) * 2;
+    int2 last = (int2)res - 1;
+    // Reversed depth: the largest value is the nearest; 0 is the sky.
+    float hw = max(max(MainDepth.Load(int3(min(p0, last), 0)), MainDepth.Load(int3(min(p0 + int2(1, 0), last), 0))),
+                   max(MainDepth.Load(int3(min(p0 + int2(0, 1), last), 0)), MainDepth.Load(int3(min(p0 + 1, last), 0))));
     bool sky = hw <= 0;
     float viewDepth = SceneViewDepth(hw);
     float rayLen = length(ray);
     float path = max(sky ? SKY_THICKNESS : (viewDepth - CameraFrac.w) * rayLen, 0);
-    return float4(LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, at), sky ? GLOW_DEPTH_SKY : min(viewDepth, GLOW_DEPTH_SKY));
+    float3 glow = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, at, position.xy);
+    return float4(glow, sky ? GLOW_DEPTH_SKY : min(viewDepth, GLOW_DEPTH_SKY));
 }
 
 // The half-resolution glow at full-resolution pixel centre `at`: the 4 nearest texels, bilinear weights times a depth
@@ -721,7 +728,8 @@ float4 UnderwaterGlowPS(float4 position)
 // Where no texel matches (a thin edge), the closest in depth.
 float3 UpsampleGlow(float2 at, float depth)
 {
-    float2 t = (at - 0.5) * 0.5;
+    // Texel i is centred on full-resolution position 2i + 1: every pixel lies a quarter or three quarters between two.
+    float2 t = (at - 1) * 0.5;
     int2 i0 = (int2)floor(t);
     float2 f = t - i0;
     int2 last = (int2)LightParams2.zw - 1;
@@ -733,7 +741,7 @@ float3 UpsampleGlow(float2 at, float depth)
     [unroll] for (int k = 0; k < 4; k++)
     {
         int2 o = int2(k & 1, k >> 1);
-        float4 g = WaterGlowHalf.Load(int3(min(i0 + o, last), 0));
+        float4 g = WaterGlowHalf.Load(int3(clamp(i0 + o, 0, last), 0));
         if (g.a < 0)
             continue;
         float dd = abs(g.a - depth);
