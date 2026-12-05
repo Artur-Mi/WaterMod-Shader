@@ -1,0 +1,409 @@
+diff --git a/ClientPlugin/Bridge/NascenteBridge.cs b/ClientPlugin/Bridge/NascenteBridge.cs
+index 4d07f96..7741fea 100644
+--- a/ClientPlugin/Bridge/NascenteBridge.cs
++++ b/ClientPlugin/Bridge/NascenteBridge.cs
+@@ -60,7 +60,11 @@ public static class NascenteBridge
+     private const int MovingPollTicks = 6;     // ~10 Hz, like Nascente's own redraw of moving water
+     private const int RestingPollTicks = 120;
+     private const int CopiesPerTick = 16;
+-    private const int BuildsPerTick = 8;       // ~80 us each (NascenteSurfaceBuilder, measured on .NET 10)
++    private const int BuildsPerTick = 8;       // ~80 us each on .NET 10; N1 measured ~4x that in game
++    // N2: copies and builds also stop once the bridge has used this much of the tick (at least one of each still runs, so a
++    // flood is drawn late rather than never). N1 measured 2.4 ms a tick for minutes while a lake filled.
++    private const double CopyBudgetMs = 0.15;
++    private const double WorkBudgetMs = 0.35;
+ 
+     private static volatile NascenteFrame current = NascenteFrame.Empty;
+     public static NascenteFrame Current => current;
+@@ -104,6 +108,8 @@ public static class NascenteBridge
+         public int CopyCursor, BuildCursor;
+         public bool CellsChanged = true, LakesChanged = true;
+         public NascenteSpringView View;
++        public int FirstTick;
++        public bool Logged;
+     }
+ 
+     private static readonly Dictionary<long, SpringMirror> springs = new Dictionary<long, SpringMirror>();
+@@ -112,10 +118,13 @@ public static class NascenteBridge
+     private static readonly List<long> removeKeys = new List<long>();
+     private static readonly NascenteCells[] neighbourhood = new NascenteCells[9];
+     private static readonly HashSet<string> loggedOnce = new HashSet<string>();
+-    private static bool registered, worldLogged;
++    private static bool registered;
+     private static readonly System.Diagnostics.Stopwatch updateWatch = new System.Diagnostics.Stopwatch();
+     private static double updateMsSum, updateMsMax;
+     private static int updateCopies, updateBuilds;
++    // N2: where the time goes, summed over the 10 s log window (ms), and the ticks the budget stopped due work.
++    private static double listMs, copyMs, buildMs, publishMs;
++    private static int budgetStops;
+     private static int tick, nextSpringPoll;
+ 
+     public static long Key(int bx, int by) => ((long)bx << 32) ^ (uint)by;   // Nascente.Chave
+@@ -172,7 +181,6 @@ public static class NascenteBridge
+         apiVersion = null; chunkCells = null; getSprings = null; getChunks = null; copyChunk = null; setExternalLayers = null;
+         springs.Clear();
+         loggedOnce.Clear();
+-        worldLogged = false;
+         tick = 0;
+         nextSpringPoll = 0;
+         WantedLayers = 0;
+@@ -250,25 +258,35 @@ public static class NascenteBridge
+             foreach (var s in springs.Values)
+                 changed |= UpdateSpring(s);
+             if (changed)
++            {
++                double t0 = updateWatch.Elapsed.TotalMilliseconds;
+                 Publish();
++                publishMs += updateWatch.Elapsed.TotalMilliseconds - t0;
++            }
+ 
+-            // Cost on the game thread (N1 check): average and peak per tick, every 10 s while Nascente has springs.
++            // Cost on the game thread (N1 check, N2 phases): average and peak per tick, every 10 s while Nascente has springs.
+             double ms = updateWatch.Elapsed.TotalMilliseconds;
+             updateMsSum += ms;
+             updateMsMax = Math.Max(updateMsMax, ms);
+             if (tick % 600 == 0)
+             {
+                 if (springs.Count > 0)
+-                    Log.Info($"Nascente bridge: {updateMsSum / 600:F3} ms per tick (peak {updateMsMax:F2}), {updateCopies} chunk copies, {updateBuilds} surface builds in 10 s");
++                    Log.Info($"Nascente bridge: {updateMsSum / 600:F3} ms per tick (peak {updateMsMax:F2}; chunk lists {listMs / 600:F3}, copies {copyMs / 600:F3}, " +
++                             $"builds {buildMs / 600:F3}, publish {publishMs / 600:F3}), {updateCopies} chunk copies, {updateBuilds} surface builds, " +
++                             $"{budgetStops} ticks over budget in 10 s");
+                 updateMsSum = updateMsMax = 0;
+                 updateCopies = updateBuilds = 0;
++                listMs = copyMs = buildMs = publishMs = 0;
++                budgetStops = 0;
+             }
+ 
+-            if (!worldLogged && tick >= 300)
++            // One line per spring, 5 s after it appeared (its chunk list is complete by then).
++            foreach (var s in springs.Values)
+             {
+-                worldLogged = true;
+-                foreach (var s in springs.Values)
+-                    Log.Info($"Nascente spring {s.Id} on planet {s.PlanetId}: R0 {s.R0:F2} m, cell {s.CellSize} m, {s.Chunks.Count} chunk(s)");
++                if (s.Logged || tick - s.FirstTick < 300)
++                    continue;
++                s.Logged = true;
++                Log.Info($"Nascente spring {s.Id} on planet {s.PlanetId}: R0 {s.R0:F2} m, cell {s.CellSize} m, {s.Chunks.Count} chunk(s)");
+             }
+         }
+         catch (Exception e)
+@@ -288,7 +306,7 @@ public static class NascenteBridge
+         {
+             if (!springs.TryGetValue(t.Item1, out var s))
+             {
+-                s = new SpringMirror { Id = t.Item1 };
++                s = new SpringMirror { Id = t.Item1, FirstTick = tick };
+                 springs[t.Item1] = s;
+             }
+             s.PlanetId = t.Item2;
+@@ -315,6 +333,7 @@ public static class NascenteBridge
+     /// <summary>Refreshes one spring's chunk list, copies due chunks, rebuilds dirty surfaces. True if its view changed.</summary>
+     private static bool UpdateSpring(SpringMirror s)
+     {
++        double tList = updateWatch.Elapsed.TotalMilliseconds;
+         if (tick >= s.NextChunkPoll)
+         {
+             s.NextChunkPoll = tick + ChunkListPollTicks;
+@@ -358,6 +377,8 @@ public static class NascenteBridge
+         }
+ 
+         // Copy the chunks that are due (moving water ~10 Hz, resting water every 2 s), within the budget.
++        double tCopy = updateWatch.Elapsed.TotalMilliseconds;
++        listMs += tCopy - tList;
+         int copies = 0;
+         for (int n = 0; n < s.Order.Count && copies < CopiesPerTick; n++)
+         {
+@@ -365,6 +386,13 @@ public static class NascenteBridge
+             var c = s.Order[s.CopyCursor];
+             if (c.State < 2 || tick < c.NextPoll)
+                 continue;
++            if (copies > 0 && updateWatch.Elapsed.TotalMilliseconds > CopyBudgetMs)
++            {
++                // Over the budget: this chunk is due, so leave the cursor on it for the next tick.
++                s.CopyCursor = (s.CopyCursor + s.Order.Count - 1) % s.Order.Count;
++                budgetStops++;
++                break;
++            }
+             copies++;
+             updateCopies++;
+             c.NextPoll = tick + (c.State == 3 ? MovingPollTicks : RestingPollTicks) + (int)((uint)(c.Bx * 7 + c.By * 13) % 5);
+@@ -380,6 +408,8 @@ public static class NascenteBridge
+         }
+ 
+         // Rebuild dirty surfaces (a chunk's border texels depend on its 8 neighbours).
++        double tBuild = updateWatch.Elapsed.TotalMilliseconds;
++        copyMs += tBuild - tCopy;
+         int builds = 0;
+         for (int n = 0; n < s.Order.Count && builds < BuildsPerTick; n++)
+         {
+@@ -387,6 +417,12 @@ public static class NascenteBridge
+             var c = s.Order[s.BuildCursor];
+             if (!c.Dirty)
+                 continue;
++            if (builds > 0 && updateWatch.Elapsed.TotalMilliseconds > WorkBudgetMs)
++            {
++                s.BuildCursor = (s.BuildCursor + s.Order.Count - 1) % s.Order.Count;
++                budgetStops++;
++                break;
++            }
+             c.Dirty = false;
+             if (!c.HasCells || c.State < 2)
+                 continue;
+@@ -401,6 +437,7 @@ public static class NascenteBridge
+             c.Surface = NascenteSurfaceBuilder.Build(neighbourhood, s.CellSize);
+             s.CellsChanged = true;
+         }
++        buildMs += updateWatch.Elapsed.TotalMilliseconds - tBuild;
+         return s.CellsChanged || s.LakesChanged;
+     }
+ 
+diff --git a/ClientPlugin/Config.cs b/ClientPlugin/Config.cs
+index 035b458..17c835e 100644
+--- a/ClientPlugin/Config.cs
++++ b/ClientPlugin/Config.cs
+@@ -80,6 +80,7 @@ public class Config : INotifyPropertyChanged
+     private bool nascenteWater = true;
+     private Color freshWaterColor = new Color(25, 80, 75);
+     private float nascenteDistance = 3000f;
++    private bool nascenteCostProbe = false;
+     private bool applyingPreset;
+ 
+     #endregion
+@@ -293,6 +294,13 @@ public class Config : INotifyPropertyChanged
+         set => SetField(ref costSweep, value);
+     }
+ 
++    [Checkbox(description: "With GpuTiming on: draw Nascente's water a second time with every pixel rejected by the depth test, and log that draw's GPU time, the cost of its vertices alone. Nothing changes on screen.")]
++    public bool NascenteCostProbe
++    {
++        get => nascenteCostProbe;
++        set => SetField(ref nascenteCostProbe, value);
++    }
++
+     [Checkbox(description: "Draw each water sphere outline and the mod's surface points around the camera")]
+     public bool DebugDraw
+     {
+diff --git a/ClientPlugin/Render/GpuTimer.cs b/ClientPlugin/Render/GpuTimer.cs
+index 8c7385c..3b93fba 100644
+--- a/ClientPlugin/Render/GpuTimer.cs
++++ b/ClientPlugin/Render/GpuTimer.cs
+@@ -22,7 +22,8 @@ public static class GpuTimer
+     private sealed class Slot
+     {
+         public Query Disjoint, Start, End, VolumeStart, VolumeEnd, CopyStart, CopyEnd;
+-        public bool HasVolume, HasCopy;
++        public Query NascenteStart, NascenteEnd, ProbeStart, ProbeEnd;   // PLAN-NASCENTE.md N2
++        public bool HasVolume, HasCopy, HasNascente, HasProbe;
+         public volatile int State; // 0 free, 1 recorded (not yet executed), 2 submitted
+         public int Width, Height;
+     }
+@@ -39,6 +40,8 @@ public static class GpuTimer
+     private static int volumeCount;
+     private static double copySum;
+     private static int copyCount;
++    private static double nascenteSum, nascenteMax, probeSum;
++    private static int nascenteCount, probeCount;
+     private static long windowStart;
+     private static int lastWidth, lastHeight;
+ 
+@@ -65,6 +68,10 @@ public static class GpuTimer
+                     VolumeEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                     CopyStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                     CopyEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
++                    NascenteStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
++                    NascenteEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
++                    ProbeStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
++                    ProbeEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                 };
+             }
+             if (slot.State != 0)
+@@ -75,6 +82,8 @@ public static class GpuTimer
+             slot.Height = size.Y;
+             slot.HasVolume = false;
+             slot.HasCopy = false;
++            slot.HasNascente = false;
++            slot.HasProbe = false;
+             rc.Begin(slot.Disjoint);
+             rc.End(slot.Start);
+             recording = slot;
+@@ -137,6 +146,42 @@ public static class GpuTimer
+         slot.HasCopy = true;
+     }
+ 
++    /// <summary>Nascente's draws inside the surface pass (PLAN-NASCENTE.md N2), timed on their own.</summary>
++    public static void NascenteBegin(MyRenderContext rc)
++    {
++        var slot = recording;
++        if (slot == null)
++            return;
++        rc.End(slot.NascenteStart);
++    }
++
++    public static void NascenteEnd(MyRenderContext rc)
++    {
++        var slot = recording;
++        if (slot == null)
++            return;
++        rc.End(slot.NascenteEnd);
++        slot.HasNascente = true;
++    }
++
++    /// <summary>The NascenteCostProbe draw (every pixel rejected by the depth test: vertices only), timed on its own.</summary>
++    public static void ProbeBegin(MyRenderContext rc)
++    {
++        var slot = recording;
++        if (slot == null)
++            return;
++        rc.End(slot.ProbeStart);
++    }
++
++    public static void ProbeEnd(MyRenderContext rc)
++    {
++        var slot = recording;
++        if (slot == null)
++            return;
++        rc.End(slot.ProbeEnd);
++        slot.HasProbe = true;
++    }
++
+     public static void Finish(MyRenderContext rc)
+     {
+         var slot = recording;
+@@ -201,6 +246,29 @@ public static class GpuTimer
+                         copyCount++;
+                     }
+                 }
++                if (slot.HasNascente &&
++                    rc.GetData(slot.NascenteStart, AsynchronousFlags.DoNotFlush, out long n0) &&
++                    rc.GetData(slot.NascenteEnd, AsynchronousFlags.DoNotFlush, out long n1))
++                {
++                    double nms = (n1 - n0) * 1000.0 / d.Frequency;
++                    if (nms >= 0 && nms < 1000)
++                    {
++                        nascenteSum += nms;
++                        nascenteMax = Math.Max(nascenteMax, nms);
++                        nascenteCount++;
++                    }
++                }
++                if (slot.HasProbe &&
++                    rc.GetData(slot.ProbeStart, AsynchronousFlags.DoNotFlush, out long p0) &&
++                    rc.GetData(slot.ProbeEnd, AsynchronousFlags.DoNotFlush, out long p1))
++                {
++                    double pms = (p1 - p0) * 1000.0 / d.Frequency;
++                    if (pms >= 0 && pms < 1000)
++                    {
++                        probeSum += pms;
++                        probeCount++;
++                    }
++                }
+                 sum += ms;
+                 max = Math.Max(max, ms);
+                 count++;
+@@ -241,6 +309,7 @@ public static class GpuTimer
+             volumeCount = 0;
+             copySum = 0;
+             copyCount = 0;
++            ResetNascente();
+             return;
+         }
+         double avg = sum / count;
+@@ -252,7 +321,10 @@ public static class GpuTimer
+                  $"x{scale:F2} to 1440p = {avg * scale:F3} ms, {verdict}. {(sweepStep != null ? "Sweep step " : "Preset ")}{settings}, " +
+                  $"patches {WaterRenderer.LastPatchCount}, disjoint {disjointFrames}" +
+                  (volumeCount > 0 ? $"; underwater volume pass avg {volumeSum / volumeCount:F3} ms, max {volumeMax:F3} ms over {volumeCount} frames, x{scale:F2} = {volumeSum / volumeCount * scale:F3} ms" : "; no underwater volume pass") +
+-                 (copyCount > 0 ? $"; local-light copy avg {copySum / copyCount:F3} ms over {copyCount} frames (volume + copy {volumeSum / Math.Max(1, volumeCount) + copySum / copyCount:F3} ms)" : ""));
++                 (copyCount > 0 ? $"; local-light copy avg {copySum / copyCount:F3} ms over {copyCount} frames (volume + copy {volumeSum / Math.Max(1, volumeCount) + copySum / copyCount:F3} ms)" : "") +
++                 (nascenteCount > 0 ? $"; Nascente draws avg {nascenteSum / nascenteCount:F3} ms, max {nascenteMax:F3} ms ({NascenteRenderer.LastCellChunks} cell + {NascenteRenderer.LastLakeChunks} lake chunks last frame)" : "") +
++                 (probeCount > 0 ? $"; Nascente vertex probe avg {probeSum / probeCount:F3} ms (vertices only; also counted in the total)" : ""));
++        ResetNascente();
+         volumeSum = volumeMax = 0;
+         volumeCount = 0;
+         copySum = 0;
+@@ -262,6 +334,12 @@ public static class GpuTimer
+         count = disjointFrames = 0;
+     }
+ 
++    private static void ResetNascente()
++    {
++        nascenteSum = nascenteMax = probeSum = 0;
++        nascenteCount = probeCount = 0;
++    }
++
+     /// <summary>PLAN 8 budgets at 1440p (Medium sits between Low and High).</summary>
+     public static float Budget(WaterQuality q) => q switch
+     {
+diff --git a/ClientPlugin/Render/NascenteRenderer.cs b/ClientPlugin/Render/NascenteRenderer.cs
+index 17f4a24..7454765 100644
+--- a/ClientPlugin/Render/NascenteRenderer.cs
++++ b/ClientPlugin/Render/NascenteRenderer.cs
+@@ -60,6 +60,9 @@ public static class NascenteRenderer
+     /// <summary>Chunks drawn last frame (cells + lakes), for the log.</summary>
+     public static volatile int LastChunkCount;
+ 
++    /// <summary>Cell chunks (32 x 32 grid) and still-lake chunks (4 x 4 grid) drawn last frame, for the GPU timing log (N2).</summary>
++    public static volatile int LastCellChunks, LastLakeChunks;
++
+     /// <summary>
+     /// CPU part: frustum and distance culling, slot assignment and the per-chunk instance data (double precision, see
+     /// NascenteVS.hlsl). Returns the number of chunks to draw.
+@@ -80,6 +83,8 @@ public static class NascenteRenderer
+         }
+         FreeOldSlots();
+         LastChunkCount = cellCount + lakeCount;
++        LastCellChunks = cellCount;
++        LastLakeChunks = lakeCount;
+         return cellCount + lakeCount;
+     }
+ 
+diff --git a/ClientPlugin/Render/WaterRenderer.cs b/ClientPlugin/Render/WaterRenderer.cs
+index 83139d0..fbcdfae 100644
+--- a/ClientPlugin/Render/WaterRenderer.cs
++++ b/ClientPlugin/Render/WaterRenderer.cs
+@@ -304,7 +304,19 @@ public static class WaterRenderer
+                     begun = true;
+                 }
+                 WriteGlobals(rc, FreshWater(fresh.Springs[0]), cameraPos, ref viewProj, FreshCameraState, fresh: true);
++                GpuTimer.NascenteBegin(rc);
+                 NascenteRenderer.Draw(rc, ShaderSet.NascenteVertexShader);
++                GpuTimer.NascenteEnd(rc);
++                // N2 cost probe: the same draw again with every pixel rejected by the depth test (early-Z, so no pixel shader
++                // runs): the GPU time of Nascente's vertices and triangles alone. Only while a frame is timed.
++                if (Config.Current.NascenteCostProbe && GpuTimer.Recording)
++                {
++                    rc.SetDepthStencilState(ProbeDepthState());
++                    GpuTimer.ProbeBegin(rc);
++                    NascenteRenderer.Draw(rc, ShaderSet.NascenteVertexShader);
++                    GpuTimer.ProbeEnd(rc);
++                    rc.SetDepthStencilState(MyDepthStencilStateManager.DepthTestWrite);
++                }
+                 rc.VertexShader.Set(ShaderSet.VertexShader);
+             }
+             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
+@@ -644,6 +656,25 @@ public static class WaterRenderer
+         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
+     }
+ 
++    private static IDepthStencilState probeDepthState;
++
++    /// <summary>Depth test that never passes and writes nothing (N2 cost probe).</summary>
++    private static IDepthStencilState ProbeDepthState()
++    {
++        if (probeDepthState == null)
++        {
++            var desc = new SharpDX.Direct3D11.DepthStencilStateDescription
++            {
++                IsDepthEnabled = true,
++                DepthComparison = SharpDX.Direct3D11.Comparison.Never,
++                DepthWriteMask = SharpDX.Direct3D11.DepthWriteMask.Zero,
++                IsStencilEnabled = false,
++            };
++            probeDepthState = MyManagers.DepthStencilStates.CreateResource("NascenteCostProbe", ref desc);
++        }
++        return probeDepthState;
++    }
++
+     /// <summary>Nascente's water as a sea for <see cref="WriteGlobals"/>: no swell, no tide, its own colour (PLAN-NASCENTE.md N1).</summary>
+     private static WaterSnapshot FreshWater(NascenteSpringView s) => new WaterSnapshot(
+         s.PlanetId, s.Centre, s.R0, 0f, 0f, 1f, 0f, 0f, Vector3D.Zero,

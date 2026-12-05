@@ -1,0 +1,360 @@
+diff --git a/ClientPlugin/Bridge/NascenteSurfaceBuilder.cs b/ClientPlugin/Bridge/NascenteSurfaceBuilder.cs
+index 6c10688..c038347 100644
+--- a/ClientPlugin/Bridge/NascenteSurfaceBuilder.cs
++++ b/ClientPlugin/Bridge/NascenteSurfaceBuilder.cs
+@@ -72,6 +72,36 @@ public sealed class NascenteSurface
+ 
+     /// <summary>Drawn cells of the chunk itself (water + bank).</summary>
+     public int DrawnCells;
++
++    /// <summary>Ground of each cell of the chunk itself (m above R0, index i + j * 32), for the camera's water test (N3).</summary>
++    public readonly float[] Ground = new float[NascenteCells.T];
++
++    private float Texel(int kx, int ky, int ch) => Texels[((ky + 1) * Side + (kx + 1)) * 4 + ch];
++
++    /// <summary>
++    /// The drawn surface at (x, y), in cells from the chunk's lower-left corner (0..32). False outside a drawn cell (water
++    /// or bank). The level follows the cell's two triangles exactly (split along the diagonal from corner (1, 0) to (0, 1),
++    /// as the index buffer), without the lift; <paramref name="ground"/> is the cell's ground and <paramref name="code"/> its
++    /// code (1 water, 2 bank, 3 bank on a block). N3: the camera's water level.
++    /// </summary>
++    public bool LevelAt(double x, double y, out float level, out float ground, out int code)
++    {
++        level = ground = 0;
++        code = 0;
++        int i = (int)Math.Floor(x), j = (int)Math.Floor(y);
++        if (i < 0 || j < 0 || i >= NascenteCells.C || j >= NascenteCells.C)
++            return false;
++        code = (int)(Texel(i, j, 3) + 0.5f);
++        if (code == 0)
++            return false;
++        float fx = (float)(x - i), fy = (float)(y - j);
++        float h00 = Texel(i, j, 0), h10 = Texel(i + 1, j, 0), h01 = Texel(i, j + 1, 0), h11 = Texel(i + 1, j + 1, 0);
++        level = fx + fy <= 1f
++            ? h00 + fx * (h10 - h00) + fy * (h01 - h00)
++            : h11 + (1f - fx) * (h01 - h11) + (1f - fy) * (h10 - h11);
++        ground = Ground[i + j * NascenteCells.C];
++        return true;
++    }
+ }
+ 
+ /// <summary>
+@@ -274,8 +304,11 @@ public static class NascenteSurfaceBuilder
+         int drawn = 0;
+         for (int cy = 0; cy < C; cy++)
+         for (int cx = 0; cx < C; cx++)
++        {
+             if (code[Ci(cx, cy)] != 0)
+                 drawn++;
++            surface.Ground[cx + cy * C] = ground[Ci(cx, cy)];
++        }
+         surface.DrawnCells = drawn;
+         surface.MinHeight = drawn > 0 ? minH : 0;
+         surface.MaxHeight = drawn > 0 ? maxH : 0;
+diff --git a/ClientPlugin/Render/NascenteRenderer.cs b/ClientPlugin/Render/NascenteRenderer.cs
+index 1453d6e..421b325 100644
+--- a/ClientPlugin/Render/NascenteRenderer.cs
++++ b/ClientPlugin/Render/NascenteRenderer.cs
+@@ -69,6 +69,71 @@ public static class NascenteRenderer
+     /// <summary>Cell chunks (32 x 32 grid) and still-lake chunks (4 x 4 grid) drawn last frame, for the GPU timing log (N2).</summary>
+     public static volatile int LastCellChunks, LastLakeChunks;
+ 
++    /// <summary>Under a still lake not read cell by cell the ground is unknown: the camera counts as in it down to this depth (N3).</summary>
++    public const double LakeDepth = 50;
++
++    /// <summary>
++    /// The spring and level (m above R0, no lift) of the chunk nearest the camera in the last <see cref="Select"/>, within
++    /// the drawing distance, in view or not; for the local lights without a sea (N3). Null if none. Render thread.
++    /// </summary>
++    public static NascenteSpringView NearestSpring;
++    public static double NearestLevel;
++    private static double nearestDistance;
++
++    /// <summary>
++    /// The water in the column of <paramref name="p"/> (N3), from the published frame: Nascente's drawn surface in the chunk
++    /// holding it (the point is projected on the spring's plane as Nascente's Grade does). Cell chunks: the surface at the
++    /// point if its cell is drawn and the point is above that cell's ground less 1 m (not in a tunnel under the water); in a
++    /// block bank cell (a swimmer against a dam: the 2 m cell is the wall's) the ground is not checked, as Nascente's own
++    /// Mergulho does next to walls.
++    /// Still lakes: the lake level if the point's group is wet and the point is less than <see cref="LakeDepth"/> below it.
++    /// <paramref name="level"/> is in metres above the spring's R0, without the lift. Render thread.
++    /// </summary>
++    public static bool WaterAt(NascenteFrame water, Vector3D p, out NascenteSpringView spring, out double level)
++    {
++        foreach (var s in water.Springs)
++        {
++            Vector3D up = Vector3D.Normalize(p - s.Centre);
++            Vector3D upO = Vector3D.Normalize(s.Origin - s.Centre);
++            double t = s.R0 / Math.Max(0.5, Vector3D.Dot(up, upO));
++            Vector3D q = s.Centre + up * t - s.Origin;
++            double x = Vector3D.Dot(q, s.Dir) / s.CellSize, y = Vector3D.Dot(q, s.Front) / s.CellSize;
++            if (Math.Abs(x) > 4e6 || Math.Abs(y) > 4e6)
++                continue;
++            double h = (p - s.Centre).Length() - s.R0;
++            int bx = (int)Math.Floor(x / Cells), by = (int)Math.Floor(y / Cells);
++            double lx = x - bx * (double)Cells, ly = y - by * (double)Cells;
++            foreach (var c in s.Cells)
++            {
++                if (c.Bx != bx || c.By != by || c.Surface == null)
++                    continue;
++                if (c.Surface.LevelAt(lx, ly, out float l, out float g, out int code) && (code == 3 || h > g - 1))
++                {
++                    spring = s;
++                    level = l;
++                    return true;
++                }
++                break;
++            }
++            foreach (var c in s.Lakes)
++            {
++                if (c.Bx != bx || c.By != by)
++                    continue;
++                int gi = Math.Min((int)(lx / LakeStep), 3), gj = Math.Min((int)(ly / LakeStep), 3);
++                if ((c.LakeMask & (1 << (gi + gj * 4))) != 0 && h > c.LakeLevel - LakeDepth)
++                {
++                    spring = s;
++                    level = c.LakeLevel;
++                    return true;
++                }
++                break;
++            }
++        }
++        spring = null;
++        level = 0;
++        return false;
++    }
++
+     /// <summary>
+     /// CPU part: frustum and distance culling, slot assignment and the per-chunk instance data (double precision, see
+     /// NascenteVS.hlsl). Returns the number of chunks to draw.
+@@ -77,6 +142,8 @@ public static class NascenteRenderer
+     {
+         frame++;
+         cellCount = lakeCount = pendingCount = 0;
++        NearestSpring = null;
++        nearestDistance = double.MaxValue;
+         if (water.Springs.Length == 0)
+             return 0;
+         ExtractSidePlanes(ref viewProjAt0);
+@@ -106,7 +173,17 @@ public static class NascenteRenderer
+         double hMin = lake ? c.LakeLevel : c.Surface.MinHeight, hMax = lake ? c.LakeLevel : c.Surface.MaxHeight;
+         Vector3D centre = pc + dirC * (0.5 * (hMin + hMax));
+         double radius = Cells * cs * 0.75 + 0.5 * (hMax - hMin) + 2;
+-        if (centre.Length() - radius > maxDistance || !InFrustum(centre, radius))
++        double distance = centre.Length();
++        if (distance - radius > maxDistance)
++            return;
++        // N3: the nearest chunk, in view or not (a lamp behind the camera still lights the water in front of it).
++        if (distance < nearestDistance)
++        {
++            nearestDistance = distance;
++            NearestSpring = s;
++            NearestLevel = 0.5 * (hMin + hMax);
++        }
++        if (!InFrustum(centre, radius))
+             return;
+ 
+         int slice = -1;
+diff --git a/ClientPlugin/Render/WaterRenderer.cs b/ClientPlugin/Render/WaterRenderer.cs
+index 5443538..c7982af 100644
+--- a/ClientPlugin/Render/WaterRenderer.cs
++++ b/ClientPlugin/Render/WaterRenderer.cs
+@@ -139,6 +139,12 @@ public static class WaterRenderer
+ 
+     public static void PublishNascente(bool handledNow) => nascenteHandled = handledNow;
+ 
++    /// <summary>
++    /// N3: true while the last frame drew the underwater volume for Nascente's water (the camera in it or at its waterline).
++    /// The game thread then takes Nascente's underwater overlay, which Nascente otherwise keeps (its caves, N4).
++    /// </summary>
++    public static volatile bool FreshUnderwater;
++
+     /// <summary>True while the game thread has candidate planets, so the shaders get compiled.</summary>
+     public static volatile bool WantShaders;
+ 
+@@ -198,6 +204,7 @@ public static class WaterRenderer
+         var planets = handled;
+         var fresh = nascenteHandled ? NascenteBridge.Current : NascenteFrame.Empty;
+         LocalLightSplit.WantedNext = false; // armed again below when a sea is drawn and the camera is near it (M7)
++        FreshUnderwater = false;            // set again below when the volume pass is for Nascente's water (N3)
+         if ((planets.Length == 0 && fresh.Springs.Length == 0) || !Config.Current.Enabled)
+             return;
+         if (MyGBuffer.Main == null || MyGBuffer.Main.SamplesCount > 1)
+@@ -227,7 +234,33 @@ public static class WaterRenderer
+             if (st.Side != 1 && volumePlanet < 0)
+                 volumePlanet = i;
+         }
+-        LogCameraSide(volumePlanet < 0 ? 1 : cameraStates[volumePlanet].Side);
++
++        // Nascente's chunks in view (CPU culling, PLAN-NASCENTE.md N1).
++        int freshChunks = fresh.Springs.Length > 0 ? NascenteRenderer.Select(fresh, cameraPos, ref viewProj, Config.Current.NascenteDistance) : 0;
++
++        // N3: the camera against Nascente's water: the drawn surface in the camera's column (plus the lift), taken as a
++        // flat water sphere through it and measured like a sea with no swell, so the surface pass shades the underside and
++        // the volume pass runs below it. Over no Nascente water: the first spring at R0, the camera above it.
++        var freshCamera = FreshCameraState;
++        WaterSnapshot freshWater = null, freshLightWater = null;
++        if (fresh.Springs.Length > 0)
++        {
++            if (NascenteRenderer.WaterAt(fresh, cameraPos, out var spring, out double level))
++            {
++                freshWater = freshLightWater = FreshWater(spring, spring.R0 + level + NascenteRenderer.LiftBase);
++                freshCamera = new CameraState();
++                MeasureCamera(freshWater, cameraPos, ref freshCamera);
++            }
++            else
++            {
++                freshWater = FreshWater(fresh.Springs[0], fresh.Springs[0].R0);
++                var near = NascenteRenderer.NearestSpring;
++                if (near != null)
++                    freshLightWater = FreshWater(near, near.R0 + NascenteRenderer.NearestLevel + NascenteRenderer.LiftBase);
++            }
++        }
++        bool freshVolume = volumePlanet < 0 && freshCamera.Side != 1;
++        LogCameraSide(volumePlanet >= 0 ? cameraStates[volumePlanet].Side : freshVolume ? freshCamera.Side : 1);
+ 
+         int nearest = 0;
+         for (int i = 1; i < planets.Length; i++)
+@@ -245,13 +278,20 @@ public static class WaterRenderer
+             GlareDimming.Set(water.Center, WaterOptics.SurfaceRadius(water, cameraPos), extinction, cameraPos);
+         }
+ 
+-        // M7: the frame's lights near the sea, against the sea the camera is closest to.
+-        if (settings.LocalLights != LocalLightsMode.Off && planets.Length > 0)
++        // M7: the frame's lights near the sea, against the sea the camera is closest to. N3: with no sea handled, against
++        // Nascente's water: the level in the camera's column, else that of the nearest chunk.
++        if (settings.LocalLights != LocalLightsMode.Off && (planets.Length > 0 || freshLightWater != null))
+         {
+-            var ns = cameraStates[nearest];
+             float scatter = settings.LocalLights == LocalLightsMode.Full ? Config.Current.LightScatter : 0f;
+-            WaterLights.Select(planets[nearest], cameraPos, ref viewProj, (int)Math.Round(settings.LocalLightCount),
+-                settings.LocalLightShadows, scatter, ns.Side == 1, ns.Amplitude);
++            if (planets.Length > 0)
++            {
++                var ns = cameraStates[nearest];
++                WaterLights.Select(planets[nearest], cameraPos, ref viewProj, (int)Math.Round(settings.LocalLightCount),
++                    settings.LocalLightShadows, scatter, ns.Side == 1, ns.Amplitude);
++            }
++            else
++                WaterLights.Select(freshLightWater, cameraPos, ref viewProj, (int)Math.Round(settings.LocalLightCount),
++                    settings.LocalLightShadows, scatter, freshCamera.Side == 1, 0);
+         }
+         else
+             WaterLights.Clear();
+@@ -264,12 +304,11 @@ public static class WaterRenderer
+             if (cameraStates[i].Height < Math.Max(2.0, 2 * cameraStates[i].Amplitude))
+                 nearWater = true;
+         }
++        if (freshCamera.Height < 2.0)
++            nearWater = true;
+         LocalLightSplit.WantedNext = settings.LocalLights == LocalLightsMode.Full && !Config.Current.UseModUnderwaterFog && nearWater;
+-        bool refraction = settings.Refraction || volumePlanet >= 0;
+-        volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
+-
+-        // Nascente's chunks in view (CPU culling, PLAN-NASCENTE.md N1).
+-        int freshChunks = fresh.Springs.Length > 0 ? NascenteRenderer.Select(fresh, cameraPos, ref viewProj, Config.Current.NascenteDistance) : 0;
++        bool refraction = settings.Refraction || volumePlanet >= 0 || freshVolume;
++        volumePending = (volumePlanet >= 0 || freshVolume) && !Config.Current.UseModUnderwaterFog;
+ 
+         bool begun = false;
+         int patches = 0;
+@@ -304,7 +343,7 @@ public static class WaterRenderer
+                     Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
+                     begun = true;
+                 }
+-                WriteGlobals(rc, FreshWater(fresh.Springs[0]), cameraPos, ref viewProj, FreshCameraState, fresh: true);
++                WriteGlobals(rc, freshWater, cameraPos, ref viewProj, freshCamera, fresh: true);
+                 GpuTimer.NascenteBegin(rc);
+                 NascenteRenderer.Draw(rc, ShaderSet.NascenteVertexShader);
+                 GpuTimer.NascenteEnd(rc);
+@@ -329,8 +368,10 @@ public static class WaterRenderer
+             }
+             if (volumePending)
+             {
+-                volumeWater = planets[volumePlanet];
+-                volumeState = cameraStates[volumePlanet];
++                volumeFresh = volumePlanet < 0;
++                volumeWater = volumeFresh ? freshWater : planets[volumePlanet];
++                volumeState = volumeFresh ? freshCamera : cameraStates[volumePlanet];
++                FreshUnderwater = volumeFresh;
+                 volumeCamera = cameraPos;
+                 volumeViewProj = viewProj;
+                 volumeVariant = ShaderSet.Variant(true, settings.Preset) % ShaderSet.ShadowVariants + ShaderSet.VolumeSet * ShaderSet.ShadowVariants;
+@@ -377,6 +418,7 @@ public static class WaterRenderer
+     private static volatile bool volumePending;
+     private static WaterSnapshot volumeWater;
+     private static CameraState volumeState;
++    private static bool volumeFresh;            // N3: the volume is Nascente's water (its colour and optics)
+     private static Vector3D volumeCamera;
+     private static Matrix volumeViewProj;
+     private static int volumeVariant;
+@@ -479,7 +521,7 @@ public static class WaterRenderer
+         rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+         rc.PixelShader.SetSrv(MainDepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
+ 
+-        WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState);
++        WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState, fresh: volumeFresh);
+         // M7: map b10 again; what the surface pass put in a buffer of this size is not reliable any more (PLAN 16.2 (7)).
+         // With the local-light copy (taken before the game's directional pass), the shader dims daylight and local light
+         // each by its own water path and keeps emissive bright (G-buffer).
+@@ -676,12 +718,15 @@ public static class WaterRenderer
+         return probeDepthState;
+     }
+ 
+-    /// <summary>Nascente's water as a sea for <see cref="WriteGlobals"/>: no swell, no tide, its own colour (PLAN-NASCENTE.md N1).</summary>
+-    private static WaterSnapshot FreshWater(NascenteSpringView s) => new WaterSnapshot(
+-        s.PlanetId, s.Centre, s.R0, 0f, 0f, 1f, 0f, 0f, Vector3D.Zero,
++    /// <summary>
++    /// Nascente's water as a sea for <see cref="WriteGlobals"/>: no swell, no tide, its own colour (PLAN-NASCENTE.md N1), a
++    /// sphere of <paramref name="radius"/> about the planet centre (N3: R0 + the level at the camera + the lift).
++    /// </summary>
++    private static WaterSnapshot FreshWater(NascenteSpringView s, double radius) => new WaterSnapshot(
++        s.PlanetId, s.Centre, radius, 0f, 0f, 1f, 0f, 0f, Vector3D.Zero,
+         WaterOptics.FreshColorLinear(Config.Current), true, true, false, "Nascente", true, double.NaN, 0, 0, 1f, 1f);
+ 
+-    /// <summary>N1: the camera is taken to be above Nascente's water (underwater comes in N3).</summary>
++    /// <summary>The camera over no Nascente water: above it (N3 measures it where there is water).</summary>
+     private static readonly CameraState FreshCameraState = new CameraState { Side = 1, Height = 1e4, HeightAboveTide = 1e4f };
+ 
+     /// <summary>Visual chop on Nascente's water, as a fraction of a calm sea's: ponds and rivers do not carry swell-sized waves.</summary>
+diff --git a/ClientPlugin/Render/WaterTakeover.cs b/ClientPlugin/Render/WaterTakeover.cs
+index fb44f55..ece17ef 100644
+--- a/ClientPlugin/Render/WaterTakeover.cs
++++ b/ClientPlugin/Render/WaterTakeover.cs
+@@ -110,7 +110,11 @@ public static class WaterTakeover
+         BeamTint.Publish(handled);
+         // Nascente stops drawing its water sheets within a tick of this (NascenteBridge.Update sends the layers).
+         bool nascenteHandled = nascenteWanted && !WaterRenderer.Failed && WaterRenderer.ShadersReady;
+-        NascenteBridge.WantedLayers = nascenteHandled ? NascenteBridge.LayerSheets : 0;
++        // N3: the underwater overlay too, while the plugin draws the volume under Nascente's water (caves stay with Nascente).
++        int layers = NascenteBridge.LayerSheets;
++        if (WaterRenderer.FreshUnderwater && !Config.Current.UseModUnderwaterFog)
++            layers |= NascenteBridge.LayerUnderwater;
++        NascenteBridge.WantedLayers = nascenteHandled ? layers : 0;
+         WaterRenderer.PublishNascente(nascenteHandled);
+         Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
+ 
+diff --git a/tools/NascenteBuilderTest/Program.cs b/tools/NascenteBuilderTest/Program.cs
+index 880750f..851bfd9 100644
+--- a/tools/NascenteBuilderTest/Program.cs
++++ b/tools/NascenteBuilderTest/Program.cs
+@@ -101,6 +101,19 @@ static class P
+         Check(Tex(dm, 21, 15, 3) == 3 && Tex(dm, 21, 16, 3) == 2 && Math.Abs(Tex(dm, 22, 16, 0)) < 1e-6 && dm.DrawnCells == 144,
+             "dam: block bank code 3 next to a terrain bank, both at the water level");
+ 
++        // 7. Level lookup (N3): the camera's water level follows the drawn triangles; ground and code per cell.
++        bool inPond = s.LevelAt(15.3, 15.7, out float lv, out float gr, out int cd);
++        Check(inPond && Math.Abs(lv) < 1e-6 && Math.Abs(gr + 1) < 1e-6 && cd == 1, $"level: pond water cell (level {lv}, ground {gr}, code {cd})");
++        Check(!s.LevelAt(5.5, 5.5, out _, out _, out _) && s.LevelAt(10.5, 15.5, out _, out _, out cd) && cd == 2, "level: none outside, bank code next to the pond");
++        Check(dm.LevelAt(21.5, 15.5, out _, out _, out cd) && cd == 3, "level: block bank code 3");
++        r.LevelAt(16.0, 12.0, out float l0, out _, out _);
++        r.LevelAt(16.5, 12.0, out float lEdge, out _, out _);
++        r.LevelAt(16.75, 12.75, out float lUpper, out _, out _);
++        float h00 = Tex(r, 16, 12, 0), h10 = Tex(r, 17, 12, 0), h01 = Tex(r, 16, 13, 0), h11 = Tex(r, 17, 13, 0);
++        float upper = h11 + 0.25f * (h01 - h11) + 0.25f * (h10 - h11);
++        Check(Math.Abs(l0 - h00) < 1e-5 && Math.Abs(lEdge - 0.5f * (h00 + h10)) < 1e-5 && Math.Abs(lUpper - upper) < 1e-5,
++            $"level: river corner {l0:F3}, edge {lEdge:F3}, upper triangle {lUpper:F3} (expected {upper:F3})");
++
+         Bench.Run();
+         Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
+         Environment.Exit(fails == 0 ? 0 : 1);
