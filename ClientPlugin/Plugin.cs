@@ -38,6 +38,7 @@ public class Plugin : IPlugin
             var harmony = new Harmony(Name);
             harmony.PatchAll(Assembly.GetExecutingAssembly());
             WaterModBridge.Init();
+            NascenteBridge.Init();
             WaterTakeover.Init();
             Log.Info($"Initialized (Enabled {Config.Current.Enabled}, DebugDraw {Config.Current.DebugDraw}, assets {AssetFolder ?? "none"})");
         }
@@ -52,6 +53,7 @@ public class Plugin : IPlugin
         // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
         WaterTakeover.Dispose();
         WaterModBridge.Dispose();
+        NascenteBridge.Dispose();
         Instance = null;
     }
 
@@ -65,8 +67,15 @@ public class Plugin : IPlugin
             // the sea back to the mod at once and turning it on takes it again.
             WaterModBridge.Update();
             WaterTakeover.Update();
+            // After the takeover, so the layers it chose reach Nascente in the same tick (PLAN-NASCENTE.md N0).
+            NascenteBridge.Update();
             if (Config.Current.Enabled)
+            {
                 WaterDebugDraw.Draw();
+                var camera = Sandbox.ModAPI.MyAPIGateway.Session?.Camera;
+                if (Config.Current.DebugDraw && camera != null)
+                    NascenteBridge.DrawDebug(camera.Position, 60);
+            }
             WaveParityProbe.Update();
         }
         catch (Exception e)
@@ -76,6 +85,7 @@ public class Plugin : IPlugin
             {
                 WaterRenderer.PublishHandled(new Bridge.WaterSnapshot[0]);
                 ModSurfaceSuppression.Remove();
+                NascenteBridge.HandBack();
             }
             catch { }
             Log.Error(e, "Update failed; plugin off until restart, the mod's sea is restored");
