@@ -46,6 +46,13 @@ public enum LocalLightsMode
     Full,
 }
 
+/// <summary>M7: resolution of the light glowing in the water under water (the volume pass's most expensive part).</summary>
+public enum GlowResolution
+{
+    Half,
+    Full,
+}
+
 public class Config : INotifyPropertyChanged
 {
     #region Options
@@ -75,6 +82,7 @@ public class Config : INotifyPropertyChanged
     private LocalLightsMode localLights = LocalLightsMode.Full;
     private float localLightCount = 16f;
     private bool localLightShadows = true;
+    private GlowResolution lightGlowResolution = GlowResolution.Half;
     private float lightScatter = 1f;
     private bool costSweep = false;
     private bool applyingPreset;
@@ -93,7 +101,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref enabled, value);
     }
 
-    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, Local lights, Local light count and Local light shadows. Changing one of those switches to Custom.")]
+    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, Local lights, Local light count, Local light shadows and Light glow resolution. Changing one of those switches to Custom.")]
     public WaterQuality Quality
     {
         get => quality;
@@ -239,6 +247,13 @@ public class Config : INotifyPropertyChanged
         set => SetDriven(ref localLightShadows, value);
     }
 
+    [Dropdown(description: "Under water: the light glowing in the water around lights and in spotlight beams, worked out at half resolution (a quarter of the pixels, edges kept sharp) or at full resolution (sharper shadow shafts, several times the cost).")]
+    public GlowResolution LightGlowResolution
+    {
+        get => lightGlowResolution;
+        set => SetDriven(ref lightGlowResolution, value);
+    }
+
     [Slider(0f, 3f, 0.05f, description: "How brightly the water glows around lights and in spotlight beams.")]
     public float LightScatter
     {
@@ -303,6 +318,7 @@ public class Config : INotifyPropertyChanged
             LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full;
             LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f };
             LocalLightShadows = q >= 2;
+            LightGlowResolution = q == 3 ? GlowResolution.Full : GlowResolution.Half;
         }
         finally
         {

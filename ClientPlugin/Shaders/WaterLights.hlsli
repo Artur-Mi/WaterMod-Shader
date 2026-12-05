@@ -20,7 +20,7 @@ struct WaterLightData
 cbuffer WaterLights : register(b10)
 {
     float4 LightParams;   // x light count, y in-scatter strength (0 = off), z spot shadows on, w local/daylight split bound (volume pass)
-    float4 LightParams2;  // x 1 / spot shadow map resolution, yzw unused
+    float4 LightParams2;  // x 1 / spot shadow map resolution, y 1 = the volume pass reads the half-resolution glow, zw its size
     WaterLightData Lights[MAX_WATER_LIGHTS];
 };
 

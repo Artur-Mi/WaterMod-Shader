@@ -296,6 +296,7 @@ public static class WaterRenderer
                 volumeCamera = cameraPos;
                 volumeViewProj = viewProj;
                 volumeVariant = ShaderSet.Variant(true, settings.Preset) % ShaderSet.ShadowVariants + ShaderSet.VolumeSet * ShaderSet.ShadowVariants;
+                volumeHalfGlow = settings.LightGlowResolution == GlowResolution.Half;
             }
         }
         catch
@@ -342,6 +343,8 @@ public static class WaterRenderer
     private static Vector3D volumeCamera;
     private static Matrix volumeViewProj;
     private static int volumeVariant;
+    private static bool volumeHalfGlow;
+    private const int GlowSlot = 9;
     private static IBlendState volumeBlend;
 
     /// <summary>
@@ -446,20 +449,61 @@ public static class WaterRenderer
         // With the local-light copy (taken before the game's directional pass), the shader dims daylight and local light
         // each by its own water path and keeps emissive bright (G-buffer).
         bool split = LocalLightSplit.ThisFrame && LocalLightSplit.Texture != null;
-        WaterLights.Bind(rc, split);
-        if (split)
+        IBorrowedRtvTexture glow = volumeHalfGlow ? DrawHalfGlow(rc, split) : null;
+        try
         {
-            rc.PixelShader.SetSrv(31, LocalLightSplit.Texture);
-            rc.PixelShader.SetSrvs(0, MyGBuffer.Main);
+            if (glow == null)
+                WaterLights.Bind(rc, split);
+            if (split)
+            {
+                rc.PixelShader.SetSrv(31, LocalLightSplit.Texture);
+                rc.PixelShader.SetSrvs(0, MyGBuffer.Main);
+            }
+            rc.Draw(3, 0);
+            if (split)
+                rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
         }
-        rc.Draw(3, 0);
-        if (split)
-            rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
+        finally
+        {
+            if (glow != null)
+            {
+                rc.PixelShader.SetSrv(GlowSlot, null);
+                glow.Release();
+            }
+        }
 
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
         rc.PixelShader.SetSrv(MainDepthSlot, null);
         UnbindCommon(rc);
+    }
+
+    /// <summary>
+    /// M7 step 6: the light of the local lights in the water at half resolution, into a borrowed texture the volume pass
+    /// then upsamples (depth-aware) instead of tracing every pixel; the glow was most of the volume pass's cost with
+    /// lights near the camera. Leaves the volume pass's target, viewport, blend and shader bound again, b10 written with the
+    /// half-resolution flag, and the texture at t9. Null when no light glows (the volume pass then needs nothing).
+    /// </summary>
+    private static IBorrowedRtvTexture DrawHalfGlow(MyRenderContext rc, bool split)
+    {
+        if (WaterLights.Count == 0 || WaterLights.Scatter <= 0)
+            return null;
+        var res = MyRender11.ResolutionI;
+        int w = (res.X + 1) / 2, h = (res.Y + 1) / 2;
+        var tex = MyManagers.RwTexturesPool.BorrowRtv("WaterGlowHalf", w, h, SharpDX.DXGI.Format.R16G16B16A16_Float);
+        WaterLights.Bind(rc, split, new Vector2(w, h));
+        rc.SetRtv(tex);
+        rc.SetViewport(0, 0, w, h);
+        rc.SetBlendState(null);
+        rc.PixelShader.Set(ShaderSet.GlowPixelShader);
+        rc.Draw(3, 0);
+
+        rc.SetRtv(MyGBuffer.Main.LBuffer);
+        rc.SetScreenViewport();
+        rc.SetBlendState(volumeBlend);
+        rc.PixelShader.Set(ShaderSet.PixelShaders[volumeVariant]);
+        rc.PixelShader.SetSrv(GlowSlot, tex);
+        return tex;
     }
 
     private static void ReleaseCopies()

@@ -17,6 +17,7 @@ public sealed class WaterQualitySettings
     public LocalLightsMode LocalLights;
     public float LocalLightCount;
     public bool LocalLightShadows;
+    public GlowResolution LightGlowResolution;
     public bool Budgeted = true;
 
     public static WaterQualitySettings FromConfig(Config c) => new WaterQualitySettings
@@ -32,6 +33,7 @@ public sealed class WaterQualitySettings
         LocalLights = c.LocalLights,
         LocalLightCount = c.LocalLightCount,
         LocalLightShadows = c.LocalLightShadows,
+        LightGlowResolution = c.LightGlowResolution,
     };
 
     /// <summary>The preset's values, as <see cref="Config"/> applies them.</summary>
@@ -51,6 +53,7 @@ public sealed class WaterQualitySettings
             LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full,
             LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f },
             LocalLightShadows = q >= 2,
+            LightGlowResolution = q == 3 ? GlowResolution.Full : GlowResolution.Half,
         };
     }
 
@@ -65,7 +68,7 @@ public sealed class WaterQualitySettings
     }
 
     public override string ToString() =>
-        $"{Label} (Refraction {Refraction}, Reflections {Reflections}, Caustics {Caustics}, Ripples {Ripples}, Glow {Glow:F2}, MeshDetail {MeshDetail:F2}, LocalLights {LocalLights}, LocalLightCount {LocalLightCount:F0}, LocalLightShadows {LocalLightShadows})";
+        $"{Label} (Refraction {Refraction}, Reflections {Reflections}, Caustics {Caustics}, Ripples {Ripples}, Glow {Glow:F2}, MeshDetail {MeshDetail:F2}, LocalLights {LocalLights}, LocalLightCount {LocalLightCount:F0}, LocalLightShadows {LocalLightShadows}, LightGlowResolution {LightGlowResolution})";
 }
 
 /// <summary>
@@ -101,6 +104,7 @@ public static class CostSweep
             high.With("High-NoLocalLights", s => s.LocalLights = LocalLightsMode.Off),
             high.With("High-LightsSurface", s => s.LocalLights = LocalLightsMode.Surface),
             high.With("High-NoLightShadows", s => s.LocalLightShadows = false),
+            high.With("High-FullResGlow", s => s.LightGlowResolution = GlowResolution.Full),
         };
     }
 

@@ -207,10 +207,12 @@ public static class WaterLights
     /// buffer: what an earlier pass put in a buffer of this size is not reliable (PLAN 16.2 (7)). Binds with count 0 when
     /// LocalLights is Off, so the loops run zero times.
     /// </summary>
-    public static void Bind(MyRenderContext rc, bool split)
+    /// <param name="halfGlowSize">Volume pass only (M7 step 6): the half-resolution glow texture's size; zero when the
+    /// volume pass computes the glow itself.</param>
+    public static void Bind(MyRenderContext rc, bool split, Vector2 halfGlowSize = default)
     {
         var header = new Vector4(Count, Scatter, ShadowCount > 0 ? 1 : 0, split ? 1 : 0);
-        var header2 = new Vector4(ShadowTexel, 0, 0, 0);
+        var header2 = new Vector4(ShadowTexel, halfGlowSize.X > 0 ? 1 : 0, halfGlowSize.X, halfGlowSize.Y);
         IConstantBuffer cb = rc.GetObjectCB(CbSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
         mapping.WriteAndPosition(ref header);
