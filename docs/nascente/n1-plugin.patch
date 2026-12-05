@@ -1,0 +1,409 @@
+diff --git a/ClientPlugin/Config.cs b/ClientPlugin/Config.cs
+index 79945d0..035b458 100644
+--- a/ClientPlugin/Config.cs
++++ b/ClientPlugin/Config.cs
+@@ -77,6 +77,9 @@ public class Config : INotifyPropertyChanged
+     private bool localLightShadows = true;
+     private float lightScatter = 1f;
+     private bool costSweep = false;
++    private bool nascenteWater = true;
++    private Color freshWaterColor = new Color(25, 80, 75);
++    private float nascenteDistance = 3000f;
+     private bool applyingPreset;
+ 
+     #endregion
+@@ -246,6 +249,28 @@ public class Config : INotifyPropertyChanged
+         set => SetField(ref lightScatter, value);
+     }
+ 
++    [Separator("Nascente")]
++    [Checkbox(description: "Draw the rivers and lakes of the Nascente mod with the GPU water surface (needs Nascente with its render API). Off gives them back to Nascente.")]
++    public bool NascenteWater
++    {
++        get => nascenteWater;
++        set => SetField(ref nascenteWater, value);
++    }
++
++    [Color(description: "Deep colour of Nascente's rivers and lakes")]
++    public Color FreshWaterColor
++    {
++        get => freshWaterColor;
++        set => SetField(ref freshWaterColor, value);
++    }
++
++    [Slider(500f, 8000f, 250f, description: "How far Nascente's rivers, and lakes near players (read cell by cell), are drawn (m). Still lakes are drawn up to 8 km.")]
++    public float NascenteDistance
++    {
++        get => nascenteDistance;
++        set => SetField(ref nascenteDistance, value);
++    }
++
+     [Separator("Debug")]
+     [Dropdown(description: "Show one term of the sea shading instead of the final colour")]
+     public WaterDebugView DebugView
+diff --git a/ClientPlugin/Plugin.cs b/ClientPlugin/Plugin.cs
+index 39dacd3..81678a6 100644
+--- a/ClientPlugin/Plugin.cs
++++ b/ClientPlugin/Plugin.cs
+@@ -86,6 +86,7 @@ public class Plugin : IPlugin
+                 WaterRenderer.PublishHandled(new Bridge.WaterSnapshot[0]);
+                 ModSurfaceSuppression.Remove();
+                 NascenteBridge.HandBack();
++                WaterRenderer.PublishNascente(false);
+             }
+             catch { }
+             Log.Error(e, "Update failed; plugin off until restart, the mod's sea is restored");
+diff --git a/ClientPlugin/Render/ShaderSet.cs b/ClientPlugin/Render/ShaderSet.cs
+index 5b78664..9fa9fab 100644
+--- a/ClientPlugin/Render/ShaderSet.cs
++++ b/ClientPlugin/Render/ShaderSet.cs
+@@ -18,7 +18,7 @@ namespace ClientPlugin.Render;
+ /// </summary>
+ public static class ShaderSet
+ {
+-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl" };
++    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "NascenteVS.hlsl" };
+ 
+     private static readonly Regex IncludeRegex = new Regex(
+         @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",
+@@ -27,6 +27,8 @@ public static class ShaderSet
+     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
+     /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>
+     public static MyVertexShaders.Id VolumeVertexShader = MyVertexShaders.Id.NULL;
++    /// <summary>Nascente's chunks (PLAN-NASCENTE.md N1), with the same pixel shaders as the sea.</summary>
++    public static MyVertexShaders.Id NascenteVertexShader = MyVertexShaders.Id.NULL;
+     /// <summary>
+     /// Pixel shader per permutation: shadow variant + <see cref="ShadowVariants"/> × set, where set 0 is the opaque sea,
+     /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6).
+@@ -105,10 +107,13 @@ public static class ShaderSet
+         Flatten(Path.Combine(sourceDir, "WaterPS.hlsl"), psFlat);
+         string volumeVsFlat = Path.Combine(flatDir, "UnderwaterVS.flat.hlsl");
+         Flatten(Path.Combine(sourceDir, "UnderwaterVS.hlsl"), volumeVsFlat);
++        string nascenteVsFlat = Path.Combine(flatDir, "NascenteVS.flat.hlsl");
++        Flatten(Path.Combine(sourceDir, "NascenteVS.hlsl"), nascenteVsFlat);
+ 
+         VertexShader = MyVertexShaders.Create(vsFlat);
+         VolumeVertexShader = MyVertexShaders.Create(volumeVsFlat);
+-        ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL;
++        NascenteVertexShader = MyVertexShaders.Create(nascenteVsFlat);
++        ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL && NascenteVertexShader != MyVertexShaders.Id.NULL;
+         for (int i = 0; i < PixelShaders.Length; i++)
+         {
+             var macros = PixelMacros[i % ShadowVariants];
+diff --git a/ClientPlugin/Render/WaterOptics.cs b/ClientPlugin/Render/WaterOptics.cs
+index fda5755..eae9237 100644
+--- a/ClientPlugin/Render/WaterOptics.cs
++++ b/ClientPlugin/Render/WaterOptics.cs
+@@ -19,6 +19,9 @@ internal static class WaterOptics
+         return Linear(config.SeaColor.ToVector3());
+     }
+ 
++    /// <summary>Nascente's rivers and lakes (PLAN-NASCENTE.md N1): the user's fresh-water colour, linear.</summary>
++    public static Vector3 FreshColorLinear(Config config) => Linear(config.FreshWaterColor.ToVector3());
++
+     /// <summary>
+     /// Absorption per metre (rgb) and grey out-scattering per metre (w), derived from the sea colour: channels the colour
+     /// lacks are absorbed faster (red first in a blue sea).
+diff --git a/ClientPlugin/Render/WaterRenderer.cs b/ClientPlugin/Render/WaterRenderer.cs
+index f30d615..83139d0 100644
+--- a/ClientPlugin/Render/WaterRenderer.cs
++++ b/ClientPlugin/Render/WaterRenderer.cs
+@@ -42,6 +42,7 @@ public static class WaterRenderer
+         public Vector4 CameraFrac;
+         public Vector4 UnderwaterParams;
+         public Vector4 UnderwaterColor;
++        public Vector4 RiverParams;          // Nascente (PLAN-NASCENTE.md N1); 0 for the sea
+         // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
+     }
+ 
+@@ -132,6 +133,11 @@ public static class WaterRenderer
+ 
+     public static void PublishHandled(WaterSnapshot[] planets) => handled = planets;
+ 
++    /// <summary>True while the game thread hands Nascente's rivers and lakes to the plugin (PLAN-NASCENTE.md N1).</summary>
++    private static volatile bool nascenteHandled;
++
++    public static void PublishNascente(bool handledNow) => nascenteHandled = handledNow;
++
+     /// <summary>True while the game thread has candidate planets, so the shaders get compiled.</summary>
+     public static volatile bool WantShaders;
+ 
+@@ -141,6 +147,7 @@ public static class WaterRenderer
+         failed = false;
+         failureMessage = null;
+         handled = new WaterSnapshot[0];
++        nascenteHandled = false;
+     }
+ 
+     /// <summary>Returns false when the atmosphere pass should be skipped (camera fully under water, M6).</summary>
+@@ -188,8 +195,9 @@ public static class WaterRenderer
+         }
+ 
+         var planets = handled;
++        var fresh = nascenteHandled ? NascenteBridge.Current : NascenteFrame.Empty;
+         LocalLightSplit.WantedNext = false; // armed again below when a sea is drawn and the camera is near it (M7)
+-        if (planets.Length == 0 || !Config.Current.Enabled)
++        if ((planets.Length == 0 && fresh.Springs.Length == 0) || !Config.Current.Enabled)
+             return;
+         if (MyGBuffer.Main == null || MyGBuffer.Main.SamplesCount > 1)
+             return;
+@@ -197,7 +205,7 @@ public static class WaterRenderer
+         Vector3D cameraPos = MyRender11.Environment.Matrices.CameraPosition;
+         Matrix viewProj = MyRender11.Environment.Matrices.ViewProjectionAt0;
+         long now = System.Diagnostics.Stopwatch.GetTimestamp();
+-        AdvanceDetailTime(now, planets[0].TicksPerSecond);
++        AdvanceDetailTime(now, planets.Length > 0 ? planets[0].TicksPerSecond : NascenteBridge.TicksPerSecond);
+         var settings = frameSettings = CostSweep.Override ?? WaterQualitySettings.FromConfig(Config.Current);
+         LastSettings = settings;
+         OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2f, 6f);
+@@ -229,6 +237,7 @@ public static class WaterRenderer
+ 
+         // M7 fix: the game's light glare is drawn after the volume pass; dim it by the water between the camera and
+         // each light, with the extinction of the volume pass and the local-light glow (WaterExtinction in the shader).
++        if (planets.Length > 0)
+         {
+             var water = planets[nearest];
+             Vector3 extinction = WaterOptics.Extinction(WaterOptics.SeaColorLinear(water, Config.Current), Config.Current);
+@@ -236,7 +245,7 @@ public static class WaterRenderer
+         }
+ 
+         // M7: the frame's lights near the sea, against the sea the camera is closest to.
+-        if (settings.LocalLights != LocalLightsMode.Off)
++        if (settings.LocalLights != LocalLightsMode.Off && planets.Length > 0)
+         {
+             var ns = cameraStates[nearest];
+             float scatter = settings.LocalLights == LocalLightsMode.Full ? Config.Current.LightScatter : 0f;
+@@ -258,6 +267,9 @@ public static class WaterRenderer
+         bool refraction = settings.Refraction || volumePlanet >= 0;
+         volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
+ 
++        // Nascente's chunks in view (CPU culling, PLAN-NASCENTE.md N1).
++        int freshChunks = fresh.Springs.Length > 0 ? NascenteRenderer.Select(fresh, cameraPos, ref viewProj, Config.Current.NascenteDistance) : 0;
++
+         bool begun = false;
+         int patches = 0;
+         try
+@@ -282,6 +294,19 @@ public static class WaterRenderer
+                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
+                 DrawInstances(rc);
+             }
++            // Nascente's rivers and lakes: the same pass and pixel shader, their own vertex shader and globals.
++            if (freshChunks > 0)
++            {
++                if (!begun)
++                {
++                    GpuTimer.Begin(rc);
++                    Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
++                    begun = true;
++                }
++                WriteGlobals(rc, FreshWater(fresh.Springs[0]), cameraPos, ref viewProj, FreshCameraState, fresh: true);
++                NascenteRenderer.Draw(rc, ShaderSet.NascenteVertexShader);
++                rc.VertexShader.Set(ShaderSet.VertexShader);
++            }
+             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
+             if (volumePending && !begun)
+             {
+@@ -619,7 +644,18 @@ public static class WaterRenderer
+         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
+     }
+ 
+-    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st)
++    /// <summary>Nascente's water as a sea for <see cref="WriteGlobals"/>: no swell, no tide, its own colour (PLAN-NASCENTE.md N1).</summary>
++    private static WaterSnapshot FreshWater(NascenteSpringView s) => new WaterSnapshot(
++        s.PlanetId, s.Centre, s.R0, 0f, 0f, 1f, 0f, 0f, Vector3D.Zero,
++        WaterOptics.FreshColorLinear(Config.Current), true, true, false, "Nascente", true, double.NaN, 0, 0, 1f, 1f);
++
++    /// <summary>N1: the camera is taken to be above Nascente's water (underwater comes in N3).</summary>
++    private static readonly CameraState FreshCameraState = new CameraState { Side = 1, Height = 1e4, HeightAboveTide = 1e4f };
++
++    /// <summary>Visual chop on Nascente's water, as a fraction of a calm sea's: ponds and rivers do not carry swell-sized waves.</summary>
++    private const float FreshChopScale = 0.3f;
++
++    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st, bool fresh = false)
+     {
+         bool waves = st.Waves;
+         double amplitude = st.Amplitude;
+@@ -628,7 +664,7 @@ public static class WaterRenderer
+         Vector3 toSun = -light.SunLightDirection;
+         Vector3 sun = light.SunColorRaw * light.SunDiffuseFactor / MathHelper.Pi;
+         var config = Config.Current;
+-        var fog = WaterOptics.SeaColorLinear(water, config);
++        var fog = fresh ? (Vector3)water.FogColor : WaterOptics.SeaColorLinear(water, config);
+ 
+         var g = new Globals
+         {
+@@ -652,8 +688,11 @@ public static class WaterRenderer
+         var q = frameSettings;
+         int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 24, SsrQuality.Low => 12, _ => 0 };
+         g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
++        g.RiverParams = fresh
++            ? new Vector4(NascenteRenderer.FlowPeriod, config.Foam, NascenteRenderer.LiftBase, NascenteRenderer.LiftPerMetre)
++            : Vector4.Zero;
+         WriteWaterOptics(ref g, fog, config);
+-        WriteDetailVectors(cameraPos - water.Center, seaState);
++        WriteDetailVectors(cameraPos - water.Center, seaState, fresh ? FreshChopScale : 1f);
+ 
+         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
+         var mapping = MyMapping.MapDiscard(rc, cb);
+@@ -686,10 +725,10 @@ public static class WaterRenderer
+     /// Phases and lattice cells are computed in double at the camera, so the shader only adds
+     /// small camera-relative offsets: no precision loss on large planets or after long sessions.
+     /// </summary>
+-    private static void WriteDetailVectors(Vector3D cameraFromCenter, float seaState)
++    private static void WriteDetailVectors(Vector3D cameraFromCenter, float seaState, float chopScale)
+     {
+         double t = detailTime;
+-        float slope = ChopSlope * (float)Math.Sqrt(seaState);
++        float slope = ChopSlope * (float)Math.Sqrt(seaState) * chopScale;
+         for (int i = 0; i < ChopWaves; i++)
+         {
+             double k = 2 * Math.PI / ChopWavelengths[i];
+diff --git a/ClientPlugin/Render/WaterTakeover.cs b/ClientPlugin/Render/WaterTakeover.cs
+index 4c1f72a..fb44f55 100644
+--- a/ClientPlugin/Render/WaterTakeover.cs
++++ b/ClientPlugin/Render/WaterTakeover.cs
+@@ -41,6 +41,8 @@ public static class WaterTakeover
+         WaterRenderer.PublishHandled(new WaterSnapshot[0]);
+         BeamTint.Publish(new WaterSnapshot[0]);
+         WaterRenderer.WantShaders = false;
++        WaterRenderer.PublishNascente(false);
++        NascenteBridge.WantedLayers = 0;
+         ModSurfaceSuppression.Remove();
+         patchedFor = null;
+         lastState = null;
+@@ -88,7 +90,10 @@ public static class WaterTakeover
+         bool msaa = MyRender11.MultisamplingEnabled;
+         var candidates = WaterModBridge.Current.Waters.Where(IsCandidate).ToArray();
+ 
+-        WaterRenderer.WantShaders = enabled && !msaa && candidates.Length > 0;
++        // Nascente (PLAN-NASCENTE.md N1): its rivers and lakes need the same shaders, with or without a sea.
++        bool nascenteReady = NascenteBridge.ApiReady && NascenteBridge.Current.Springs.Length > 0;
++        bool nascenteWanted = enabled && !msaa && Config.Current.NascenteWater && nascenteReady;
++        WaterRenderer.WantShaders = enabled && !msaa && (candidates.Length > 0 || nascenteWanted);
+ 
+         WaterSnapshot[] handled;
+         string reason;
+@@ -103,10 +108,16 @@ public static class WaterTakeover
+         ModSurfaceSuppression.SetHandled(handled);
+         WaterRenderer.PublishHandled(handled);
+         BeamTint.Publish(handled);
++        // Nascente stops drawing its water sheets within a tick of this (NascenteBridge.Update sends the layers).
++        bool nascenteHandled = nascenteWanted && !WaterRenderer.Failed && WaterRenderer.ShadersReady;
++        NascenteBridge.WantedLayers = nascenteHandled ? NascenteBridge.LayerSheets : 0;
++        WaterRenderer.PublishNascente(nascenteHandled);
+         Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
+ 
+         string state = $"{reason}; handled {handled.Length} of {WaterModBridge.Current.Waters.Count} water planet(s)" +
+-                       (handled.Length > 0 ? " [" + string.Join(", ", handled.Select(h => h.PlanetId + " " + h.Texture)) + "]" : "");
++                       (handled.Length > 0 ? " [" + string.Join(", ", handled.Select(h => h.PlanetId + " " + h.Texture)) + "]" : "") +
++                       (nascenteHandled ? $"; Nascente drawn ({NascenteBridge.Current.Springs.Length} spring(s))"
++                        : nascenteReady ? "; Nascente left to the mod" : "");
+         if (state != lastState && reason != "waiting for shaders")
+         {
+             lastState = state;
+diff --git a/ClientPlugin/Shaders/WaterCommon.hlsli b/ClientPlugin/Shaders/WaterCommon.hlsli
+index 214e6d9..a7fd70c 100644
+--- a/ClientPlugin/Shaders/WaterCommon.hlsli
++++ b/ClientPlugin/Shaders/WaterCommon.hlsli
+@@ -36,6 +36,8 @@ cbuffer WaterGlobals : register(b8)
+     float4 CameraFrac;         // xyz swell noise offset of the camera from that cell, w near clip distance (m)
+     float4 UnderwaterParams;
+     float4 UnderwaterColor;    // rgb in-scattered colour of the water body seen from inside (linear), w grey loss of daylight with depth (per m)   // x camera side (1 all above, -1 all below, 0 test per pixel), y meniscus darkening, z volume pass on, w underwater fog density multiplier (view-ray extinction)
++    // Nascente rivers and lakes (PLAN-NASCENTE.md N1); all 0 for the sea
++    float4 RiverParams;        // x flow-map period (s, 0 = no flow), y white-water strength, z lift (m), w lift per metre of distance
+     float4 ChopK[CHOP_WAVES];  // xyz wave vector (rad/m, world axes), w phase at the camera (incl. time)
+     float4 ChopSlope[CHOP_WAVES / 4]; // slope amplitude (A*k) of each chop wave
+     float4 RippleCell[RIPPLE_LAYERS];  // xyz integer noise cell at the camera (int bits), w noise units per metre
+@@ -66,6 +68,8 @@ struct WaterVertexOut
+     float3 ViewPos  : TEXCOORD1;
+     float3 NoiseOffset : TEXCOORD2; // noise-space offset from NoiseCell
+     nointerpolation int3 NoiseCell : TEXCOORD3;
++    float3 BaseGrad : TEXCOORD4;    // slope of the surface that is not swell (Nascente's heightfield), world axes; 0 for the sea
++    float3 Flow     : TEXCOORD5;    // water velocity (m/s, world axes); 0 for the sea
+ };
+ 
+ // Swell height above the radius (noise only; tide added separately).
+diff --git a/ClientPlugin/Shaders/WaterPS.hlsl b/ClientPlugin/Shaders/WaterPS.hlsl
+index 12f0d1c..b30bca3 100644
+--- a/ClientPlugin/Shaders/WaterPS.hlsl
++++ b/ClientPlugin/Shaders/WaterPS.hlsl
+@@ -318,6 +318,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
+     // Swell (physics surface): exact analytic gradient.
+     float4 swell = SwellNoise(input.NoiseCell, input.NoiseOffset);
+     float3 grad = swell.xyz * (WaveParams.z * WaveParams.x);
++    grad += input.BaseGrad;   // Nascente: the heightfield's own slope (0 for the sea)
+     float crest = swell.w * WaveParams.x;
+ 
+     float strength = DetailParams.x;
+@@ -395,6 +396,13 @@ float4 WaterSurfacePS(WaterVertexOut input)
+     calm = above ? saturate(pathBehind / (WaterParams.y * 2.5)) : 1;
+ #endif
+ 
++    // Nascente rivers (RiverParams.x > 0): the ripples ride the current. Two copies of each layer, half a flow period
++    // apart, are crossfaded so each is reset while it is invisible (flow-map technique): they move, never stretch.
++    float3 flow = input.Flow - dot(input.Flow, up) * up;
++    bool flowing = RiverParams.x > 0 && dot(flow, flow) > 1e-4;
++    float flowPhase = flowing ? frac(ShadingParams.w / RiverParams.x) : 0;
++    float flowWeight = 1 - abs(2 * flowPhase - 1);
++
+     // Two scrolling procedural ripple layers (3D gradient noise, lattice split at the camera).
+     [branch] if (QualityParams.w > 0)
+     [unroll]
+@@ -409,7 +417,16 @@ float4 WaterSurfacePS(WaterVertexOut input)
+         // Far away the layer is filtered out entirely: skip its noise (M5 cost).
+         [branch] if (filt > 0.01)
+         {
+-            float4 g = WaveNoiseGrad(asint(RippleCell[r].xyz), RippleFrac[r].xyz + P * f);
++            float3 q = RippleFrac[r].xyz + P * f;
++            float4 g;
++            [branch] if (flowing)
++            {
++                float3 drift = flow * (RiverParams.x * f);
++                g = WaveNoiseGrad(asint(RippleCell[r].xyz), q - drift * flowPhase) * flowWeight
++                  + WaveNoiseGrad(asint(RippleCell[r].xyz), q - drift * frac(flowPhase + 0.5)) * (1 - flowWeight);
++            }
++            else
++                g = WaveNoiseGrad(asint(RippleCell[r].xyz), q);
+             grad += g.xyz * (f * h * filt);
+             rippleBreakup += g.w;
+         }
+@@ -642,6 +659,15 @@ float4 WaterSurfacePS(WaterVertexOut input)
+     foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
+     foam = saturate(foam);
+ 
++    // White water on Nascente rivers (RiverParams.y): fast or steep water foams, broken up by the moving ripples.
++    [branch] if (RiverParams.y > 0 && above)
++    {
++        float3 baseSlope = input.BaseGrad - dot(input.BaseGrad, up) * up;
++        float white = saturate((length(flow) - 1.5) / 2.5) + saturate((length(baseSlope) - 0.15) / 0.35);
++        white *= saturate(0.5 + rippleBreakup);
++        foam = saturate(max(foam, white * RiverParams.y * calm));
++    }
++
+     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
+     // looking towards a low sun, on high and steep crests; lit by sun x shadow, tinted by the sea colour.
+     [branch] if (above && QualityParams.z > 0 && debugView != DEBUG_LIGHTING)
+diff --git a/ClientPlugin/Shaders/WaterVS.hlsl b/ClientPlugin/Shaders/WaterVS.hlsl
+index 2bfea14..87df785 100644
+--- a/ClientPlugin/Shaders/WaterVS.hlsl
++++ b/ClientPlugin/Shaders/WaterVS.hlsl
+@@ -46,5 +46,7 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
+     o.ViewPos = pos;
+     o.NoiseOffset = noiseOffset;
+     o.NoiseCell = cell;
++    o.BaseGrad = 0;
++    o.Flow = 0;
+     return o;
+ }
+diff --git a/tools/compile_shaders.py b/tools/compile_shaders.py
+index 9d7f4e6..fa5e750 100644
+--- a/tools/compile_shaders.py
++++ b/tools/compile_shaders.py
+@@ -95,6 +95,7 @@ def main():
+     dll = ctypes.WinDLL("d3dcompiler_47")
+     ok = compile_one(dll, game, "WaterVS.hlsl", "vs_5_0", [])
+     ok &= compile_one(dll, game, "UnderwaterVS.hlsl", "vs_5_0", [])
++    ok &= compile_one(dll, game, "NascenteVS.hlsl", "vs_5_0", [])
+     for shader_set in range(3):  # 0 opaque, 1 WATER_REFRACTION, 2 WATER_VOLUME (ShaderSet.VolumeSet)
+         for shadow in SHADOW_VARIANTS:
+             macros = list(shadow)

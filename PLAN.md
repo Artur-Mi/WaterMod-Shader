@@ -180,6 +180,9 @@ Each milestone ends with something visible in game.
 | **M7** ✅ built 2026-12-04 | Local lights on and under the water (section 16): highlights, lit foam, light in the water and spotlight beams, lamps under water seen from above and below, local light kept apart from daylight under water. | The checks in section 16.8 pass; with `LocalLights` Off the sea looks exactly as in M6. |
 | **M8** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission. | Passes the test matrix in section 7; PR opened on PluginHub. |
 
+Nascente (a second water mod with flowing rivers and lakes, github.com/fastpt2025/WaterModSpace) has its own track,
+N0–N6, planned 2026-12-05 in [PLAN-NASCENTE.md](PLAN-NASCENTE.md).
+
 ## 7. Verification
 
 - **Dev loop:** `dotnet build`, then the game through Pulsar started with `-sources`, the repo added as a local source, and a test world (Earth-like planet plus the Water Mod).
