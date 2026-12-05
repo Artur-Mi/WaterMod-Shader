@@ -169,27 +169,34 @@ float3 LocalLightsSurface(SurfaceInterface s, float2 pixel, bool fromBelow)
     return acc;
 }
 
-// Irradiance / pi at x on a surface facing n from the local lights above the water (Lambert, the game's falloff, cone,
-// mask and shadow): lights the foam the way the sun does.
-float3 LocalLightsDiffuse(float3 x, float3 n, float2 pixel)
+// LocalLightsSurface(s, pixel, false), and in the same loop into foam the irradiance / pi from the lights above the water
+// on a surface facing foamN (Lambert, falloff, cone, mask, shadow), so foam is lit the way the sun lights it. The cone,
+// mask and 7-tap spot shadow are taken once per light for both (M7 step 6: a separate foam loop paid them twice).
+float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float3 foamN, float2 pixel, out float3 foam)
 {
     float3 acc = 0;
+    foam = 0;
     uint count = (uint)LightParams.x;
     [loop] for (uint i = 0; i < count; i++)
     {
         if (!LightTouchesPixel(i, pixel))
             continue;
         float above = LightAboveWater(i);
-        float3 toLight = Lights[i].PosRange.xyz - x;
+        float3 toLight = Lights[i].PosRange.xyz - s.position;
         float d = length(toLight);
         float range = Lights[i].PosRange.w;
         if (above <= 0 || d >= range)
             continue;
         float3 L = toLight / d;
         float2 att = GetAttenuation(d, range, Lights[i].ColorFalloff.w);
-        acc += Lights[i].ColorFalloff.rgb * (att.x * att.y * Lights[i].Factors.y * saturate(dot(n, L)) * above * SpotFactor(i, x, L, true));
+        float k = att.x * above * SpotFactor(i, s.position, L, true);
+        if (k <= 1e-5)
+            continue;
+        acc += k * CalculateLight(s, L, Lights[i].ColorFalloff.rgb, 1, Lights[i].Factors.x, Lights[i].Factors.y * att.y);
+        foam += Lights[i].ColorFalloff.rgb * (k * att.y * Lights[i].Factors.y * saturate(dot(foamN, L)));
     }
-    return acc / M_PI;
+    foam /= M_PI;
+    return acc;
 }
 
 // Lamps above the water seen from below, through Snell's window (M7, added after the step 4 in-game check; the sun gets

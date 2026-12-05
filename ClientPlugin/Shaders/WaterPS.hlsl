@@ -453,8 +453,9 @@ float4 WaterSurfacePS(WaterVertexOut input)
     surface.depth = depth;
     surface.native_depth = input.Position.z;
 
-    // M7: local light on foam, computed once for both foams.
-    float3 localFoam = above ? LocalLightsDiffuse(P, up, pixelF) : 0;
+    // M7: local light on foam, for both foams; filled with the highlights (one spot-shadow lookup per light for both).
+    // Stays 0 seen from below, where there is no foam.
+    float3 localFoam = 0;
     float3 shaded = 0;
     float3 debugOut = -1;
     float edgeWeight = 1;
@@ -522,7 +523,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         }
         float3 reflection = skyReflection + MainDirectionalLight(specSurface) * shadow;
         // M7: highlights of the local lights, stretched by the waves like the sun's.
-        float3 lightSpec = LocalLightsSurface(specSurface, pixelF, false);
+        float3 lightSpec = LocalLightsSurfaceAndFoam(specSurface, up, pixelF, localFoam);
         reflection += lightSpec;
         localDebug += lightSpec;
         shaded = body * (1 - F) + reflection;
@@ -624,7 +625,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
             shaded += AmbientSpecular(surface.f0, gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
         shaded += MainDirectionalLight(surface) * shadow;
         // M7: highlights of the local lights on the opaque sea.
-        float3 lights = LocalLightsSurface(surface, pixelF, false);
+        float3 lights = LocalLightsSurfaceAndFoam(surface, up, pixelF, localFoam);
         shaded += lights;
         localDebug += lights;
     }

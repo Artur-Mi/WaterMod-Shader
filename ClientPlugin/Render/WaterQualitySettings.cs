@@ -95,7 +95,9 @@ public static class CostSweep
             high.With("High-NoRipples", s => s.Ripples = false),
             high.With("High-NoGlow", s => s.Glow = 0),
             high.With("High-Mesh3", s => s.MeshDetail = 3f),
-            // M7: High-NoLocalLights is the M6 sea (PLAN 16.7 rule 10), the baseline for the local lights' cost.
+            // M7: High-NoLocalLights is the M6 sea (PLAN 16.7 rule 10), the baseline for the local lights' cost. High is
+            // timed again right before it: the first in-game sweep drifted by ~1 ms over its 80 s with the same settings.
+            high.With("High-again", s => { }),
             high.With("High-NoLocalLights", s => s.LocalLights = LocalLightsMode.Off),
             high.With("High-LightsSurface", s => s.LocalLights = LocalLightsMode.Surface),
             high.With("High-NoLightShadows", s => s.LocalLightShadows = false),
