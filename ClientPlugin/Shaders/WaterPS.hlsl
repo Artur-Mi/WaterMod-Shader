@@ -779,8 +779,8 @@ VolumeOut UnderwaterVolumePS(float4 position)
         [branch] if (LightParams.w > 0)
         {
             float3 local = WaterLocalLight.Load(int3(pixel, 0)).rgb;
-            float3 localTransmit = viewTransmit * LocalLightLoss(q, position.xy, viewTransmit);
             SurfaceInterface g = read_gbuffer(pixel);
+            float3 localTransmit = viewTransmit * LocalLightLoss(q, g.N, position.xy, viewTransmit);
             float3 emissive = g.albedo * g.emissive * frame_.Post.BloomEmissiveness;
             localFix = local * (localTransmit - transmit) + emissive * (viewTransmit - transmit);
             localShown = local * localTransmit;

@@ -404,10 +404,13 @@ float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
     return acc * UnderwaterColor.rgb * ext * (strength / M_PI);
 }
 
-// Volume pass: the fraction of the local light at scene point x that the water between the lights and x lets through,
-// averaged over the listed lights weighted by how much each one lights x (falloff and cone; no mask, shadow or N.L).
-// fallback where no listed light reaches x.
-float3 LocalLightLoss(float3 x, float2 pixel, float3 fallback)
+// Volume pass: the fraction of the local light at scene point x (surface normal n) that the water between the lights and
+// x lets through, averaged over the listed lights weighted by how much each one lights x (falloff, cone, reflector mask
+// and N.L, as the game's light passes; no shadow). fallback where no listed light reaches x.
+// (M7 step 6 fix: without the mask and N.L, a headlamp outweighed every other lamp inside its whole 68-degree cone, also
+// where its mask is dark, so the other lamps' light on the seabed there was dimmed by the short headlamp path: a brighter,
+// hard-edged disc the size of the cone around the headlamp's spot.)
+float3 LocalLightLoss(float3 x, float3 n, float2 pixel, float3 fallback)
 {
     float3 ext = WaterExtinction();
     float3 acc = 0;
@@ -422,11 +425,13 @@ float3 LocalLightLoss(float3 x, float2 pixel, float3 fallback)
         float range = Lights[i].PosRange.w;
         if (d >= range)
             continue;
+        float3 L = toLight / d;
+        float nl = saturate(dot(n, L));
         float cosA = Lights[i].SpotDirCos.w;
-        if (cosA > -1.5 && dot(-toLight / d, Lights[i].SpotDirCos.xyz) <= cosA)
+        if (nl <= 0 || (cosA > -1.5 && dot(-L, Lights[i].SpotDirCos.xyz) <= cosA))
             continue;
         float2 att = GetAttenuation(d, range, Lights[i].ColorFalloff.w);
-        float w = att.x * att.y * Lights[i].Factors.y * dot(Lights[i].ColorFalloff.rgb, 1.0 / 3);
+        float w = att.x * att.y * Lights[i].Factors.y * nl * SpotMaskAt(i, x) * dot(Lights[i].ColorFalloff.rgb, 1.0 / 3);
         acc += w * exp(-ext * WaterPathFromLight(i, x));
         weight += w;
     }
