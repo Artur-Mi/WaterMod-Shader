@@ -115,6 +115,12 @@ public static class WaterRenderer
     /// <summary>Patches drawn last frame (all planets), for the GPU timing log.</summary>
     public static volatile int LastPatchCount;
 
+    /// <summary>
+    /// M7 fix: the sea was drawn last frame, so the game must not skip shadow cascades that hold no opaque pixels
+    /// (<see cref="Patches.ShadowCascadeSkipPatch"/>). Set by <see cref="Draw"/> each frame.
+    /// </summary>
+    public static volatile bool KeepShadowCascades;
+
     /// <summary>The quality settings used last frame, for the GPU timing log.</summary>
     public static volatile WaterQualitySettings LastSettings;
     private static WaterQualitySettings frameSettings;
@@ -147,6 +153,7 @@ public static class WaterRenderer
     public static bool Draw(MyRenderContext rc)
     {
         GlareDimming.Clear(); // set again by DrawInternal when a sea is handled this frame
+        KeepShadowCascades = false; // set again by DrawInternal when patches are drawn
         if (failed)
             return true;
         try
@@ -157,6 +164,7 @@ public static class WaterRenderer
         catch (Exception e)
         {
             failed = true;
+            KeepShadowCascades = false;
             handled = new WaterSnapshot[0];
             failureMessage = "Water Mod Shader: renderer error, the Water Mod's own sea is back. See the game log.";
             Log.Error(e, "Water renderer failed; switched off for this session, the mod's sea is restored");
@@ -315,6 +323,7 @@ public static class WaterRenderer
             else
                 volumePending = false;
             LastPatchCount = patches;
+            KeepShadowCascades = patches > 0;
         }
     }
 

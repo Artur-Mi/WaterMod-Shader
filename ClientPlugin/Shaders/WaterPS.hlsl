@@ -148,6 +148,14 @@ float SunShadow(float3 worldPosition, uint2 pixel)
     float3 shadowmapPosition;
     float distance = length(worldPosition);
     int cascadeIndex = CalculateCascadeIndexFromSplit(distance, worldPosition, shadowmapPosition);
+    // M7 fix: a cascade the game skipped this frame (it saw no opaque pixels in it, e.g. open water) keeps an old map
+    // under new matrices: step to the next valid one. ShadowCascadeSkipPatch normally keeps them all valid while the
+    // sea is drawn; this only matters if that patch is off.
+    [loop] while (cascadeIndex < csm_.CascadeCount - 1 && !IsValid(cascadeIndex))
+    {
+        cascadeIndex++;
+        shadowmapPosition = WorldToShadowmap(worldPosition, csm_.CascadeMatrix[cascadeIndex]);
+    }
     if (cascadeIndex >= csm_.CascadeCount)
         return 1;
 #ifdef HIGHER_CASCADE_PREFERENCE

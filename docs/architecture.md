@@ -16,6 +16,8 @@ session and gives the sea back to the mod.
 ```
 Render thread: MyRender11.DrawGameScene
  ├─ MyRenderScheduler.Init ............... prefix: LocalLightSplit.BeginFrame (M7: borrow and clear the copy if wanted)
+ ├─ culling: MyShadowCascades.PrepareQueries ... prefix/finalizer: ShadowCascadeSkipPatch (M7: no usage-based
+ │     cascade skip while the sea is drawn)
  ├─ jobs, recorded on deferred contexts:
  │   ├─ G-buffer: terrain, grids, characters (opaque)
  │   ├─ Lighting → LBuffer (HDR)
@@ -44,7 +46,7 @@ The game's light beams (`ReflectorCone*` billboards) are added on the game threa
 | Where it runs | What runs there | May touch |
 |---|---|---|
 | Game thread, every simulation tick | `Plugin.Update` → `WaterModBridge.Update`, `WaterTakeover.Update`, `WaterDebugDraw.Draw`, `WaveParityProbe.Update`; the prefix on the mod's `WaterRenderComponent.Draw`; `UnderwaterFogPatch` (postfix on `MySectorWeatherComponent.ApplyCurrentWeather`); `BeamPatches` | Mod and game objects |
-| Render thread | `LocalLightSplit.BeginFrame` / `EndFrame`, `GpuTimer.Collect` | Render objects; the immediate context |
+| Render thread | `LocalLightSplit.BeginFrame` / `EndFrame`, `GpuTimer.Collect`, `ShadowCascadeSkipPatch` | Render objects; the immediate context |
 | Render jobs (worker threads, deferred contexts) | Lighting job: `LocalLightSplit.Capture`. Transparent job: `WaterRenderer.Draw` (with `OceanQuadtree`, `WaterLights.Select`, `GlareDimming.Set`), `WaterRenderer.DrawVolume`, `FlarePatch` | `WaterSnapshot`, render objects, the context passed in. Never mod objects. No allocation, LINQ or locks per frame |
 
 The hand-off is by immutable objects published with a reference swap:
@@ -91,6 +93,7 @@ ClientPlugin/
     UnderwaterFogPatch.cs       cancels the mod's underwater fog and sun dimming while the plugin draws that sea
     FlarePatch.cs               glare dimming
     BeamPatches.cs              beam tint
+    ShadowCascadeSkipPatch.cs   keeps the sun shadow cascades updated while the sea is drawn
   DebugView/
     WaterDebugDraw.cs        DebugDraw: grid on each water sphere, markers at the mod's surface points
     WaveParityProbe.cs       ParityProbe: the GPU wave function against the mod's own
