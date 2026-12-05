@@ -23,6 +23,21 @@ static class P
         Check(Math.Abs(Tex(s, 15, 15, 1)) < 1e-6 && Math.Abs(Tex(s, 15, 15, 2)) < 1e-6, "pond: no flow on still water");
         Check(Math.Abs(s.MinHeight) < 1e-6 && Math.Abs(s.MaxHeight) < 1e-6, $"pond: extent {s.MinHeight}..{s.MaxHeight}");
 
+        // 1b. Deep lake with a few mm of level noise between cells: still, no flow (it used to hit the 6 m/s cap).
+        var lake = new NascenteCells();
+        for (int y = 0; y < C; y++) for (int x = 0; x < C; x++)
+        {
+            int k = x + y * C;
+            lake.Flags[k] = NascenteCells.FlagRead | NascenteCells.FlagVisible;
+            lake.Ground[k] = -8f;
+            lake.Depth[k] = 8f + (((x * 7 + y * 13) % 5) - 2) * 0.004f;
+        }
+        var lk = NascenteSurfaceBuilder.Build(Alone(lake), 2f);
+        float lakeMax = 0;
+        for (int y = 0; y <= C; y++) for (int x = 0; x <= C; x++)
+            lakeMax = Math.Max(lakeMax, Math.Abs(Tex(lk, x, y, 1)) + Math.Abs(Tex(lk, x, y, 2)));
+        Check(lakeMax < 1e-6, $"lake: no flow from level noise (max {lakeMax:F3} m/s)");
+
         // 2. River down a slope along x: ground -0.1 per cell, band y 10..14 water 0.3 deep, raised banks.
         var river = new NascenteCells();
         for (int y = 0; y < C; y++) for (int x = 0; x < C; x++)

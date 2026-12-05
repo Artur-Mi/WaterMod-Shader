@@ -95,6 +95,10 @@ public static class NascenteSurfaceBuilder
     private const float BankTolerance = 0.05f;
     private const float ManningK = 30f;
     private const float MaxSpeed = 6f;
+    // Below StillSlope the surface counts as still: Nascente's lakes keep a few mm of level noise between cells, and in deep
+    // water Manning's formula turns even that into the 6 m/s cap (a whole awake lake chunk turned white). The speed ramps
+    // in between StillSlope and twice it.
+    private const float StillSlope = 0.01f;
 
     // Cell window: cells -3..34 (38); corner window: corners -2..34 (37).
     private const int CellLo = -3, CellN = C + 6;
@@ -246,9 +250,10 @@ public static class NascenteSurfaceBuilder
                 float sx = (height[Ki(kx + 1, ky)] - height[Ki(kx - 1, ky)]) * inv2;
                 float sy = (height[Ki(kx, ky + 1)] - height[Ki(kx, ky - 1)]) * inv2;
                 float s = (float)Math.Sqrt(sx * sx + sy * sy);
-                if (s > 1e-4f)
+                if (s > StillSlope)
                 {
-                    float speed = Math.Min(MaxSpeed, ManningK * depthPow[Math.Min((int)(cornerDepth[k] * 100f + 0.5f), PowSteps - 1)] * (float)Math.Sqrt(s));
+                    float ramp = Math.Min(1f, (s - StillSlope) / StillSlope);
+                    float speed = ramp * Math.Min(MaxSpeed, ManningK * depthPow[Math.Min((int)(cornerDepth[k] * 100f + 0.5f), PowSteps - 1)] * (float)Math.Sqrt(s));
                     u = -sx / s * speed;
                     v = -sy / s * speed;
                 }
