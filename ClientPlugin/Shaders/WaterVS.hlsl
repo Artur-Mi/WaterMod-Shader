@@ -1,6 +1,9 @@
 ﻿// Water surface vertex shader: cube-sphere CDLOD patch, instanced, no vertex buffer.
 // Height = the Water Mod's surface (WaterComponent.GetClosestSurfacePointFromNormalLocal):
 // noise((n * R + WaveTimer) * WaveScale) * WaveHeight * weather + dot(n, TideDir) * TideHeight.
+// M8: the game's wrap sampler at s3, for the dynamic-wave cascades (WaterRenderer.Begin binds it on the vertex stage).
+SamplerState DynWaveSamplerVS : register(s3);
+#define DYN_SAMPLER DynWaveSamplerVS
 #include "WaterCommon.hlsli"
 
 
@@ -55,6 +58,12 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     // Offsets from the anchor (the camera's direction) keep the numbers small near the camera; one anchor for all
     // patches gives a shared vertex the same bits in each (M7 fix).
     float3 pos = originRel + (dir - anchorDir) * radius + dir * height;
+
+    // M8: dynamic waves (wakes, splash rings) where the mesh is fine enough for them: a cascade moves the vertex fully up
+    // to a vertex spacing of 2 of its texels and not at all from 4. Finer detail stays in the pixel shader's normals.
+    float spacing = edge / cells;
+    float3 texel = 1 / float3(DynCascadeA[0].z, DynCascadeA[1].z, DynCascadeA[2].z);
+    pos += dir * DynamicHeightAt(pos, saturate(2 - spacing / (2 * texel)));
 
     WaterVertexOut o;
     o.Position = mul(float4(pos, 1), ViewProj);

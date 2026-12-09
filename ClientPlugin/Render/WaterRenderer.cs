@@ -90,7 +90,12 @@ public static class WaterRenderer
     private const int GlobalsSlot = 8;
     private const int InstancesSlot = 9;
     private const int InstancesPerDraw = 512; // matches MAX_INSTANCES in WaterCommon.hlsli
-    internal static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals)) + DetailVectorCount * 16;
+    // M8: DynParams .. DynCascadeB[2] (DynamicWaves.WriteConstants) and FoamPast, after the detail vectors (WaterCommon.hlsli).
+    private const int M8VectorCount = DynamicWaves.ConstantVectors + 1;
+    private static readonly Vector4[] m8Vectors = new Vector4[M8VectorCount];
+    /// <summary>M8 Rich foam: how far back in time the lingering whitecaps look (s).</summary>
+    private const double FoamLingerSeconds = 3.0;
+    internal static readonly int GlobalsSize = Marshal.SizeOf(typeof(Globals)) + (DetailVectorCount + M8VectorCount) * 16;
     internal static readonly int InstancesSize = InstancesPerDraw * OceanQuadtree.Stride * 16;
 
     private const int SceneColorSlot = 20;
@@ -446,6 +451,7 @@ public static class WaterRenderer
         rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         rc.PixelShader.Set(ShaderSet.PixelShaders[volumeVariant]);
         BindLighting(rc, shadowVariant);
+        DynamicWaves.Bind(rc, false); // M8: the near-plane test includes the dynamic waves
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
         rc.PixelShader.SetSrv(MainDepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
@@ -573,6 +579,7 @@ public static class WaterRenderer
             rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
         }
         WaterLights.Bind(rc, false);
+        DynamicWaves.Bind(rc, true); // M8: t5-t7 for the vertex and pixel shaders (nulls while the waves are off)
     }
 
     /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
@@ -623,6 +630,7 @@ public static class WaterRenderer
         rc.DeviceContext.PixelShader.SetConstantBuffer(10, null);
         for (int slot = 23; slot <= 31; slot++)
             rc.PixelShader.SetSrv(slot, null);
+        DynamicWaves.Unbind(rc); // M8: t5-t7 on the pixel and vertex stages
         // The transparent stage expects the previous frame's cascades at b4 on every stage.
         rc.AllShaderStages.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBufferOld);
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
@@ -663,11 +671,18 @@ public static class WaterRenderer
         g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
+        // M8: the dynamic waves' constants (DynParams.x is 0 until they run) and the lingering whitecaps' step back in
+        // time: the swell's noise point moves WaveScale x 0.01 per unit of WaveTimer along (1, 1, 1).
+        bool rich = q.FoamStyle == FoamStyle.Rich;
+        DynamicWaves.WriteConstants(m8Vectors, 0, rich);
+        float back = waves && rich ? -(float)(water.WaveSpeed * water.TicksPerSecond * FoamLingerSeconds * noisePerMetre) : 0f;
+        m8Vectors[DynamicWaves.ConstantVectors] = new Vector4(back, back, back, waves && rich ? (float)FoamLingerSeconds : 0f);
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
         mapping.WriteAndPosition(ref g);
         mapping.WriteAndPosition(detailVectors, DetailVectorCount, 0);
+        mapping.WriteAndPosition(m8Vectors, M8VectorCount, 0);
         mapping.Unmap();
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);

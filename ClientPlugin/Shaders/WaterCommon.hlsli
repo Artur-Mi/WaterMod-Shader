@@ -44,6 +44,13 @@ cbuffer WaterGlobals : register(b8)
     float4 CausticFrac[RIPPLE_LAYERS]; // as RippleFrac, at the caustic scale
     float4 ShoreCell[3];               // world-fixed lattice cells at the camera: [0] bubbles, [1] patches/warp, [2] fine bubbles (w units per metre)
     float4 ShoreFrac[3];               // offsets of the camera from those cells; [0].w foam pulse period (s)
+    // M8 (dynamic waves, rich foam): written by WaterRenderer.WriteGlobals after the detail vectors
+    float4 DynParams;                  // x 1 = dynamic waves on, y foam display strength, z 1 = FoamStyle Rich, w unused
+    float4 DynAxisX;                   // xyz map-x metres per metre of camera-relative offset (tangent at the camera), w unused
+    float4 DynAxisY;                   // xyz map-y metres per metre, w unused
+    float4 DynCascadeA[3];             // xy storage texel coordinate of the camera's foot point, z texels per metre, w texture size
+    float4 DynCascadeB[3];             // xy the foot point's offset from the window centre (texels), z fade end (texels), w 1 / fade width
+    float4 FoamPast;                   // xyz swell noise offset to the time of the lingering whitecaps, w that time back (s; 0 = off)
 };
 
 // Per patch, INSTANCE_STRIDE float4:
@@ -60,6 +67,8 @@ cbuffer WaterInstances : register(b9)
 {
     float4 Instances[MAX_INSTANCES * INSTANCE_STRIDE];
 };
+
+#include "DynamicWaves.hlsli"
 
 struct WaterVertexOut
 {
@@ -86,7 +95,8 @@ float DepthBelowSurfaceNearCamera(float3 d)
     float height = CameraCell.w + along;
     float3 tangent = d - upC * along;
     float swell = SwellNoise(asint(CameraCell.xyz), CameraFrac.xyz + tangent * WaveParams.z).w * WaveParams.x;
-    return swell - height;
+    // M8: a wake or splash ring passing the camera lifts the waterline with it.
+    return swell + DynamicHeightAt(d, float3(1, 1, 1)) - height;
 }
 
 #define WATER_IOR 1.33

@@ -24,6 +24,7 @@
 #define DEBUG_REFLECTIONS 9
 #define DEBUG_UNDERWATER 10
 #define DEBUG_LOCAL_LIGHTS 11
+#define DEBUG_DYNAMIC_WAVES 12
 
 #ifdef WATER_REFRACTION
 // Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
@@ -240,6 +241,25 @@ float2 Worley(int3 cell, float3 offset)
     return sqrt(float2(d1, d2));
 }
 
+// M8: bubbly foam for a foam density (about 0..1): the M4 shore-foam sheet, cellular holes that close as the foam
+// thickens, with its own warp. Returns the coverage, 0..1. Far away it fades to the average coverage.
+float FoamBubbles(float3 P, float density, float footprint)
+{
+    float d = saturate(density);
+    float average = saturate(d * 1.4) * 0.75;
+    float detail = saturate(1.5 - footprint * ShoreCell[2].w * 2);
+    [branch] if (detail <= 0)
+        return average;
+    float3 warp = WaveNoiseGrad(asint(ShoreCell[1].xyz), ShoreFrac[1].xyz + P * ShoreCell[1].w).xyz * 0.6;
+    float f1 = Worley(asint(ShoreCell[0].xyz), ShoreFrac[0].xyz + P * ShoreCell[0].w + warp).x;
+    float f2 = Worley(asint(ShoreCell[2].xyz), ShoreFrac[2].xyz + P * ShoreCell[2].w + warp * 2.3).x;
+    float hole = lerp(0.7, 0.05, saturate(d * 1.6));
+    float sheet = smoothstep(hole - 0.12, hole + 0.08, f1);
+    float fine = smoothstep(hole * 0.9 - 0.1, hole * 0.9 + 0.1, f2);
+    float bubbles = sheet * lerp(1, fine, 0.6) * saturate(d * 3);
+    return lerp(average, bubbles, detail);
+}
+
 // Shore foam at a point with the given vertical water depth. The waterline itself is the mod's: it moves
 // only as the mod's swell and tide move the surface. Returns the foam amount.
 float ShoreFoam(float3 P, float vertical, float footprint, float seaState)
@@ -296,6 +316,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float dist = length(P);
     float3 V = -P / max(dist, 1e-4);
     float3 up = normalize(input.Normal);
+    float3 upWorld = up; // M8: up stays up here; 'up' itself is flipped below the surface
 
     uint debugView = (uint)DetailParams.z;
     uint2 pixel = (uint2)input.Position.xy;
@@ -422,6 +443,12 @@ float4 WaterSurfacePS(WaterVertexOut input)
             rippleBreakup += g.w;
         }
     }
+
+    // M8: dynamic waves (wakes, bow waves, splash rings): their slope joins the normal (not the refraction shift); their
+    // foam is drawn with the crest foam below.
+    float dynFoam;
+    float4 dyn = DynamicWavesAt(P, footprint, float3(1, 1, 1), dynFoam);
+    grad += dyn.yzw;
 
     grad *= calm;
     float3 tangentGrad = grad - dot(grad, up) * up;
@@ -645,10 +672,44 @@ float4 WaterSurfacePS(WaterVertexOut input)
         chopAmp += ChopSlopeAmp(c) * strength / length(ChopK[c].xyz);
     float crestNorm = crest / max(WaveParams.x + chopAmp, 0.05);
     float steep = length(tangentGrad);
-    float foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
-    foam *= saturate(0.45 + 0.9 * rippleBreakup);
-    foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
-    foam = saturate(foam);
+    float foam;
+    [branch] if (DynParams.z > 0.5)
+    {
+        // M8 Rich foam: whitecaps from lower crests than Classic, plus foam that lingers where a crest passed
+        // FoamPast.w seconds ago (the swell and chop then), textured with bubbles, and seen from below too.
+        float density = smoothstep(0.25, 0.7, crestNorm) * saturate(0.3 + steep * 4) * saturate(0.45 + 0.9 * rippleBreakup);
+        [branch] if (FoamPast.w > 0 && dist < 500)
+        {
+            float past = SwellNoise(input.NoiseCell, input.NoiseOffset + FoamPast.xyz).w * WaveParams.x;
+            [unroll]
+            for (uint p = 0; p < CHOP_WAVES; p++)
+            {
+                float3 k = ChopK[p].xyz;
+                float kl = length(k);
+                float3 kh = k / kl;
+                float tangential = 1 - dot(kh, upWorld) * dot(kh, upWorld);
+                float s = ChopSlopeAmp(p) * strength * tangential;
+                float kf = kl * footprint;
+                // The chop's phase FoamPast.w seconds ago: deep-water frequency sqrt(g k).
+                float ph = dot(k, P) + ChopK[p].w + sqrt(9.81 * kl) * FoamPast.w;
+                past += (s / kl) * exp(-kf * kf * 0.5) * sin(ph);
+            }
+            float pastNorm = past / max(WaveParams.x + chopAmp, 0.05);
+            density = max(density, smoothstep(0.3, 0.75, pastNorm) * 0.55);
+        }
+        density *= DetailParams.y * saturate((seaState - 0.2) * 1.25) * calm;
+        foam = density > 0.005 ? FoamBubbles(P, density * 1.4, footprint) : 0;
+    }
+    else
+    {
+        foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
+        foam *= saturate(0.45 + 0.9 * rippleBreakup);
+        foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
+        foam = saturate(foam);
+    }
+    // M8: the foam of the dynamic waves (wakes, splashes, breaking bow waves), above and below the surface.
+    [branch] if (dynFoam * DynParams.y > 0.005)
+        foam = max(foam, FoamBubbles(P, dynFoam * DynParams.y, footprint));
 
     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
     // looking towards a low sun, on the upper part of high and steep crests; lit by sun x shadow, tinted by the sea
@@ -674,15 +735,29 @@ float4 WaterSurfacePS(WaterVertexOut input)
     if (foam > 0)
     {
         float3 foamAlbedo = ShadingParams.z;
-        float ln = saturate(dot(-frame_.Light.directionalLightVec, up));
-        float3 foamLit = foamAlbedo / M_PI * ln * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
-            + AmbientDiffuse(foamAlbedo, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
-            + foamAlbedo * localFoam;
+        float3 foamLit;
+        if (above)
+        {
+            float ln = saturate(dot(-frame_.Light.directionalLightVec, up));
+            foamLit = foamAlbedo / M_PI * ln * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
+                + AmbientDiffuse(foamAlbedo, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
+                + foamAlbedo * localFoam;
+        }
+        else
+        {
+            // M8: foam seen from below: a rough layer lit through itself by the sun and the sky above it (about half
+            // gets through), so it hides the window and shows as pale patches.
+            float lnB = saturate(dot(-frame_.Light.directionalLightVec, upWorld));
+            foamLit = 0.5 * (foamAlbedo / M_PI * lnB * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
+                + AmbientDiffuse(foamAlbedo, upWorld, ambientFarFactor) * frame_.Light.ambientDiffuseFactor);
+        }
         shaded = lerp(shaded, foamLit, foam);
     }
 
     if (debugView == DEBUG_LOCAL_LIGHTS)
         return float4(localDebug, 1);
+    if (debugView == DEBUG_DYNAMIC_WAVES) // M8: red crests, blue troughs (0.5 m = full), green foam
+        return float4(saturate(dyn.x * 2), saturate(dynFoam), saturate(-dyn.x * 2), 1);
     if (debugOut.x >= 0)
         return float4(debugOut, 1);
     if (debugView >= DEBUG_THICKNESS && debugView != DEBUG_UNDERWATER)

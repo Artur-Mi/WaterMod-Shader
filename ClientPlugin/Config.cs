@@ -21,6 +21,7 @@ public enum WaterDebugView
     Reflections,
     Underwater,
     LocalLights,
+    DynamicWaves,
 }
 
 public enum WaterQuality
@@ -44,6 +45,12 @@ public enum LocalLightsMode
     Off,
     Surface,
     Full,
+}
+
+public enum FoamStyle
+{
+    Classic,
+    Rich,
 }
 
 public class Config : INotifyPropertyChanged
@@ -76,6 +83,7 @@ public class Config : INotifyPropertyChanged
     private float localLightCount = 16f;
     private bool localLightShadows = true;
     private float lightScatter = 1f;
+    private FoamStyle foamStyle = FoamStyle.Rich;
     private bool costSweep = false;
     private bool applyingPreset;
 
@@ -137,6 +145,13 @@ public class Config : INotifyPropertyChanged
     {
         get => foam;
         set => SetField(ref foam, value);
+    }
+
+    [Dropdown(description: "Rich: bubbly whitecaps from lower crests, foam that lingers a few seconds after a crest passes, and foam seen from below the surface. Classic: the crest foam of earlier versions.")]
+    public FoamStyle FoamStyle
+    {
+        get => foamStyle;
+        set => SetField(ref foamStyle, value);
     }
 
     [Separator("Transparency")]

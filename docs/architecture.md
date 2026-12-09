@@ -104,6 +104,7 @@ ClientPlugin/
     WaterCommon.hlsli        b8 globals, b9 patches, shared helpers (above/below test, water-to-air Fresnel)
     WaveNoise.hlsli          FastNoiseLite 3D Perlin port with the lattice split and the analytic gradient
     WaterLights.hlsli        M7: the b10 layout and the local-light functions
+    DynamicWaves.hlsli       M8: sampling the dynamic-wave cascades (t5–t7): height, slope and foam at a point
     WaterVS.hlsl             surface vertex shader: SV_VertexID grid, CDLOD morph, swell and tide
     WaterPS.hlsl             pixel shader in three sets (opaque, WATER_REFRACTION, WATER_VOLUME) and the debug views
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
@@ -124,7 +125,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
 - `ShaderSet.Files` lists the files extracted from the DLL when Pulsar gives no asset folder: a new shader file must be
-  added there.
+  added there. M8 added `DynamicWaves.hlsli` and `DynWavesCS.hlsl`.
 
 ## GPU resources and slots
 
@@ -132,10 +133,11 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 |---|---|---|---|
 | b0 | the game's frame constants | `BindLighting` | all |
 | b4 | `CascadeConstantBuffer`; restored to `CascadeConstantBufferOld` on all stages afterwards | `BindLighting`, with shadows | all |
-| b8 | `WaterGlobals` (vertex and pixel shader) | `WriteGlobals` | all |
+| b8 | `WaterGlobals` (vertex and pixel shader): the `Globals` struct, the detail vectors, then 10 M8 vectors (`DynParams` .. `DynCascadeB[2]`, `FoamPast`); size `WaterRenderer.GlobalsSize` | `WriteGlobals` | all |
 | b9 | `WaterInstances`: per patch 7 `float4` (face axes with the corner's cube coordinates and grid step; then the frame's anchor, the same for every patch: sphere point, direction, noise cell and offset) | per draw | surface |
 | b10 | `WaterLights`: header + 32 × `WaterLightData` (160 bytes each) | `WaterLights.Bind` | surface, volume |
 | t0–t4 | the G-buffer, for emissive | `DrawVolume`, only with the local-light split | volume |
+| t5–t7 | M8: dynamic-wave cascades 0–2 (height, slope, foam); nulls until M8 step 3 | `DynamicWaves.Bind` in `Begin` (vertex and pixel) and `DrawVolume` (pixel); `DynamicWaves.Unbind` | surface (vertex and pixel), volume |
 | t10 | skybox | `BindLighting` | all |
 | t11, t17 | close and far environment probes | `BindLighting` | all |
 | t15 | ambient BRDF lookup | `BindLighting` | all |
@@ -147,6 +149,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |
+| s3 (vertex stage) | M8: the game's wrap sampler, for the dynamic-wave cascades in `WaterVS` | `DynamicWaves.Bind` | surface |
 | s15 | shadow comparison sampler | `BindLighting` (with shadows) and `WaterLights.Bind` | all |
 
 `BindLighting` is shared by both passes. Rules that come with this table (more in [conventions.md](conventions.md#gpu-state)):
