@@ -47,7 +47,7 @@ public static class DynamicWaves
     public const double MaxCameraHeight = 1500;
 
     public static readonly double[] TexelSize = { 0.25, 1.0, 4.0 };
-    private static readonly float[] Damping = { 0.3f, 0.15f, 0.06f }; // 1/s: short waves die sooner
+    private static readonly float[] Damping = { 0.05f, 0.15f, 0.06f }; // 1/s (cascade 0 was 0.3: splash rings died within 3 m, M8 fix)
     private const double StepSeconds = 1.0 / 60.0;
     private const int MaxStepsPerFrame = 4;
     private const int RecentreTexels = 8;
@@ -59,9 +59,10 @@ public static class DynamicWaves
     private const float BreakingFoam = 0.5f, BreakingSlope = 0.3f, FoamMax = 4f;
     private const float Viscosity = 0.001f;
     // Pushes before WakeStrength and SplashStrength (tuned offline with tools/dynwaves, M8 D5): a 20 m boat at 10 m/s
-    // makes a ~0.4 m wake; a character falling in at 6 m/s a ~0.3 m crater and ~0.2 m rings. Keep tools/dynwaves/sim.py
+    // makes a ~0.4 m wake; a character falling in at 8 m/s rings of ~0.5 m at 2 m, ~0.17 m at 5 m (M8 fix: VerticalPush was
+    // 0.7, judged on pictures drawn 3x tall, and gave 0.05 m at 2 m). Keep tools/dynwaves/sim.py
     // in step when changing them.
-    private const float HorizontalPush = 1.0f, VerticalPush = 0.7f;
+    private const float HorizontalPush = 1.0f, VerticalPush = 2.1f;
     private const float MaxHorizontalSpeed = 30f, MaxVerticalSpeed = 20f;
     private const int SimSlot = 11;          // b11, cbuffer DynSim
     private const int FirstDisplaySlot = 5;  // t5-t7

@@ -10,7 +10,7 @@ import numpy as np
 G = 9.81
 DT = 1 / 60
 HORIZONTAL_PUSH = 1.0   # DynamicWaves.HorizontalPush
-VERTICAL_PUSH = 0.7     # DynamicWaves.VerticalPush
+VERTICAL_PUSH = 2.1     # DynamicWaves.VerticalPush
 SHADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ClientPlugin', 'Shaders', 'DynWavesCS.hlsl')
 
 

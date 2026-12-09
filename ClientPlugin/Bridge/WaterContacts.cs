@@ -65,7 +65,7 @@ public static class WaterContacts
     private const double QueryRadius = 620;       // m: the coarse cascade's window (512 m) and a margin
     private const int MaxCellsPerAxis = 16;
     private const int MaxCellsPerGrid = 1500;
-    private const float CharacterRadius = 0.5f;
+    private const float CharacterRadius = 1.0f; // M8 fix: was 0.5; the body's footprint and its +-1.5 m crossing band
     private const double ExplosionSeconds = 0.15;
 
     private static volatile ContactFrame current = ContactFrame.Empty;

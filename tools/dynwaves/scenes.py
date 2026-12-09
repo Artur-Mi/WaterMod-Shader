@@ -3,7 +3,7 @@
     py tools/dynwaves/scenes.py boat [speed m/s]     20 x 7.5 m hull on the 1 m cascade
     py tools/dynwaves/scenes.py ship [speed m/s]     60 x 15 m hull on the 4 m cascade
     py tools/dynwaves/scenes.py turn                 the 20 m boat turning at 0.25 rad/s
-    py tools/dynwaves/scenes.py splash               a character (0.5 m) falling in at 6 m/s, 0.25 m cascade, 4 times
+    py tools/dynwaves/scenes.py splash               a character (1.0 m) falling in at 6 m/s, 0.25 m cascade, 4 times
 Each picture: left the lit surface, right with the foam. Prints the largest height.
 """
 import os
@@ -45,8 +45,8 @@ def run_hull(name, length, width, cell, dx, damping, speed, turn_rate=0.0, secon
 
 
 def splash():
-    c = Cascade(256, 0.25, 0.3)
-    r, y, w = 0.5, 1.0, -6.0
+    c = Cascade(256, 0.25, 0.05)
+    r, y, w = 1.0, 2.0, -6.0
     frames = []
     for k in range(int(4.0 / DT) + 1):
         if y < 0:

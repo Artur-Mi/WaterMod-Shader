@@ -134,7 +134,9 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   ring-balanced bump, `0.7 w |w| / r (1 - 2 q^2) e^(-2 q^2)`, which moves no net water: falling in makes a crater and a
   ring, climbing out lifts the water. A hull riding the swell, or at rest, pushes nothing. Strengths from the prototype:
   a 20 m boat at 10 m/s makes a wake of about 0.4 m, a 60 m ship at 12 m/s about 1 m, a character falling in at 6 m/s
-  a 0.3 m crater and rings of about 0.2 m after a second (`tools/dynwaves/scenes.py`). Heights are clamped to ±2.5 m.
+  a 0.3 m crater and rings of about 0.2 m after a second (`tools/dynwaves/scenes.py`). As tuned after the step 3
+  check: `VerticalPush` 2.1, cascade 0 damping 0.05/s, character radius 1 m; at 8 m/s rings of about 0.5 m at 2 m and
+  0.17 m at 5 m (`tools/dynwaves`). Heights are clamped to ±2.5 m.
 - **D6. Grids as coarse cells.** Each grid is cut once into cells of `k x k x k` block positions, with `k` chosen so its
   longest side has at most 16 cells (at most 1500 cells), cached by entity id and rebuilt at most once a second when
   its block count changes. Only cells within a band of the surface cost anything per tick. Neighbouring cells' dipoles
@@ -376,4 +378,7 @@ water. The prototype suggests the compute passes cost well under these, but noth
   enter the water (user).
 - 2026-12-08, step 3 built: the GPU simulation (`DynWavesCS`, three modes), its update and timing in
   `WaterRenderer.Draw`, the wider camera margin, the dynamic-waves GPU timing. Shader check: 17 compiles OK; build 0
-  errors. In-game check pending.
+  errors. In-game: a character's splash far too small (user). Measured offline at 8 m/s: rings 0.05 m at 2 m,
+  0.003 m at 5 m; cascade 0 damping (0.3/s) killed them and the push was tuned on pictures drawn 3x tall.
+- 2026-12-08, M8 fix (user agreed): `VerticalPush` 0.7 -> 2.1, cascade 0 damping 0.3 -> 0.05/s, character radius
+  0.5 -> 1.0 m; offline: rings 0.52 m at 2 m, 0.17 m at 5 m, 0.06 m at 8 m. In-game check pending.
