@@ -405,4 +405,8 @@ water. The prototype suggests the compute passes cost well under these, but noth
   Shader check OK; build 0 errors. In game (user, screenshot): the foam bothers most; the user went on to step 4: a dropped frigate
   leaves a huge flat grey sheet, uniform and without texture (to tune in step 5, or with the whitewater milestone).
 - 2026-12-09, step 4 built: `ModWakeHiding` applied and removed by `WaterTakeover`, `Hide` set each tick (handled
-  seas, `DynamicWaves` and `HideModWakes` on). Shader check OK; build 0 errors. In-game check pending.
+  seas, `DynamicWaves` and `HideModWakes` on). Shader check OK; build 0 errors. In game (user): the patch loaded
+  (log); a raft at 5.4 m/s shows no bow wave or wake, only foam; the log says more than 512 pieces touch the sea.
+- 2026-12-09, M8 fix: `WaterContacts` takes entities nearest the camera first (the query's order let a big grid
+  farther away use the whole budget of 512). Offline a 10 m raft at 5.4 m/s makes waves of about 0.25 m. Build 0
+  errors. In-game check pending.

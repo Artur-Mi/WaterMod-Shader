@@ -88,6 +88,11 @@ public static class WaterContacts
     }
 
     private static readonly List<MyEntity> found = new List<MyEntity>();
+    // M8 fix: the nearest entities get the contact budget first; in the query's order a big grid farther away could
+    // take all MaxContacts and leave the boat next to the camera with none.
+    private static Vector3D sortFrom;
+    private static readonly Comparison<MyEntity> NearestFirst = (a, b) =>
+        Vector3D.DistanceSquared(a.PositionComp.WorldAABB.Center, sortFrom).CompareTo(Vector3D.DistanceSquared(b.PositionComp.WorldAABB.Center, sortFrom));
     private static readonly Dictionary<long, GridHull> hulls = new Dictionary<long, GridHull>();
     private static readonly List<long> staleHulls = new List<long>();
     private static readonly HashSet<Vector3I> cellSet = new HashSet<Vector3I>();
@@ -207,6 +212,9 @@ public static class WaterContacts
         var sphere = new BoundingSphereD(foot, QueryRadius);
         found.Clear();
         MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, found, MyEntityQueryType.Dynamic);
+        found.RemoveAll(e => e == null || e.MarkedForClose || e.Closed || e.PositionComp == null);
+        sortFrom = camera.Position;
+        found.Sort(NearestFirst);
         foreach (var e in found)
         {
             if (count >= MaxContacts)
@@ -238,7 +246,7 @@ public static class WaterContacts
         if (count >= MaxContacts && !loggedFull)
         {
             loggedFull = true;
-            Log.Warn($"Water contacts: more than {MaxContacts} pieces touch the sea near the camera; the rest are left out");
+            Log.Warn($"Water contacts: more than {MaxContacts} pieces touch the sea near the camera; the farthest are left out");
         }
 
         var list = new WaterContact[count];
