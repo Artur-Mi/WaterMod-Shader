@@ -48,6 +48,7 @@ public static class WaterTakeover
         DynamicWaves.ResetForSession(); // M8
         WaterRenderer.WantShaders = false;
         ModSurfaceSuppression.Remove();
+        ModWakeHiding.Remove(); // M8
         patchedFor = null;
         lastState = null;
         WaterRenderer.ResetForSession();
@@ -81,6 +82,7 @@ public static class WaterTakeover
         {
             patchedFor = asm;
             ModSurfaceSuppression.Apply(asm);
+            ModWakeHiding.Apply(asm); // M8
         }
 
         string notice = WaterRenderer.TakeFailureMessage();
@@ -109,6 +111,8 @@ public static class WaterTakeover
         ModSurfaceSuppression.SetHandled(handled);
         WaterRenderer.PublishHandled(handled);
         Handled = handled;
+        // M8: our wakes replace the mod's flat wake sprites on the seas we draw.
+        ModWakeHiding.Hide = handled.Length > 0 && Config.Current.DynamicWaves && Config.Current.HideModWakes;
         BeamTint.Publish(handled);
         Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
 

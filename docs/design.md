@@ -58,6 +58,9 @@ The sea becomes a real surface in the depth buffer, drawn right after the scene 
 - **Primary:** a Harmony prefix on the mod's `WaterRenderComponent.Draw`, patched by name after the mod compiles each session, skips drawing for planets the plugin handles. This also saves the mod's per-frame CPU work.
 - **Fallback:** a prefix on `MyTransparentGeometry.AddBillboards` that drops billboards whose material is that planet's sea texture or the foam material. It must be thread-safe, because the mod calls it from a parallel loop.
 - Splashes, bubbles, wakes, god rays and fish stay as the mod draws them.
+- **As built (M8):** the mod's flat wake sprites are hidden on handled seas while `DynamicWaves` draws the wakes
+  (`HideModWakes`, a postfix on the mod's `AnimatedBillboard` constructor in `ModWakeHiding`). Splashes, bubbles and
+  particles still stay the mod's.
 - A planet is taken over only once everything needed for it is ready. In v1, planets with `Volumetric` water or a non-water texture (lava, cheese) stay with the mod's renderer.
 
 ### 5.3 Geometry: a GPU ocean on a cube-sphere (CDLOD)

@@ -78,6 +78,8 @@ ClientPlugin/
                              surface height and rise rate, explosions), the CPU cost log
     ModSurfaceSuppression.cs hides the mod's sea on handled planets: prefix on the mod's Draw (patched by name per
                              session), or a filter on MyTransparentGeometry.AddBillboards if that fails
+    ModWakeHiding.cs         M8: postfix on the mod's AnimatedBillboard constructor (patched by name per session)
+                             that hides its wake sprites while the dynamic waves draw the wakes (HideModWakes)
   Render/
     WaterTakeover.cs         game thread: which planets the plugin draws, the fog-cancel flag, the HUD failure notice
     WaterRenderer.cs         render side: per-frame state, camera above/below, scene copies, surface and volume

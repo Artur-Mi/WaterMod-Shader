@@ -402,4 +402,7 @@ water. The prototype suggests the compute passes cost well under these, but noth
   1 m cascade beyond about 250 m), so a ship's waves lifted no geometry; now each cascade is averaged over a 3 x 3 box
   as wide as the spacing (`DynamicHeightBox`). (2) The pixel shader added the waves' slope before the shore fade
   (`calm`), which flattens normals where the water in front of a solid is thin, as round a hull; now after it.
-  Shader check OK; build 0 errors. In-game check pending.
+  Shader check OK; build 0 errors. In game (user, screenshot): the foam bothers most; the user went on to step 4: a dropped frigate
+  leaves a huge flat grey sheet, uniform and without texture (to tune in step 5, or with the whitewater milestone).
+- 2026-12-09, step 4 built: `ModWakeHiding` applied and removed by `WaterTakeover`, `Hide` set each tick (handled
+  seas, `DynamicWaves` and `HideModWakes` on). Shader check OK; build 0 errors. In-game check pending.
