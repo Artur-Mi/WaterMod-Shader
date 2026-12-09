@@ -177,14 +177,14 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
 
 | Slot | Contents | Passes |
 |---|---|---|
-| b11 | `DynSim`: header (9 float4) + 128 contacts × 2 float4 = 4240 bytes | compute |
+| b11 | `DynSim`: header (9 float4) + 512 contacts × 2 float4 = 16 528 bytes (128 before the M8 fixes) | compute |
 | t0 / u0 | the layer's state (read) / the next state or the display (written) | compute |
 | t1 | display mode: the cascade's inherited layer (M8 fix) | compute |
 | t5–t7 | `DynWave0..2`: the display of cascades 0–2 | surface (vertex and pixel), volume |
 | s3 | the game's `TextureSampler`, also bound on the vertex stage | surface |
 
 The constant buffers stay all different sizes: b8 grows from 720 to 880 bytes (10 float4 more), b9 is 57 344, b10
-5152, b11 4240.
+5152, b11 16 528.
 
 Layouts that must match:
 
@@ -371,7 +371,7 @@ water. The prototype suggests the compute passes cost well under these, but noth
 - A grid is seen as coarse cells: a thin hull or a float smaller than a cell makes waves as wide as a cell.
 - The refraction through the water does not follow the dynamic waves (D12).
 - Splashes of bullets and of the mod's own `SimulatedSplash` droplets do not push the water.
-- At most 128 contacts per cascade and 512 per tick; with more, the rest are left out (logged).
+- At most 512 contacts per layer and 512 per tick; with more, the rest are left out (logged).
 
 ## Progress log
 
@@ -391,4 +391,9 @@ water. The prototype suggests the compute passes cost well under these, but noth
 - 2026-12-09, M8 fix (user agreed): range. Contacts also push an inherited layer in each coarser cascade, shown
   where the finer cascade has faded (D3). Copy pushes scaled by own / copy radius (vertical) and its square
   (horizontal, foam); inherited damping 0.05/s. Offline, a 1 m copy of a 0.25 m splash: 0.049 / 0.019 / 0.006 m at
-  10 / 15 / 20 m against 0.056 / 0.027 / 0.004 m. Shader check 17 OK; build 0 errors. In-game check pending.
+  10 / 15 / 20 m against 0.056 / 0.027 / 0.004 m. Shader check 17 OK; build 0 errors. In game: a frigate dropped into
+  the sea makes foam but no big wave (user); the log shows 199 contacts over the 128 per layer left out.
+- 2026-12-09, M8 fix: 512 contacts per layer (b11 16 528 bytes; each tile thread tests every 256th contact).
+  Offline, an 80 m hull at 20 m/s: 0.33 m at 50 m with 199 of 327 cells dropped, 0.70 m with all. The offline
+  model gives 2.5 m (the height cap) at 25 m either way, so the missing wave in game is not explained yet.
+  In-game check pending.

@@ -17,7 +17,7 @@
 #define DYN_TILE 16
 #define DYN_P 6
 #define DYN_APRON (DYN_TILE + 2 * DYN_P)
-#define DYN_MAX_CONTACTS 128
+#define DYN_MAX_CONTACTS 512 // was 128: a frigate's hull alone lost 199 contacts (M8 fix)
 #define DYN_SPONGE 16.0
 
 cbuffer DynSim : register(b11)
@@ -106,21 +106,22 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     // Contacts that can reach this tile (conservative: a tile that holds the window's seam tests the whole window).
     float dx = CascadeP.x;
     uint count = (uint)Misc.y;
-    if (li < count)
+    int2 wFirst = WorldTexel(tile0, Origin.xy);
+    int2 wLast = WorldTexel(tile0 + DYN_TILE - 1, Origin.xy);
+    int2 lo = wLast >= wFirst ? wFirst : Origin.xy - DYN_N / 2;
+    int2 hi = wLast >= wFirst ? wLast : Origin.xy + DYN_N / 2 - 1;
+    float2 tMin = (float2)(lo - Origin.xy) * dx;
+    float2 tMax = (float2)(hi - Origin.xy + 1) * dx;
+    // More contacts than threads in a tile: each thread tests every (DYN_TILE^2)-th one.
+    for (uint ci = li; ci < count; ci += DYN_TILE * DYN_TILE)
     {
-        int2 wFirst = WorldTexel(tile0, Origin.xy);
-        int2 wLast = WorldTexel(tile0 + DYN_TILE - 1, Origin.xy);
-        int2 lo = wLast >= wFirst ? wFirst : Origin.xy - DYN_N / 2;
-        int2 hi = wLast >= wFirst ? wLast : Origin.xy + DYN_N / 2 - 1;
-        float2 tMin = (float2)(lo - Origin.xy) * dx;
-        float2 tMax = (float2)(hi - Origin.xy + 1) * dx;
-        float4 c = Contacts[li * 2];
+        float4 c = Contacts[ci * 2];
         float reach = 2 * c.z;
         if (all(c.xy + reach >= tMin) && all(c.xy - reach <= tMax))
         {
             uint slot;
             InterlockedAdd(sCount, 1, slot);
-            sList[slot] = li;
+            sList[slot] = ci;
         }
     }
     GroupMemoryBarrierWithGroupSync();

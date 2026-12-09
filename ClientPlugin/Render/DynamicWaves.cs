@@ -45,7 +45,7 @@ public static class DynamicWaves
 {
     public const int Size = 256;                    // DYN_N in DynWavesCS.hlsl
     public const int Cascades = 3;                  // DYN_CASCADES in DynamicWaves.hlsli
-    public const int MaxContactsPerCascade = 128;   // DYN_MAX_CONTACTS
+    public const int MaxContactsPerCascade = 512;   // DYN_MAX_CONTACTS, per layer (was 128: a frigate lost 199, M8 fix)
     /// <summary>Float4s <see cref="WriteConstants"/> writes: DynParams, DynAxisX, DynAxisY, DynCascadeA[3], DynCascadeB[3].</summary>
     public const int ConstantVectors = 9;
     /// <summary>Above or below the mean sea by more than this (m), the simulation stops and is cleared.</summary>
@@ -105,7 +105,7 @@ public static class DynamicWaves
         public Vector4 Finer;
     }
 
-    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * 2 * 16; // 4240 bytes
+    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * 2 * 16; // 16528 bytes
 
     private static bool failed;
     private static bool active;

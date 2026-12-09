@@ -146,7 +146,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b8 | `WaterGlobals` (vertex and pixel shader): the `Globals` struct, the detail vectors, then 10 M8 vectors (`DynParams` .. `DynCascadeB[2]`, `FoamPast`); size `WaterRenderer.GlobalsSize` | `WriteGlobals` | all |
 | b9 | `WaterInstances`: per patch 7 `float4` (face axes with the corner's cube coordinates and grid step; then the frame's anchor, the same for every patch: sphere point, direction, noise cell and offset) | per draw | surface |
 | b10 | `WaterLights`: header + 32 × `WaterLightData` (160 bytes each) | `WaterLights.Bind` | surface, volume |
-| b11, t0, t1, u0 (compute stage) | M8: `DynSim` constants (4240 bytes), the state read, the inherited layer's state (display mode only), and the texture written by `DynWavesCS` | `DynamicWaves.Update`, unbound after each dispatch | dynamic waves |
+| b11, t0, t1, u0 (compute stage) | M8: `DynSim` constants (16 528 bytes: 512 contacts per layer), the state read, the inherited layer's state (display mode only), and the texture written by `DynWavesCS` | `DynamicWaves.Update`, unbound after each dispatch | dynamic waves |
 | t0–t4 | the G-buffer, for emissive | `DrawVolume`, only with the local-light split | volume |
 | t5–t7 | M8: dynamic-wave cascades 0–2 (height, slope, foam); nulls while the dynamic waves are off | `DynamicWaves.Bind` in `Begin` (vertex and pixel) and `DrawVolume` (pixel); `DynamicWaves.Unbind` | surface (vertex and pixel), volume |
 | t10 | skybox | `BindLighting` | all |
