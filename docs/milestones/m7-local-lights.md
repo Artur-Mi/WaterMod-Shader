@@ -14,7 +14,7 @@ Steps 1–6 are built. The user checked each of steps 1–5 in game before the n
 
 ## 16. Work plan
 
-Planned 2026-12-04. Written to be implemented step by step by an agent working at low effort: every step names its files, gives the code for the hard parts, and ends with a compile check, a commit and an in-game check by the user. Do the steps in order, and do not start a step before the user has reported on the previous one.
+Planned 2026-12-04. Every step names its files, gives the code for the hard parts, and ends with a compile check, a commit and an in-game check by the user. Do the steps in order, and do not start a step before the user has reported on the previous one.
 
 ### 16.1 What the player sees when M7 is done
 

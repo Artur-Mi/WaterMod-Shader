@@ -7,9 +7,7 @@ same way with lighter plans.
 
 - **The user** decides what to build, runs the game, does every in-game check and reports what they saw. Only the
   user can say something works in game.
-- **A planning session** (high effort) writes the milestone plan, works out the hard parts and checks them before
-  handing over.
-- **An implementing session** (often low effort) follows the plan literally, one step at a time.
+- **An agent session** writes the milestone plan and then builds it, one step at a time.
 
 An agent cannot run Space Engineers. It can build, run the offline shader compile, read logs the user points it to,
 and read the game's and the mod's code through the se-dev skills.
@@ -23,22 +21,15 @@ and read the game's and the mod's code through the se-dev skills.
    ([references.md](references.md)).
 3. Settle the design decisions and say why. Check [decisions.md](decisions.md) first so a rejected idea is not
    proposed again without new information.
-4. Write the steps: numbered, each naming its files and the exact place of each edit, with the code written out for
-   anything tricky (maths, game internals, buffer layouts). The implementer follows the text literally and is weak at
-   deriving maths or game API details on its own.
-5. Check before handing over:
-   - game internals the plan uses compile against the publicized assemblies (a throwaway probe build);
-   - shader code in the plan compiles: put it in place, run `python tools/compile_shaders.py`, then revert, or ship it
-     as a file the plan says is "already written and checked";
-   - maths checked numerically where it can be (M7 checked its cone clip and falloff integral against brute force).
-6. Commit the plan (`MN plan: ...`).
+4. Write the steps: numbered, each naming its files and what changes, small enough to check in game one at a time.
+   Keep it short: no pre-written code or probe builds; the code is written and compiled when the step is built.
+5. Commit the plan (`MN plan: ...`).
 
 ## 2. Implement, one step at a time
 
 For each step, in order:
 
-1. Make the step's changes, exactly as written. If the plan is wrong, stop and say so rather than improvising a
-   different design.
+1. Make the step's changes. If the plan turns out wrong, fix the plan text and say what changed and why.
 2. `python tools/compile_shaders.py`: every line says OK.
 3. `dotnet build WaterModShader.sln -c Release`: 0 errors.
 4. Commit: `MN step K: <what>`.

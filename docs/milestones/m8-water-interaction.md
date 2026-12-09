@@ -18,7 +18,7 @@ are in [m8-edits.md](m8-edits.md).
 
 ## Work plan
 
-Planned 2026-12-08. Written to be implemented step by step by an agent working at low effort: every edit is given
+Planned 2026-12-08. Every edit is given
 literally in [m8-edits.md](m8-edits.md), and every step ends with a compile check, a commit and an in-game check by the
 user. Do the steps in order, and do not start a step before the user has reported on the previous one.
 

@@ -2,10 +2,7 @@
 
 <!--
 Copy this file to docs/milestones/mN-<slug>.md and add a row for it to the table in PLAN.md.
-The plan is written in a high-effort session and implemented step by step, often by an agent working at low effort,
-which follows the text literally. So: name every file, give the anchor for every edit ("after the line ..."), write the
-code for the hard parts out in full, and check before handing over that it compiles (see docs/workflow.md).
-M7 (m7-local-lights.md) is the worked example of this shape.
+Keep it short: steps name their files and what changes; code is written when the step is built (see docs/workflow.md).
 -->
 
 Status: planned YYYY-MM-DD.
@@ -49,7 +46,6 @@ and on which date and game version.>
 
 Files:
 
-- Already written and checked during planning: ...
 - New: ...
 - Changed: ...
 
@@ -69,13 +65,13 @@ Every step ends the same way: `python tools/compile_shaders.py` (all OK), `dotne
 
 **Step 1: <name> (<what changes on screen, or "nothing visible changes">).**
 
-1. <file>: <exact change, with its anchor>.
+1. <file>: <what changes>.
 
 Check (user, in game): <what to look at, and what it should look like>.
 
 ### 7. Rules for the implementation
 
-1. <the things a literal implementer could get wrong: threads, allocation, unbinding, clamping, ...>
+1. <pitfalls to keep in mind: threads, allocation, unbinding, clamping, ...>
 
 ### 8. Verification
 
