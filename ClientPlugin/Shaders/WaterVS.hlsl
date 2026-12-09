@@ -59,11 +59,10 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     // patches gives a shared vertex the same bits in each (M7 fix).
     float3 pos = originRel + (dir - anchorDir) * radius + dir * height;
 
-    // M8: dynamic waves (wakes, splash rings) where the mesh is fine enough for them: a cascade moves the vertex fully up
-    // to a vertex spacing of 2 of its texels and not at all from 4. Finer detail stays in the pixel shader's normals.
+    // M8: dynamic waves (wakes, splash rings), averaged over the vertex spacing (DynamicHeightBox, M8 fix): long waves
+    // lift the mesh at any distance; detail finer than the mesh stays in the pixel shader's normals.
     float spacing = edge / cells;
-    float3 texel = 1 / float3(DynCascadeA[0].z, DynCascadeA[1].z, DynCascadeA[2].z);
-    pos += dir * DynamicHeightAt(pos, saturate(2 - spacing / (2 * texel)));
+    pos += dir * DynamicHeightBox(pos, spacing);
 
     WaterVertexOut o;
     o.Position = mul(float4(pos, 1), ViewProj);

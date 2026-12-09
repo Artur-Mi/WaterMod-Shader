@@ -396,4 +396,10 @@ water. The prototype suggests the compute passes cost well under these, but noth
 - 2026-12-09, M8 fix: 512 contacts per layer (b11 16 528 bytes; each tile thread tests every 256th contact).
   Offline, an 80 m hull at 20 m/s: 0.33 m at 50 m with 199 of 327 cells dropped, 0.70 m with all. The offline
   model gives 2.5 m (the height cap) at 25 m either way, so the missing wave in game is not explained yet.
-  In-game check pending.
+  Debug view DynamicWaves in game (user): a strong red crest ring round the dropped frigate, blue trough outside, so
+  the waves are simulated and the drawing loses them.
+- 2026-12-09, M8 fix: drawing. (1) The vertex shader switched a cascade off from a vertex spacing of 4 texels (the
+  1 m cascade beyond about 250 m), so a ship's waves lifted no geometry; now each cascade is averaged over a 3 x 3 box
+  as wide as the spacing (`DynamicHeightBox`). (2) The pixel shader added the waves' slope before the shore fade
+  (`calm`), which flattens normals where the water in front of a solid is thin, as round a hull; now after it.
+  Shader check OK; build 0 errors. In-game check pending.

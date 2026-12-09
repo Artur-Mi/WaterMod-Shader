@@ -448,9 +448,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
     // foam is drawn with the crest foam below.
     float dynFoam;
     float4 dyn = DynamicWavesAt(P, footprint, float3(1, 1, 1), dynFoam);
-    grad += dyn.yzw;
 
     grad *= calm;
+    // M8 fix: after the shore fade, which also flattened the waves next to a hull (the water in front of it is thin).
+    grad += dyn.yzw;
     float3 tangentGrad = grad - dot(grad, up) * up;
     float3 n = normalize(up - tangentGrad);
 

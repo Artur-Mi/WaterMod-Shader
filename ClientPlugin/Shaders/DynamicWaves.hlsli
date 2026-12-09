@@ -58,6 +58,35 @@ float4 DynamicWavesAt(float3 P, float footprint, float3 weight, out float foam)
     return result;
 }
 
+// Height of the dynamic waves for a mesh vertex 'spacing' metres from its neighbours (M8 fix): each cascade is averaged
+// over a 3 x 3 box as wide as the spacing, so waves much longer than the spacing lift the mesh fully and the ones the
+// mesh cannot carry are mostly filtered out (they stay in the pixel shader's normals). Before, a cascade was switched
+// off from a spacing of 4 texels, which removed a ship's waves from the geometry beyond about 250 m.
+float DynamicHeightBox(float3 P, float spacing)
+{
+    [branch] if (DynParams.x <= 0)
+        return 0;
+    float2 m = float2(dot(DynAxisX.xyz, P), dot(DynAxisY.xyz, P));
+    float h = 0;
+    [unroll] for (uint i = 0; i < DYN_CASCADES; i++)
+    {
+        float2 offset = m * DynCascadeA[i].z;
+        float2 local = DynCascadeB[i].xy + offset;
+        float fade = saturate((DynCascadeB[i].z - max(abs(local.x), abs(local.y))) * DynCascadeB[i].w);
+        [branch] if (fade > 0)
+        {
+            float2 uv = (DynCascadeA[i].xy + offset) / DynCascadeA[i].w;
+            float tap = spacing * DynCascadeA[i].z / (3 * DynCascadeA[i].w); // a third of the spacing, in uv
+            float sum = 0;
+            [unroll] for (int y = -1; y <= 1; y++)
+            [unroll] for (int x = -1; x <= 1; x++)
+                sum += DynSampleCascade(i, uv + float2(x, y) * tap).x;
+            h += sum / 9 * fade;
+        }
+    }
+    return h;
+}
+
 // Height of the dynamic waves alone (vertex shader, near-plane test).
 float DynamicHeightAt(float3 P, float3 weight)
 {
