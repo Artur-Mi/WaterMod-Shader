@@ -1,7 +1,8 @@
 # Water Mod Shader: plan
 
-Status (2026-12-05): M0–M7 built. M7 has a few cost checks left before it is closed. M8 (hardening and release) is
-next and is not planned step by step yet.
+Status (2026-12-08): M0–M7 built. M7 has a few cost checks left before it is closed. M8 (water interaction: wakes,
+splashes and foam) is planned step by step and is next; M9 (hardening and release) comes after it and is not planned
+yet.
 Targets: Space Engineers 1.210.014, the Water Mod (Steam Workshop 2200451495; the copy studied here is V3.22), a Pulsar
 client plugin.
 
@@ -41,7 +42,8 @@ progress log.
 | **M5** | Screen-space reflections, sub-surface glow, quality presets, GPU timing | Built 2026-12-04, cost measured in game; visuals not yet confirmed | [m5-reflections-presets.md](docs/milestones/m5-reflections-presets.md) |
 | **M6** | Underwater: surface from below, Snell's window, underwater volume pass | Built 2026-12-04, partly verified in game | [m6-underwater.md](docs/milestones/m6-underwater.md) |
 | **M7** | Ship, station and character lights on and under the water | Built 2026-12-04, each step checked in game; cost sweep (c) and the underwater glow cost still open | [m7-local-lights.md](docs/milestones/m7-local-lights.md) |
-| **M8** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission | Not started; not planned yet | [m8-release.md](docs/milestones/m8-release.md) |
+| **M8** | Water interaction: wakes and bow waves behind moving hulls, splash rings from things falling in or climbing out, explosions, all seen from below too; interaction foam and richer whitecaps | Planned 2026-12-08; not started | [m8-water-interaction.md](docs/milestones/m8-water-interaction.md), edits in [m8-edits.md](docs/milestones/m8-edits.md) |
+| **M9** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission | Not started; not planned yet | [m9-release.md](docs/milestones/m9-release.md) |
 
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).

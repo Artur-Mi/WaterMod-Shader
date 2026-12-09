@@ -2,7 +2,7 @@
 
 A Space Engineers 1 client plugin (Pulsar) that replaces how the [Water Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=2200451495) draws its sea. The mod draws flat billboard quads lit on the CPU; this plugin draws a real GPU water surface in the game's HDR pipeline, reusing the game's sun, shadows, image-based lighting and fog, with waves that match the mod's physics. The mod's splashes, bubbles and physics stay as they are.
 
-Current state: **M0–M7 built**: a lit, see-through, reflective sea with waves that match the mod's physics, foam and caustics, quality presets, a view from under the water, and ship, station and character lights on and under the water. Next is M8, hardening and release. MSAA, volumetric water and non-water textures (lava, cheese...) stay with the mod's own renderer. See [PLAN.md](PLAN.md) for the milestones and [docs/](docs/README.md) for the design and everything else.
+Current state: **M0–M7 built**: a lit, see-through, reflective sea with waves that match the mod's physics, foam and caustics, quality presets, a view from under the water, and ship, station and character lights on and under the water. Next is M8, water interaction (wakes, splash rings and foam), then M9, hardening and release. MSAA, volumetric water and non-water textures (lava, cheese...) stay with the mod's own renderer. See [PLAN.md](PLAN.md) for the milestones and [docs/](docs/README.md) for the design and everything else.
 
 ## Build
 

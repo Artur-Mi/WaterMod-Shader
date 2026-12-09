@@ -1,0 +1,239 @@
+// M8: dynamic waves (wakes, bow waves, splash rings, interaction foam). One cascade of a camera-following, world-anchored
+// height-field simulation per dispatch (docs/milestones/m8-water-interaction.md, D1-D4). Three modes, one per
+// permutation (ShaderSet, tools/compile_shaders.py):
+//   DYN_MODE_STEP     one time step: State (t0) -> StateOut (u0)
+//   DYN_MODE_DISPLAY  State (t0) -> Display (u0): interpolated height, its gradient and the foam, for the water shaders
+//   DYN_MODE_REMAP    State (t0) of the old frame -> StateOut (u0) of the new frame, after the anchor moved
+//
+// Storage: a DYN_N x DYN_N texture used as a torus. World texel w (integer, along the frame's map axes, x = texture
+// column, y = texture row) lives at storage texel w & DYN_MASK. The window of world texels in use is
+// [Origin - N/2, Origin + N/2); when the CPU moves Origin, storage texels whose world texel changed are read as 0.
+// State channels: x height (m), y height one step earlier (m), z foam density, w unused.
+// Written during planning and compile-checked with tools/compile_shaders.py (all three modes, cs_5_0).
+
+#define DYN_N 256
+#define DYN_MASK 255
+#define DYN_TILE 16
+#define DYN_P 6
+#define DYN_APRON (DYN_TILE + 2 * DYN_P)
+#define DYN_MAX_CONTACTS 128
+#define DYN_SPONGE 16.0
+
+cbuffer DynSim : register(b11)
+{
+    int4 Origin;        // xy window centre now (world texel), zw window centre at the previous step
+    float4 Step;        // x dt (s), y g * dt^2 / dx, z damping alpha * dt, w viscosity (per step)
+    float4 CascadeP;    // x dx (m), y 1 / dx, z foam decay per step exp(-dt / life), w foam diffusion per step
+    float4 FoamP;       // x breaking foam per second per unit of slope over the threshold, y slope threshold, z foam max, w max |height| (m)
+    float4 Misc;        // x display interpolation (0 = height one step earlier, 1 = height now), y contact count
+    float4 Remap0;      // remap: old world texel coordinate x = Remap0.x * (w.x + 0.5) + Remap0.y * (w.y + 0.5) + Remap0.z
+    float4 Remap1;      //        old world texel coordinate y, the same with Remap1
+    int4 RemapOrigin;   // xy the old window centre (world texel)
+    // Per contact, two float4: (x, y, r, s) with x, y in metres from the corner of world texel Origin.xy, r the radius
+    // (m), s the weight (0..1, how much of the object crosses the surface); (ax, ay, vz, foam): the horizontal push
+    // (WakeStrength x horizontal velocity, m/s^2 per unit of q), the vertical push (SplashStrength x w |w| / r, m/s^2)
+    // and the foam emitted per second at the centre.
+    float4 Contacts[DYN_MAX_CONTACTS * 2];
+};
+
+Texture2D<float4> State : register(t0);
+RWTexture2D<float4> Output : register(u0);
+
+// Fitted for this grid (planning, least squares): the convolution's symbol is |k| (deep water, w^2 = g |k|) within
+// +-7 % for wavelengths of 3 to 16 texels in every direction, never negative, and its weights sum to 0. Indexed by
+// [|dy|][|dx|]; offsets with dx^2 + dy^2 > 6.5^2 are 0.
+static const float Kernel[7][7] =
+{
+    { 2.20188608, -0.32157563, -0.00896664, -0.00698663, -0.00213194, 0.00640986, -0.01108802 },
+    { -0.32157563, -0.11659393, -0.00599865, 0.00037153, -0.01128449, -0.00243233, 0.00165993 },
+    { -0.00896664, -0.00599865, -0.00665087, -0.00291818, -0.00279690, 0.00758003, -0.01228562 },
+    { -0.00698663, 0.00037153, -0.00291818, -0.00250913, -0.00794662, -0.00041318, 0.00000000 },
+    { -0.00213194, -0.01128449, -0.00279690, -0.00794662, 0.01453591, -0.01099277, 0.00000000 },
+    { 0.00640986, -0.00243233, 0.00758003, -0.00041318, -0.01099277, 0.00000000, 0.00000000 },
+    { -0.01108802, 0.00165993, -0.01228562, 0.00000000, 0.00000000, 0.00000000, 0.00000000 },
+};
+
+// World texel held by storage texel s for a window centred on origin.
+int2 WorldTexel(int2 s, int2 origin)
+{
+    int2 base = origin - DYN_N / 2;
+    return base + ((s - base) & DYN_MASK);
+}
+
+// State at storage texel s (any integer, wrapped), as 0 when the texel was recycled by the last window move.
+float4 LoadState(int2 s)
+{
+    s &= DYN_MASK;
+    bool same = all(WorldTexel(s, Origin.xy) == WorldTexel(s, Origin.zw));
+    return same ? State.Load(int3(s, 0)) : 0;
+}
+
+// Texels from the window edge (0 on the outermost ring).
+float EdgeDistance(int2 w)
+{
+    int2 base = Origin.xy - DYN_N / 2;
+    int2 lo = w - base;
+    int2 hi = base + DYN_N - 1 - w;
+    return (float)min(min(lo.x, lo.y), min(hi.x, hi.y));
+}
+
+#if defined(DYN_MODE_STEP)
+
+groupshared float sH[DYN_APRON][DYN_APRON];
+groupshared uint sList[DYN_MAX_CONTACTS];
+groupshared uint sCount;
+
+[numthreads(DYN_TILE, DYN_TILE, 1)]
+void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+{
+    int2 tile0 = (int2)(group.xy * DYN_TILE);
+    uint li = local.y * DYN_TILE + local.x;
+
+    // Heights of the tile and an apron of DYN_P texels into shared memory.
+    for (uint k = li; k < DYN_APRON * DYN_APRON; k += DYN_TILE * DYN_TILE)
+    {
+        int2 o = int2(k % DYN_APRON, k / DYN_APRON);
+        sH[o.y][o.x] = LoadState(tile0 + o - DYN_P).x;
+    }
+    if (li == 0)
+        sCount = 0;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Contacts that can reach this tile (conservative: a tile that holds the window's seam tests the whole window).
+    float dx = CascadeP.x;
+    uint count = (uint)Misc.y;
+    if (li < count)
+    {
+        int2 wFirst = WorldTexel(tile0, Origin.xy);
+        int2 wLast = WorldTexel(tile0 + DYN_TILE - 1, Origin.xy);
+        int2 lo = wLast >= wFirst ? wFirst : Origin.xy - DYN_N / 2;
+        int2 hi = wLast >= wFirst ? wLast : Origin.xy + DYN_N / 2 - 1;
+        float2 tMin = (float2)(lo - Origin.xy) * dx;
+        float2 tMax = (float2)(hi - Origin.xy + 1) * dx;
+        float4 c = Contacts[li * 2];
+        float reach = 2 * c.z;
+        if (all(c.xy + reach >= tMin) && all(c.xy - reach <= tMax))
+        {
+            uint slot;
+            InterlockedAdd(sCount, 1, slot);
+            sList[slot] = li;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    int2 s = tile0 + (int2)local.xy;
+    int2 w = WorldTexel(s, Origin.xy);
+    uint2 c0 = local.xy + DYN_P;
+
+    // Vertical derivative of the height (deep-water operator), in texel units.
+    float conv = 0;
+    [unroll] for (int dy = -DYN_P; dy <= DYN_P; dy++)
+    [unroll] for (int dxk = -DYN_P; dxk <= DYN_P; dxk++)
+    {
+        if (dy * dy + dxk * dxk <= 42)
+            conv += Kernel[abs(dy)][abs(dxk)] * sH[c0.y + dy][c0.x + dxk];
+    }
+
+    float h = sH[c0.y][c0.x];
+    float4 here = LoadState(s);
+    float hp = here.y;
+    float foam = here.z;
+
+    // Pushes of the contacts: a dipole for horizontal motion (water piles up ahead, drops behind), a ring-balanced
+    // bump for vertical motion relative to the surface (zero net volume), and the foam they churn up.
+    float2 xm = ((float2)(w - Origin.xy) + 0.5) * dx;
+    float accel = 0;
+    float emit = 0;
+    uint n = sCount;
+    for (uint i = 0; i < n; i++)
+    {
+        uint ci = sList[i];
+        float4 pr = Contacts[ci * 2];
+        float4 push = Contacts[ci * 2 + 1];
+        float2 q = (xm - pr.xy) / pr.z;
+        float rho2 = dot(q, q);
+        if (rho2 < 4)
+        {
+            float g = exp(-2 * rho2) * pr.w;
+            accel += (dot(push.xy, q) + push.z * (1 - 2 * rho2)) * g;
+            emit += push.w * g;
+        }
+    }
+
+    // Viscosity on the vertical velocity: only the shortest waves on the grid feel it.
+    float vC = h - hp;
+    float vN = sH[c0.y + 1][c0.x] - LoadState(s + int2(0, 1)).y;
+    float vS = sH[c0.y - 1][c0.x] - LoadState(s + int2(0, -1)).y;
+    float vE = sH[c0.y][c0.x + 1] - LoadState(s + int2(1, 0)).y;
+    float vW = sH[c0.y][c0.x - 1] - LoadState(s + int2(-1, 0)).y;
+    float lapV = vN + vS + vE + vW - 4 * vC;
+
+    float dt = Step.x;
+    float hn = (h * (2 - Step.z) - hp - Step.y * conv + accel * dt * dt + Step.w * lapV) / (1 + Step.z);
+    hn = clamp(hn, -FoamP.w, FoamP.w);
+
+    // Sponge: the last DYN_SPONGE texels damp everything away before it can wrap round the torus.
+    float edge = EdgeDistance(w);
+    float keep = edge <= 0 ? 0 : 1 - 0.08 * pow(saturate((DYN_SPONGE - edge) / DYN_SPONGE), 2);
+
+    // Foam: spreads a little, fades, is churned up by the contacts and by steep (breaking) slopes.
+    float fN = LoadState(s + int2(0, 1)).z;
+    float fS = LoadState(s + int2(0, -1)).z;
+    float fE = LoadState(s + int2(1, 0)).z;
+    float fW = LoadState(s + int2(-1, 0)).z;
+    float2 slope2 = float2(sH[c0.y][c0.x + 1] - sH[c0.y][c0.x - 1], sH[c0.y + 1][c0.x] - sH[c0.y - 1][c0.x]) * (0.5 * CascadeP.y);
+    float breaking = max(length(slope2) - FoamP.y, 0) * FoamP.x;
+    float fn = (foam + CascadeP.w * (fN + fS + fE + fW - 4 * foam)) * CascadeP.z + (emit + breaking) * dt;
+    fn = clamp(fn, 0, FoamP.z);
+
+    Output[s] = float4(hn * keep, h * keep, fn * keep, 0);
+}
+
+#elif defined(DYN_MODE_DISPLAY)
+
+// Height interpolated between the last two steps (smooth at frame rates above the 60 Hz step), its gradient along the
+// map axes (per metre), and the foam. The window did not move since the last step, so nothing here was recycled.
+float InterpolatedHeight(int2 s)
+{
+    float4 v = State.Load(int3(s & DYN_MASK, 0));
+    return lerp(v.y, v.x, Misc.x);
+}
+
+[numthreads(DYN_TILE, DYN_TILE, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 s = (int2)id.xy;
+    float h = InterpolatedHeight(s);
+    float hE = InterpolatedHeight(s + int2(1, 0));
+    float hW = InterpolatedHeight(s + int2(-1, 0));
+    float hN = InterpolatedHeight(s + int2(0, 1));
+    float hS = InterpolatedHeight(s + int2(0, -1));
+    float foam = State.Load(int3(s, 0)).z;
+    Output[s] = float4(h, (hE - hW) * (0.5 * CascadeP.y), (hN - hS) * (0.5 * CascadeP.y), foam);
+}
+
+#elif defined(DYN_MODE_REMAP)
+
+// Old state at old world texel t (integer); 0 outside the old window.
+float4 LoadOld(int2 t)
+{
+    int2 base = RemapOrigin.xy - DYN_N / 2;
+    bool inside = all(t >= base) && all(t < base + DYN_N);
+    return inside ? State.Load(int3(t & DYN_MASK, 0)) : 0;
+}
+
+[numthreads(DYN_TILE, DYN_TILE, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 s = (int2)id.xy;
+    float2 wc = (float2)WorldTexel(s, Origin.xy) + 0.5;
+    float2 t = float2(dot(Remap0.xy, wc) + Remap0.z, dot(Remap1.xy, wc) + Remap1.z) - 0.5;
+    int2 t0 = (int2)floor(t);
+    float2 f = t - (float2)t0;
+    float4 v = lerp(lerp(LoadOld(t0), LoadOld(t0 + int2(1, 0)), f.x),
+                    lerp(LoadOld(t0 + int2(0, 1)), LoadOld(t0 + int2(1, 1)), f.x), f.y);
+    float edge = EdgeDistance(WorldTexel(s, Origin.xy));
+    Output[s] = edge <= 0 ? 0 : float4(v.xyz, 0);
+}
+
+#endif

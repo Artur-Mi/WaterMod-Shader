@@ -36,6 +36,10 @@ Terms used in the code and the docs.
 | **Meniscus** | The thin dark line where the waterline crosses the camera's near plane |
 | **Caustics** | Moving light patterns on the seabed made by the waves focusing sunlight |
 | **Shore foam, crest foam** | Foam where the water is shallow at the shore, and on steep wave crests |
+| **Dynamic waves** | The waves objects make (M8): wakes, bow waves, splash rings, simulated on the GPU around the camera |
+| **Cascade** | One of the three grids of the dynamic waves (0.25, 1 and 4 m texels), each on its own torus window |
+| **Contact** | A piece of an object where it crosses the sea surface (`WaterContact`, M8): what pushes the dynamic waves |
+| **Rich foam** | `FoamStyle` Rich (M8): bubbly, lingering whitecaps, also seen from below; Classic is the M3 crest foam |
 | **Sub-surface glow** | Sunlight through backlit wave crests (`Glow` setting, M5); not the local-light glow |
 | **Quality preset** | Low, Medium, High, Ultra: drives the costly settings; changing one of them by hand gives Custom |
 | **Cost sweep** | `CostSweep`: timed steps through presets and features, logged, without changing settings |

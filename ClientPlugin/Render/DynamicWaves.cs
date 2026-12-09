@@ -1,0 +1,484 @@
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using ClientPlugin.Bridge;
+using SharpDX.DXGI;
+using SharpDX.Mathematics.Interop;
+using VRage.Render11.Common;
+using VRage.Render11.RenderContext;
+using VRage.Render11.Resources;
+using VRageMath;
+using VRageRender;
+
+namespace ClientPlugin.Render;
+
+/// <summary>The settings <see cref="DynamicWaves"/> uses each frame (M8), read from the config by the caller.</summary>
+public struct DynamicWavesSettings
+{
+    public float WakeStrength;
+    public float SplashStrength;
+    public float InteractionFoam;
+    public float FoamLife;
+}
+
+/// <summary>
+/// M8: dynamic waves (wakes, bow waves, splash rings, interaction foam), docs/milestones/m8-water-interaction.md.
+/// Three camera-following, world-anchored height-field cascades (0.25, 1 and 4 m texels, 256 x 256 each) are stepped on
+/// the GPU by Shaders/DynWavesCS.hlsl at a fixed 60 Hz, pushed by the contacts <see cref="WaterContacts"/> publishes.
+/// The water shaders read the display textures at t5-t7 (Shaders/DynamicWaves.hlsli) with the constants from
+/// <see cref="WriteConstants"/>.
+///
+/// The map: a gnomonic projection of the sea sphere onto the plane tangent at an anchor point, in metres. The anchor is
+/// the camera's foot point when the simulation starts, and moves there again (with a remap of the cascades) when the
+/// foot point gets more than <see cref="AnchorReach"/> from it. Each cascade's window is centred on whole texels near the
+/// foot point and moves in whole texels, on a torus, so nothing is resampled while the camera moves.
+///
+/// Render thread only, no allocation per frame. The first error switches only this feature off for the session.
+/// Written during planning and compile-checked against the game's assemblies.
+/// </summary>
+public static class DynamicWaves
+{
+    public const int Size = 256;                    // DYN_N in DynWavesCS.hlsl
+    public const int Cascades = 3;                  // DYN_CASCADES in DynamicWaves.hlsli
+    public const int MaxContactsPerCascade = 128;   // DYN_MAX_CONTACTS
+    /// <summary>Float4s <see cref="WriteConstants"/> writes: DynParams, DynAxisX, DynAxisY, DynCascadeA[3], DynCascadeB[3].</summary>
+    public const int ConstantVectors = 9;
+    /// <summary>Above or below the mean sea by more than this (m), the simulation stops and is cleared.</summary>
+    public const double MaxCameraHeight = 1500;
+
+    public static readonly double[] TexelSize = { 0.25, 1.0, 4.0 };
+    private static readonly float[] Damping = { 0.3f, 0.15f, 0.06f }; // 1/s: short waves die sooner
+    private const double StepSeconds = 1.0 / 60.0;
+    private const int MaxStepsPerFrame = 4;
+    private const int RecentreTexels = 8;
+    private const float FadeEnd = 104f;     // texels from the window centre where a cascade is gone (the sponge starts at 112)
+    private const float FadeWidth = 24f;
+    private const float MaxHeight = 2.5f;   // m
+    private const double AnchorReach = 2000; // m of map distance before the frame is re-anchored
+    private const float FoamDiffusion = 0.3f; // m^2/s
+    private const float BreakingFoam = 0.5f, BreakingSlope = 0.3f, FoamMax = 4f;
+    private const float Viscosity = 0.001f;
+    // Pushes before WakeStrength and SplashStrength (tuned offline with tools/dynwaves, M8 D5): a 20 m boat at 10 m/s
+    // makes a ~0.4 m wake; a character falling in at 6 m/s a ~0.3 m crater and ~0.2 m rings. Keep tools/dynwaves/sim.py
+    // in step when changing them.
+    private const float HorizontalPush = 1.0f, VerticalPush = 0.7f;
+    private const float MaxHorizontalSpeed = 30f, MaxVerticalSpeed = 20f;
+    private const int SimSlot = 11;          // b11, cbuffer DynSim
+    private const int FirstDisplaySlot = 5;  // t5-t7
+
+    /// <summary>Set by ShaderSet: DynWavesCS.hlsl compiled with DYN_MODE_STEP, DYN_MODE_DISPLAY and DYN_MODE_REMAP.</summary>
+    public static readonly MyComputeShaders.Id[] Shaders = { MyComputeShaders.Id.NULL, MyComputeShaders.Id.NULL, MyComputeShaders.Id.NULL };
+    private const int ModeStep = 0, ModeDisplay = 1, ModeRemap = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Int4
+    {
+        public int X, Y, Z, W;
+        public Int4(int x, int y, int z, int w) { X = x; Y = y; Z = z; W = w; }
+    }
+
+    // Matches cbuffer DynSim in DynWavesCS.hlsl field for field (8 float4), followed by the contacts.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SimHeader
+    {
+        public Int4 Origin;
+        public Vector4 Step;
+        public Vector4 CascadeP;
+        public Vector4 FoamP;
+        public Vector4 Misc;
+        public Vector4 Remap0;
+        public Vector4 Remap1;
+        public Int4 RemapOrigin;
+    }
+
+    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * 2 * 16; // 4224 bytes
+
+    private static bool failed;
+    private static bool active;
+    /// <summary>True when the display textures hold this frame's waves (the shaders sample them).</summary>
+    public static bool ActiveThisFrame { get; private set; }
+    public static bool Failed => failed;
+
+    private static readonly IUavTexture[] stateA = new IUavTexture[Cascades];
+    private static readonly IUavTexture[] stateB = new IUavTexture[Cascades];
+    private static readonly IUavTexture[] display = new IUavTexture[Cascades];
+    private static readonly int[] latest = new int[Cascades]; // 0: stateA holds the latest step, 1: stateB
+    private static SharpDX.Direct3D11.Resource deviceMarker;
+
+    private static long planetId;
+    private static Vector3D center;
+    private static double radius;
+    private static Vector3D anchor, axisE, axisN;
+    private static readonly Vector2I[] origin = new Vector2I[Cascades];
+    private static readonly Vector2I[] prevOrigin = new Vector2I[Cascades];
+    private static readonly Vector2D[] footTexel = new Vector2D[Cascades];
+    private static Vector3 axisX, axisY; // map metres per metre of world offset at the camera's foot point
+    private static double accumulator;
+    private static long lastStamp;
+    private static float displayAlpha;
+    private static long lastContactLog;
+
+    private static readonly Vector4[][] contacts =
+    {
+        new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2],
+    };
+    private static readonly int[] contactCount = new int[Cascades];
+
+    /// <summary>
+    /// Render thread, once per frame before the surface pass, inside its GPU timing bracket. water: the handled sea the
+    /// camera is nearest to; null or enabled false stops the simulation (the textures are kept).
+    /// </summary>
+    public static void Update(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, bool enabled, ref DynamicWavesSettings settings)
+    {
+        ActiveThisFrame = false;
+        if (failed)
+            return;
+        try
+        {
+            UpdateInternal(rc, water, cameraPos, enabled, ref settings);
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            active = false;
+            ActiveThisFrame = false;
+            try { UnbindCompute(rc); } catch { }
+            Log.Error(e, "Dynamic waves failed; switched off for this session (the sea stays)");
+        }
+    }
+
+    private static void UpdateInternal(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, bool enabled, ref DynamicWavesSettings settings)
+    {
+        if (!enabled || water == null)
+        {
+            active = false;
+            return;
+        }
+        for (int i = 0; i < Shaders.Length; i++)
+        {
+            if (Shaders[i] == MyComputeShaders.Id.NULL || (SharpDX.Direct3D11.ComputeShader)Shaders[i] == null)
+            {
+                failed = true;
+                Log.Warn("Dynamic waves: the compute shaders did not compile; dynamic waves are off for this session");
+                return;
+            }
+        }
+
+        Vector3D rel = cameraPos - water.Center;
+        double dist = rel.Length();
+        if (dist < 1 || Math.Abs(dist - water.Radius) > MaxCameraHeight)
+        {
+            active = false;
+            return;
+        }
+        Vector3D footDir = rel / dist;
+
+        EnsureTextures();
+        if (!active || water.PlanetId != planetId || stateA[0].Resource != deviceMarker)
+            Activate(rc, water, footDir);
+
+        Vector2D footMap = Map(footDir);
+        if (footMap.Length() > AnchorReach)
+        {
+            Reanchor(rc, footDir);
+            footMap = Map(footDir);
+        }
+        MapAxes(footDir, out axisX, out axisY);
+
+        // Fixed 60 Hz steps on the simulation clock: they follow the simulation speed and stop on pause.
+        long now = Stopwatch.GetTimestamp();
+        double dt = lastStamp == 0 ? 0 : (now - lastStamp) / (double)Stopwatch.Frequency;
+        lastStamp = now;
+        accumulator += Math.Min(Math.Max(dt, 0), 0.1) * water.TicksPerSecond / 60.0;
+        int steps = Math.Min((int)Math.Floor(accumulator / StepSeconds), MaxStepsPerFrame);
+        accumulator = Math.Min(accumulator - steps * StepSeconds, StepSeconds * 0.999);
+        displayAlpha = (float)(accumulator / StepSeconds);
+
+        for (int c = 0; c < Cascades; c++)
+        {
+            footTexel[c] = footMap / TexelSize[c];
+            prevOrigin[c] = origin[c];
+            if (steps > 0 && (Math.Abs(footTexel[c].X - origin[c].X) > RecentreTexels || Math.Abs(footTexel[c].Y - origin[c].Y) > RecentreTexels))
+                origin[c] = new Vector2I((int)Math.Round(footTexel[c].X), (int)Math.Round(footTexel[c].Y));
+        }
+
+        BuildContacts(WaterContacts.Current, now, ref settings);
+
+        for (int c = 0; c < Cascades; c++)
+        {
+            for (int k = 0; k < steps; k++)
+                Dispatch(rc, c, ModeStep, k == 0 ? prevOrigin[c] : origin[c], ref settings);
+            prevOrigin[c] = origin[c];
+            Dispatch(rc, c, ModeDisplay, origin[c], ref settings);
+        }
+        UnbindCompute(rc);
+        ActiveThisFrame = true;
+    }
+
+    private static void EnsureTextures()
+    {
+        if (stateA[0] != null)
+            return;
+        for (int c = 0; c < Cascades; c++)
+        {
+            stateA[c] = MyManagers.RwTextures.CreateUav("WaterDynState" + c + "A", Size, Size, Format.R32G32B32A32_Float);
+            stateB[c] = MyManagers.RwTextures.CreateUav("WaterDynState" + c + "B", Size, Size, Format.R32G32B32A32_Float);
+            display[c] = MyManagers.RwTextures.CreateUav("WaterDynDisplay" + c, Size, Size, Format.R16G16B16A16_Float);
+        }
+    }
+
+    /// <summary>Starts clean, anchored at the camera's foot point (a new sea, a device reset, or after a pause in use).</summary>
+    private static void Activate(MyRenderContext rc, WaterSnapshot water, Vector3D footDir)
+    {
+        planetId = water.PlanetId;
+        center = water.Center;
+        radius = water.Radius;
+        anchor = footDir;
+        BuildAxes(anchor, out axisE, out axisN);
+        var zero = default(RawColor4);
+        for (int c = 0; c < Cascades; c++)
+        {
+            rc.ClearRtv(stateA[c], zero);
+            rc.ClearRtv(stateB[c], zero);
+            rc.ClearRtv(display[c], zero);
+            latest[c] = 0;
+            origin[c] = prevOrigin[c] = Vector2I.Zero;
+        }
+        accumulator = 0;
+        lastStamp = 0;
+        deviceMarker = stateA[0].Resource;
+        active = true;
+        Log.Info($"Dynamic waves: started on planet {planetId}");
+    }
+
+    /// <summary>An east/north pair of tangent axes at anchor a.</summary>
+    private static void BuildAxes(Vector3D a, out Vector3D e, out Vector3D n)
+    {
+        Vector3D helper = Math.Abs(a.Y) < 0.9 ? new Vector3D(0, 1, 0) : new Vector3D(1, 0, 0);
+        e = Vector3D.Normalize(Vector3D.Cross(helper, a));
+        n = Vector3D.Cross(a, e);
+    }
+
+    /// <summary>Gnomonic map of a unit direction from the planet centre, in metres on the plane tangent at the anchor.</summary>
+    private static Vector2D Map(Vector3D dir) => MapWith(anchor, axisE, axisN, dir);
+
+    private static Vector2D MapWith(Vector3D a, Vector3D e, Vector3D n, Vector3D dir)
+    {
+        double da = Vector3D.Dot(dir, a);
+        return new Vector2D(radius * Vector3D.Dot(dir, e) / da, radius * Vector3D.Dot(dir, n) / da);
+    }
+
+    /// <summary>The direction at map point (x, y) of the current frame.</summary>
+    private static Vector3D Unmap(double x, double y) => Vector3D.Normalize(anchor + axisE * (x / radius) + axisN * (y / radius));
+
+    /// <summary>
+    /// Derivative of the map at the foot point, per metre of world offset: x(p) = R (d.E)/(d.A) with d = (p - C)/|p - C|
+    /// gives dx/dp = (I - d d^T)(E (d.A) - A (d.E)) / (d.A)^2 at |p - C| = R (the sea's surface). Radial offsets map to 0.
+    /// </summary>
+    private static void MapAxes(Vector3D d, out Vector3 x, out Vector3 y)
+    {
+        double da = Vector3D.Dot(d, anchor);
+        Vector3D ex = (axisE * da - anchor * Vector3D.Dot(d, axisE)) / (da * da);
+        Vector3D ey = (axisN * da - anchor * Vector3D.Dot(d, axisN)) / (da * da);
+        ex -= d * Vector3D.Dot(d, ex);
+        ey -= d * Vector3D.Dot(d, ey);
+        x = (Vector3)ex;
+        y = (Vector3)ey;
+    }
+
+    /// <summary>
+    /// Moves the anchor to the foot point and carries every cascade over: each new world texel takes the old state at the
+    /// same place (bilinear), through the old map of the new map, linear over the window (finite differences, h = 10 m).
+    /// </summary>
+    private static void Reanchor(MyRenderContext rc, Vector3D footDir)
+    {
+        Vector3D oldA = anchor, oldE = axisE, oldN = axisN;
+        anchor = footDir;
+        BuildAxes(anchor, out axisE, out axisN);
+        const double h = 10;
+        Vector2D o0 = MapWith(oldA, oldE, oldN, Unmap(0, 0));
+        Vector2D ox = (MapWith(oldA, oldE, oldN, Unmap(h, 0)) - MapWith(oldA, oldE, oldN, Unmap(-h, 0))) / (2 * h);
+        Vector2D oy = (MapWith(oldA, oldE, oldN, Unmap(0, h)) - MapWith(oldA, oldE, oldN, Unmap(0, -h))) / (2 * h);
+        var none = new DynamicWavesSettings();
+        for (int c = 0; c < Cascades; c++)
+        {
+            double dx = TexelSize[c];
+            remap0 = new Vector4((float)ox.X, (float)oy.X, (float)(o0.X / dx), 0f);
+            remap1 = new Vector4((float)ox.Y, (float)oy.Y, (float)(o0.Y / dx), 0f);
+            remapOrigin = origin[c];
+            origin[c] = prevOrigin[c] = Vector2I.Zero; // the foot point is the new anchor
+            Dispatch(rc, c, ModeRemap, origin[c], ref none);
+        }
+        UnbindCompute(rc);
+        Log.Info("Dynamic waves: re-anchored at the camera");
+    }
+
+    private static Vector4 remap0, remap1;
+    private static Vector2I remapOrigin;
+
+    /// <summary>
+    /// Routes each contact to the cascade that fits its size (radius below 1.5 m: 0.25 m texels; below 6 m: 1 m; else
+    /// 4 m), or to the next coarser one where it leaves that cascade's window (blended over the fade band). Positions are
+    /// moved on by their velocity to this frame's time (at most 50 ms).
+    /// </summary>
+    private static void BuildContacts(ContactFrame frame, long now, ref DynamicWavesSettings settings)
+    {
+        for (int c = 0; c < Cascades; c++)
+            contactCount[c] = 0;
+        if (frame == null || frame.Count == 0 || frame.PlanetId != planetId)
+            return;
+        double age = MathHelper.Clamp((now - frame.Timestamp) / (double)Stopwatch.Frequency, 0.0, 0.05);
+        int dropped = 0;
+        for (int i = 0; i < frame.Count; i++)
+        {
+            WaterContact k = frame.Contacts[i];
+            Vector3D d = k.Position + (Vector3D)k.Velocity * age - center;
+            double len = d.Length();
+            if (len < 1)
+                continue;
+            d /= len;
+            if (Vector3D.Dot(d, anchor) < 0.5)
+                continue;
+            Vector2D m = Map(d);
+
+            Vector2 u = new Vector2(Vector3.Dot(axisX, k.Velocity), Vector3.Dot(axisY, k.Velocity));
+            float speed = u.Length();
+            if (speed > MaxHorizontalSpeed)
+                u *= MaxHorizontalSpeed / speed;
+            float w = MathHelper.Clamp(k.VerticalRel, -MaxVerticalSpeed, MaxVerticalSpeed);
+
+            int first = k.Radius < 1.5f ? 0 : k.Radius < 6f ? 1 : 2;
+            float remaining = 1f;
+            for (int c = first; c < Cascades && remaining > 0.01f; c++)
+            {
+                double lx = m.X / TexelSize[c] - origin[c].X;
+                double ly = m.Y / TexelSize[c] - origin[c].Y;
+                double edge = Math.Max(Math.Abs(lx), Math.Abs(ly));
+                float fade = c == Cascades - 1 ? (edge < Size / 2 ? 1f : 0f) : (float)MathHelper.Clamp((FadeEnd - edge) / FadeWidth, 0.0, 1.0);
+                float weight = remaining * fade;
+                remaining -= c == Cascades - 1 ? remaining : weight;
+                if (weight <= 0.01f)
+                    continue;
+                if (contactCount[c] >= MaxContactsPerCascade)
+                {
+                    dropped++;
+                    continue;
+                }
+                float r = Math.Max(k.Radius, (float)(2.5 * TexelSize[c]));
+                int n = contactCount[c]++;
+                var list = contacts[c];
+                list[n * 2] = new Vector4((float)(m.X - origin[c].X * TexelSize[c]), (float)(m.Y - origin[c].Y * TexelSize[c]), r, k.Submerged * weight);
+                list[n * 2 + 1] = new Vector4(u.X * HorizontalPush * settings.WakeStrength, u.Y * HorizontalPush * settings.WakeStrength,
+                    VerticalPush * settings.SplashStrength * w * Math.Abs(w) / r, k.Foam * settings.InteractionFoam);
+            }
+        }
+        if (dropped > 0 && now - lastContactLog > Stopwatch.Frequency * 10)
+        {
+            lastContactLog = now;
+            Log.Warn($"Dynamic waves: {dropped} contacts over the limit of {MaxContactsPerCascade} per cascade were left out");
+        }
+    }
+
+    private static void Dispatch(MyRenderContext rc, int c, int mode, Vector2I previous, ref DynamicWavesSettings settings)
+    {
+        double dx = TexelSize[c];
+        float life = Math.Max(settings.FoamLife, 1f);
+        var header = new SimHeader
+        {
+            Origin = new Int4(origin[c].X, origin[c].Y, previous.X, previous.Y),
+            Step = new Vector4((float)StepSeconds, (float)(9.81 * StepSeconds * StepSeconds / dx), (float)(Damping[c] * StepSeconds), Viscosity),
+            CascadeP = new Vector4((float)dx, (float)(1 / dx), (float)Math.Exp(-StepSeconds / life),
+                (float)Math.Min(FoamDiffusion * StepSeconds / (dx * dx), 0.2)),
+            FoamP = new Vector4(BreakingFoam * settings.InteractionFoam, BreakingSlope, FoamMax, MaxHeight),
+            Misc = new Vector4(displayAlpha, mode == ModeStep ? contactCount[c] : 0, 0f, 0f),
+            Remap0 = remap0,
+            Remap1 = remap1,
+            RemapOrigin = new Int4(remapOrigin.X, remapOrigin.Y, 0, 0),
+        };
+        IConstantBuffer cb = rc.GetObjectCB(SimCbSize);
+        var mapping = MyMapping.MapDiscard(rc, cb);
+        mapping.WriteAndPosition(ref header);
+        mapping.WriteAndPosition(contacts[c], MaxContactsPerCascade * 2, 0);
+        mapping.Unmap();
+
+        IUavTexture source = latest[c] == 0 ? stateA[c] : stateB[c];
+        IUavTexture target = mode == ModeDisplay ? display[c] : (latest[c] == 0 ? stateB[c] : stateA[c]);
+        rc.ComputeShader.SetUav(0, null);
+        rc.ComputeShader.SetSrv(0, source);
+        rc.ComputeShader.SetUav(0, target);
+        rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, cb.Buffer);
+        rc.ComputeShader.Set(Shaders[mode]);
+        rc.Dispatch(Size / 16, Size / 16, 1);
+        if (mode != ModeDisplay)
+            latest[c] ^= 1;
+    }
+
+    private static void UnbindCompute(MyRenderContext rc)
+    {
+        rc.ComputeShader.Set(null);
+        rc.ComputeShader.SetUav(0, null);
+        rc.ComputeShader.SetSrv(0, null);
+        rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, null);
+    }
+
+    /// <summary>
+    /// The M8 constants of WaterGlobals (b8), from DynParams to DynCascadeB[2], at dst[offset..offset + 9). Written every
+    /// frame, also when the waves are off (then DynParams.x is 0 and nothing is sampled). richFoam: FoamStyle Rich.
+    /// </summary>
+    public static void WriteConstants(Vector4[] dst, int offset, bool richFoam)
+    {
+        bool on = ActiveThisFrame;
+        dst[offset] = new Vector4(on ? 1f : 0f, 1f, richFoam ? 1f : 0f, 0f);
+        dst[offset + 1] = new Vector4(on ? axisX : Vector3.Zero, 0f);
+        dst[offset + 2] = new Vector4(on ? axisY : Vector3.Zero, 0f);
+        for (int c = 0; c < Cascades; c++)
+        {
+            float perMetre = (float)(1 / TexelSize[c]);
+            if (on)
+            {
+                Vector2D f = footTexel[c];
+                Vector2I o = origin[c];
+                double sx = ((o.X % Size) + Size) % Size + (f.X - o.X);
+                double sy = ((o.Y % Size) + Size) % Size + (f.Y - o.Y);
+                dst[offset + 3 + c] = new Vector4((float)sx, (float)sy, perMetre, Size);
+                dst[offset + 6 + c] = new Vector4((float)(f.X - o.X), (float)(f.Y - o.Y), FadeEnd, 1f / FadeWidth);
+            }
+            else
+            {
+                dst[offset + 3 + c] = new Vector4(0f, 0f, perMetre, Size);
+                dst[offset + 6 + c] = new Vector4(0f, 0f, -1f, 1f);
+            }
+        }
+    }
+
+    /// <summary>Binds the display textures for the water shaders (t5-t7); vertexStage also for the vertex shader, with s3.</summary>
+    public static void Bind(MyRenderContext rc, bool vertexStage)
+    {
+        bool on = ActiveThisFrame;
+        for (int c = 0; c < Cascades; c++)
+        {
+            rc.PixelShader.SetSrv(FirstDisplaySlot + c, on ? display[c] : null);
+            if (vertexStage)
+                rc.VertexShader.SetSrv(FirstDisplaySlot + c, on ? display[c] : null);
+        }
+        if (vertexStage)
+            rc.VertexShader.SetSampler(3, MySamplerStateManager.Texture);
+    }
+
+    public static void Unbind(MyRenderContext rc)
+    {
+        for (int c = 0; c < Cascades; c++)
+        {
+            rc.PixelShader.SetSrv(FirstDisplaySlot + c, null);
+            rc.VertexShader.SetSrv(FirstDisplaySlot + c, null);
+        }
+    }
+
+    /// <summary>A new session gets a fresh start (the textures stay).</summary>
+    public static void ResetForSession()
+    {
+        failed = false;
+        active = false;
+        ActiveThisFrame = false;
+    }
+}

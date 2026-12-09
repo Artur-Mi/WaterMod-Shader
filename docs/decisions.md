@@ -15,7 +15,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2 | **Visual-only small waves** on top of the physics swell, with capped amplitude | Detail the physics doesn't need; capped so ships still sit visibly on the surface the physics uses |
 | 3 | **Realistic PBR look**, with the mod's per-planet colours as the default and overrides in the settings | Worlds keep their configured look |
 | 4 | **Stand alone**; detect Anomaly later for motion vectors | No dependency for players who don't use it |
-| 5 | **Name and repository**: working name WaterModShader, public repo `Artur-Mi/WaterMod-Shader` on GitHub | PluginHub builds from a public GitHub repo. The final name and the manifest's `RepoId`/`Author` are still open for M8 |
+| 5 | **Name and repository**: working name WaterModShader, public repo `Artur-Mi/WaterMod-Shader` on GitHub | PluginHub builds from a public GitHub repo. The final name and the manifest's `RepoId`/`Author` are still open for M9 (release) |
 
 ## Design
 
@@ -27,7 +27,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | Port the mod's wave noise exactly, with an integer lattice split done in double on the CPU | Float noise input loses precision as the timer and planet grow; the split keeps parity under 1 mm | [design 5.4](design.md#54-waves-that-match-the-physics), [M2](milestones/m2-waves.md) |
 | Hide the mod's sea by patching its `Draw` by name per session; billboard filter only as a fallback | Saves the mod's CPU work; splashes and bubbles stay | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
 | Fail closed: first error → renderer off for the session, sea back to the mod | The player always has water | [design 5.13](design.md#513-fail-safe-rules) |
-| MSAA, volumetric water and non-water textures stay with the mod | Not needed for v1; MSAA is M8 | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
+| MSAA, volumetric water and non-water textures stay with the mod | Not needed for v1; MSAA is M9 (release) | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
 
 ## Taken while building
 
@@ -53,10 +53,13 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-04 | The glow above the water costs ~1 ms with 4 lights on a GTX 1050 Ti, over the 0.3 ms target: **accepted by the user** | `LocalLights` Surface keeps highlights and lit foam for ~0.15 ms | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-04 | **Dropped:** the glow at half resolution in its own pass (`07a4968`, reverted in `3883ad0`) | Grainy inside the beams even after a wider upsample; the user did not like the look | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-04 | Glare and light beams dimmed and tinted on the CPU per flare or beam | They are drawn after the volume pass, so the water never touched them | [M7](milestones/m7-local-lights.md#progress-log) |
+| 2026-12-08 | Water interaction is a new milestone M8, before hardening and release, which becomes M9 | The user asked for it before the release | [PLAN.md](../PLAN.md) |
+| 2026-12-08 | Dynamic waves: a GPU height-field simulation around the camera (compute shader), three torus cascades of 256² at 0.25, 1 and 4 m, world-anchored on a gnomonic map, with a fitted deep-water dispersion kernel; pushed by contacts the game thread gathers from grids (coarse cells), characters, small objects and explosions; foam simulated with it; Rich whitecaps procedural; the mod's wake sprites hidden by a postfix on its own constructor (M8 D1–D16) | Wakes must curve with the hull's path and stay where it passed, which rules out analytic per-pixel patterns; the dispersion gives real wake crests and splash rings; the torus keeps waves fixed in the world without resampling. Checked with a numpy model (`tools/dynwaves`) | [M8 section 3](milestones/m8-water-interaction.md#3-design-decisions) |
+| 2026-12-08 | **Dropped** (planning): the plain wave equation for the dynamic waves | One wave speed gives a smooth single-crest V and a metre-high pile-up when a hull moves near that speed | [M8 D2](milestones/m8-water-interaction.md#3-design-decisions) |
 | 2026-12-05 | The quadtree splits by the distance to the plain sphere; each vertex morphs between (MeshDetail + 1.8) and 1.9 × MeshDetail patch edges, from the patch edge at the vertex and the distance from the planet centre; odd vertices slide towards the face's centre lines; vertices are built from exact cube coordinates; `MeshDetail` from 2.5 | Replaces the 0.5–0.8 window of M2: a coarse patch had started morphing where it met a finer one, which left slits (flickering white dots). Checked offline over the real node selection | [M7](milestones/m7-local-lights.md#progress-log) |
 
 ## Still to decide
 
 - The underwater glow's cost (~2.6 ms over M6 in scene (b)): accept it, or cut glow pieces and shadow taps per ray
   ([M7, still to do](milestones/m7-local-lights.md#still-to-do)).
-- The final name, and the manifest values, for the PluginHub release (M8).
+- The final name, and the manifest values, for the PluginHub release (M9).

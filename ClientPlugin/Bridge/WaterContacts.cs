@@ -1,0 +1,439 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using ClientPlugin.Render;
+using Sandbox.Game;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Character;
+using Sandbox.Game.Weapons;
+using Sandbox.ModAPI;
+using VRage.Game.Entity;
+using VRageMath;
+
+namespace ClientPlugin.Bridge;
+
+/// <summary>One piece of an object where it crosses the sea surface (M8): what pushes the dynamic waves.</summary>
+public struct WaterContact
+{
+    /// <summary>World position of the piece's centre.</summary>
+    public Vector3D Position;
+    /// <summary>World velocity of the piece (m/s).</summary>
+    public Vector3 Velocity;
+    /// <summary>Radius of the piece (m).</summary>
+    public float Radius;
+    /// <summary>0..1: 1 when the piece's centre is at the surface, 0 when it is 1.5 radii above or below it.</summary>
+    public float Submerged;
+    /// <summary>Vertical velocity relative to the moving swell surface (m/s, + up): 0 for a hull riding the swell.</summary>
+    public float VerticalRel;
+    /// <summary>Foam the piece churns up, per second at its centre, before the InteractionFoam setting.</summary>
+    public float Foam;
+}
+
+/// <summary>The contacts of one simulation tick, published by reference swap. Never changed after it is published.</summary>
+public sealed class ContactFrame
+{
+    public static readonly ContactFrame Empty = new ContactFrame(0, new WaterContact[0], 0, 0);
+
+    public readonly long PlanetId;
+    public readonly WaterContact[] Contacts;
+    public readonly int Count;
+    /// <summary>Stopwatch.GetTimestamp() when the contacts were gathered.</summary>
+    public readonly long Timestamp;
+
+    public ContactFrame(long planetId, WaterContact[] contacts, int count, long timestamp)
+    {
+        PlanetId = planetId;
+        Contacts = contacts;
+        Count = count;
+        Timestamp = timestamp;
+    }
+}
+
+/// <summary>
+/// M8, game thread: every tick, finds the grids, characters, floating objects, bags, meteors and missiles that cross the
+/// surface of the sea nearest the camera, within <see cref="QueryRadius"/> of the camera's foot point, and publishes them
+/// as <see cref="WaterContact"/>s for <see cref="DynamicWaves"/> on the render side. A grid is cut into coarse cells
+/// (at most <see cref="MaxCellsPerAxis"/> along its longest axis), cached per grid and rebuilt when its block count
+/// changes; only cells near the waterline cost anything. Explosions at the surface become short downward pushes.
+/// The surface is the mod's (swell and tide, through WaveNoiseMirror), never the dynamic waves.
+/// Fails alone: the first error stops the contacts for the session (the waves then just stay calm).
+/// Written during planning and compile-checked against the game's assemblies.
+/// </summary>
+public static class WaterContacts
+{
+    public const int MaxContacts = 512;
+    private const double QueryRadius = 620;       // m: the coarse cascade's window (512 m) and a margin
+    private const int MaxCellsPerAxis = 16;
+    private const int MaxCellsPerGrid = 1500;
+    private const float CharacterRadius = 0.5f;
+    private const double ExplosionSeconds = 0.15;
+
+    private static volatile ContactFrame current = ContactFrame.Empty;
+    public static ContactFrame Current => current;
+
+    private sealed class GridHull
+    {
+        public int Blocks;
+        public float CellSize;
+        public Vector3[] Cells;  // grid-local centres of the occupied cells (m)
+        public int BuiltTick;
+        public int SeenTick;
+    }
+
+    private struct Explosion
+    {
+        public Vector3D Center;
+        public double Radius;
+        public long Stamp;
+    }
+
+    private static readonly List<MyEntity> found = new List<MyEntity>();
+    private static readonly Dictionary<long, GridHull> hulls = new Dictionary<long, GridHull>();
+    private static readonly List<long> staleHulls = new List<long>();
+    private static readonly HashSet<Vector3I> cellSet = new HashSet<Vector3I>();
+    private static readonly List<Explosion> explosions = new List<Explosion>();
+    private static WaterContact[] buffer = new WaterContact[64];
+    private static int count;
+    private static int tick;
+    private static bool rebuiltThisTick;
+    private static bool failed;
+    private static bool subscribed;
+    private static bool loggedFull;
+
+    // CPU cost, logged every 10 s while GpuTiming is on.
+    private static long cpuTicks, lastCpuLog;
+    private static int cpuSamples, cpuPieces;
+
+    // The sea of this tick.
+    private static WaterSnapshot water;
+    private static bool waves;
+    private static double amplitude, timer, noisePerMetre, timerRate;
+
+    public static void Init()
+    {
+        MyExplosions.OnExplosion += OnExplosion;
+        subscribed = true;
+    }
+
+    public static void Dispose()
+    {
+        if (subscribed)
+            MyExplosions.OnExplosion -= OnExplosion;
+        subscribed = false;
+        Clear();
+    }
+
+    /// <summary>Session start or end: forget everything (grid ids are per session).</summary>
+    public static void Clear()
+    {
+        current = ContactFrame.Empty;
+        hulls.Clear();
+        explosions.Clear();
+        failed = false;
+        loggedFull = false;
+    }
+
+    // Game thread (MyExplosions.UpdateBeforeSimulation). Only reads the explosion; the Water Mod changes it in its own handler.
+    private static void OnExplosion(ref MyExplosionInfo info)
+    {
+        try
+        {
+            if (explosions.Count < 16)
+                explosions.Add(new Explosion { Center = info.ExplosionSphere.Center, Radius = info.ExplosionSphere.Radius, Stamp = Stopwatch.GetTimestamp() });
+        }
+        catch
+        {
+            // never throw into the game's explosion code
+        }
+    }
+
+    /// <summary>Game thread, every tick, after WaterTakeover. handled: the planets the plugin draws.</summary>
+    public static void Update(WaterSnapshot[] handled, bool enabled)
+    {
+        if (failed)
+            return;
+        try
+        {
+            long start = Stopwatch.GetTimestamp();
+            UpdateInternal(handled, enabled);
+            LogCost(start);
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            current = ContactFrame.Empty;
+            Log.Error(e, "Water contacts failed; the dynamic waves get no objects for this session");
+        }
+    }
+
+    private static void UpdateInternal(WaterSnapshot[] handled, bool enabled)
+    {
+        tick++;
+        count = 0;
+        rebuiltThisTick = false;
+        long now = Stopwatch.GetTimestamp();
+        var camera = MyAPIGateway.Session?.Camera;
+        water = null;
+        if (enabled && handled != null && camera != null)
+        {
+            Vector3D cam = camera.Position;
+            double best = double.MaxValue;
+            foreach (var w in handled)
+            {
+                double h = Math.Abs((cam - w.Center).Length() - w.Radius);
+                if (h < best)
+                {
+                    best = h;
+                    water = w;
+                }
+            }
+            if (best > DynamicWaves.MaxCameraHeight)
+                water = null;
+        }
+        if (water == null)
+        {
+            explosions.Clear();
+            current = ContactFrame.Empty;
+            return;
+        }
+
+        waves = water.HasWaveTimer && water.WaveHeight != 0;
+        amplitude = waves ? water.WaveHeight * water.WaveHeightMultiplier : 0.0;
+        timer = waves ? water.WaveTimerAt(now) : 0.0;
+        noisePerMetre = water.WaveScale * WaveNoiseMirror.Frequency;
+        timerRate = water.WaveSpeed * water.TicksPerSecond; // WaveTimer units per second
+
+        Vector3D foot = water.Center + Vector3D.Normalize(camera.Position - water.Center) * water.Radius;
+        var sphere = new BoundingSphereD(foot, QueryRadius);
+        found.Clear();
+        MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, found, MyEntityQueryType.Dynamic);
+        foreach (var e in found)
+        {
+            if (count >= MaxContacts)
+                break;
+            if (e == null || e.MarkedForClose || e.Closed)
+                continue;
+            switch (e)
+            {
+                case MyCubeGrid grid:
+                    AddGrid(grid);
+                    break;
+                case MyCharacter character:
+                    if (character.Physics != null)
+                        AddBody(character.PositionComp.WorldAABB.Center, CharacterRadius, character.Physics.LinearVelocity);
+                    break;
+                case MyFloatingObject _:
+                case MyInventoryBagEntity _:
+                case MyMeteor _:
+                case MyMissile _:
+                    if (e.Physics != null)
+                        AddBody(e.PositionComp.WorldAABB.Center, (float)MathHelper.Clamp(e.PositionComp.WorldVolume.Radius * 0.8, 0.25, 3.0), e.Physics.LinearVelocity);
+                    break;
+            }
+        }
+        found.Clear();
+        AddExplosions(now);
+        if (tick % 300 == 0)
+            PruneHulls();
+        if (count >= MaxContacts && !loggedFull)
+        {
+            loggedFull = true;
+            Log.Warn($"Water contacts: more than {MaxContacts} pieces touch the sea near the camera; the rest are left out");
+        }
+
+        var list = new WaterContact[count];
+        Array.Copy(buffer, list, count);
+        current = new ContactFrame(water.PlanetId, list, count, now);
+    }
+
+    /// <summary>
+    /// The mod's surface at pos: the height of pos above it (m), how fast the surface rises there (m/s), its slope
+    /// (tangential gradient, m per m) and the up direction. The swell noise point is (dir R + timer) x WaveScale x 0.01:
+    /// the timer moves it along (1, 1, 1), a metre along the surface moves it 0.01 x WaveScale.
+    /// </summary>
+    private static void SurfaceAt(Vector3D pos, out double heightAbove, out double riseRate, out Vector3D slope, out Vector3D up)
+    {
+        Vector3D rel = pos - water.Center;
+        double r = rel.Length();
+        up = r > 0 ? rel / r : Vector3D.Up;
+        double tide = Vector3D.Dot(up, water.TideDirection) * water.TideHeight;
+        double swell = 0;
+        riseRate = 0;
+        slope = Vector3D.Zero;
+        if (waves)
+        {
+            WaveNoiseMirror.Split(up, water.Radius, timer, water.WaveScale, out Vector3I cell, out Vector3 offset);
+            Vector4 g = WaveNoiseMirror.NoiseGrad(cell, offset);
+            swell = g.W * amplitude;
+            Vector3D grad = new Vector3D(g.X, g.Y, g.Z) * (amplitude * noisePerMetre);
+            riseRate = (grad.X + grad.Y + grad.Z) * timerRate;
+            slope = grad - up * Vector3D.Dot(grad, up);
+        }
+        heightAbove = r - (water.Radius + tide + swell);
+    }
+
+    private static void Add(ref WaterContact contact)
+    {
+        if (count >= MaxContacts)
+            return;
+        if (count == buffer.Length)
+            Array.Resize(ref buffer, Math.Min(buffer.Length * 2, MaxContacts));
+        buffer[count++] = contact;
+    }
+
+    /// <summary>A round piece of radius r at its centre: kept when it crosses the surface, with its push and foam.</summary>
+    private static void AddBody(Vector3D centre, float r, Vector3 velocity)
+    {
+        SurfaceAt(centre, out double y, out double rise, out Vector3D slope, out Vector3D up);
+        float s = (float)MathHelper.Clamp(1 - Math.Abs(y) / (1.5 * r), 0.0, 1.0);
+        if (s <= 0)
+            return;
+        Vector3D v = velocity;
+        double vUp = Vector3D.Dot(v, up);
+        Vector3D vH = v - up * vUp;
+        // Relative to the surface it floats on: riding the swell (rising with it, sliding along its slope) pushes nothing.
+        double wRel = vUp - (rise + Vector3D.Dot(vH, slope));
+        double speedH = vH.Length();
+        var contact = new WaterContact
+        {
+            Position = centre,
+            Velocity = velocity,
+            Radius = r,
+            Submerged = s,
+            VerticalRel = (float)wRel,
+            Foam = (float)(0.08 * Math.Max(speedH - 1, 0) + 0.3 * Math.Max(Math.Abs(wRel) - 0.5, 0)),
+        };
+        Add(ref contact);
+    }
+
+    private static void AddGrid(MyCubeGrid grid)
+    {
+        if (grid.IsStatic || grid.Physics == null || !grid.Physics.Enabled || grid.BlocksCount == 0)
+            return;
+        BoundingSphereD volume = grid.PositionComp.WorldVolume;
+        SurfaceAt(volume.Center, out double yc, out _, out _, out _);
+        if (Math.Abs(yc) > volume.Radius + 2)
+            return; // wholly above or below the sea
+
+        // A grid seen for the first time gets its cells at once; a changed grid at most once a second, and only one
+        // rebuild per tick across all grids (a big grid takes a few ms).
+        hulls.TryGetValue(grid.EntityId, out GridHull hull);
+        bool changed = hull != null && hull.Blocks != grid.BlocksCount && tick - hull.BuiltTick > 60;
+        if (hull == null || (changed && !rebuiltThisTick))
+        {
+            hull = BuildHull(grid);
+            hulls[grid.EntityId] = hull;
+            rebuiltThisTick = true;
+        }
+        hull.SeenTick = tick;
+
+        MatrixD world = grid.WorldMatrix;
+        float r = hull.CellSize * 0.75f;
+        double surfaceR = (volume.Center - water.Center).Length() - yc; // the surface's distance from the centre at the grid
+        double band = 1.5 * r + 2 * Math.Abs(amplitude) + 1;
+        foreach (Vector3 local in hull.Cells)
+        {
+            if (count >= MaxContacts)
+                return;
+            Vector3D p = Vector3D.Transform((Vector3D)local, ref world);
+            if (Math.Abs((p - water.Center).Length() - surfaceR) > band)
+                continue;
+            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p));
+        }
+    }
+
+    /// <summary>
+    /// The grid's blocks in coarse cells of k x k x k block positions, k chosen so its longest side has at most
+    /// MaxCellsPerAxis cells (raised until it has at most MaxCellsPerGrid). A block position p is at p x GridSize in grid
+    /// space, so a cell starting at position Min + c k has its centre at (Min + c k + (k - 1) / 2) x GridSize.
+    /// </summary>
+    private static GridHull BuildHull(MyCubeGrid grid)
+    {
+        Vector3I min = grid.Min;
+        Vector3I size = grid.Max - min + Vector3I.One;
+        int extent = Math.Max(size.X, Math.Max(size.Y, size.Z));
+        int k = Math.Max(1, (extent + MaxCellsPerAxis - 1) / MaxCellsPerAxis);
+        for (;;)
+        {
+            cellSet.Clear();
+            foreach (var block in grid.GetBlocks())
+            {
+                for (int x = block.Min.X; x <= block.Max.X; x++)
+                for (int y = block.Min.Y; y <= block.Max.Y; y++)
+                for (int z = block.Min.Z; z <= block.Max.Z; z++)
+                    cellSet.Add(new Vector3I((x - min.X) / k, (y - min.Y) / k, (z - min.Z) / k));
+            }
+            if (cellSet.Count <= MaxCellsPerGrid || k >= 64)
+                break;
+            k++;
+        }
+        float gs = grid.GridSize;
+        var cells = new Vector3[cellSet.Count];
+        int i = 0;
+        foreach (var c in cellSet)
+            cells[i++] = new Vector3((min.X + c.X * k + (k - 1) * 0.5f) * gs, (min.Y + c.Y * k + (k - 1) * 0.5f) * gs, (min.Z + c.Z * k + (k - 1) * 0.5f) * gs);
+        cellSet.Clear();
+        return new GridHull { Blocks = grid.BlocksCount, CellSize = gs * k, Cells = cells, BuiltTick = tick, SeenTick = tick };
+    }
+
+    /// <summary>An explosion touching the surface pushes the water down hard for ExplosionSeconds, with a lot of foam.</summary>
+    private static void AddExplosions(long now)
+    {
+        for (int i = explosions.Count - 1; i >= 0; i--)
+        {
+            Explosion x = explosions[i];
+            if ((now - x.Stamp) / (double)Stopwatch.Frequency > ExplosionSeconds)
+            {
+                explosions.RemoveAt(i);
+                continue;
+            }
+            SurfaceAt(x.Center, out double y, out _, out _, out _);
+            double r = MathHelper.Clamp(x.Radius, 1.0, 30.0);
+            if (Math.Abs(y) > r)
+                continue;
+            var contact = new WaterContact
+            {
+                Position = x.Center,
+                Velocity = Vector3.Zero,
+                Radius = (float)r,
+                Submerged = 1f,
+                VerticalRel = -(float)Math.Min(25.0, 6.0 + 2.0 * r),
+                Foam = 3f,
+            };
+            Add(ref contact);
+        }
+    }
+
+    private static void LogCost(long start)
+    {
+        if (!Config.Current.GpuTiming)
+            return;
+        long now = Stopwatch.GetTimestamp();
+        cpuTicks += now - start;
+        cpuSamples++;
+        cpuPieces += current.Count;
+        if (lastCpuLog == 0)
+            lastCpuLog = now;
+        if (now - lastCpuLog < Stopwatch.Frequency * 10)
+            return;
+        Log.Info($"Water contacts: avg {cpuTicks * 1000.0 / Stopwatch.Frequency / cpuSamples:F3} ms per tick on the game thread, " +
+                 $"{(double)cpuPieces / cpuSamples:F0} pieces, {hulls.Count} grids cached, over {cpuSamples} ticks");
+        cpuTicks = 0;
+        cpuSamples = 0;
+        cpuPieces = 0;
+        lastCpuLog = now;
+    }
+
+    private static void PruneHulls()
+    {
+        staleHulls.Clear();
+        foreach (var pair in hulls)
+        {
+            if (tick - pair.Value.SeenTick > 600)
+                staleHulls.Add(pair.Key);
+        }
+        foreach (long id in staleHulls)
+            hulls.Remove(id);
+        staleHulls.Clear();
+    }
+}

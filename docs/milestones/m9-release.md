@@ -1,6 +1,7 @@
-# M8: Hardening and release
+# M9: Hardening and release
 
-Status: not started; not planned step by step yet.
+Status: not started; not planned step by step yet. (Numbered M8 until 2026-12-08, when water interaction was put
+before it as M8.)
 
 **Deliverable:** Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after
 shots, PluginHub manifest and submission.
