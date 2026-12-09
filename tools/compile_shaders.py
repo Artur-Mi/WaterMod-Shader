@@ -2,8 +2,8 @@
 
 Flattens includes exactly like Render/ShaderSet.cs (the plugin's own folder first for quoted includes, then the game's
 Content/Shaders; each file once) and compiles every permutation the plugin creates in game:
-WaterVS and UnderwaterVS (vs_5_0), and WaterPS (ps_5_0) x 3 sets (opaque, WATER_REFRACTION, WATER_VOLUME) x 4 shadow
-variants. Prints compiler errors and exits with 1 if any permutation fails.
+WaterVS and UnderwaterVS (vs_5_0), WaterPS (ps_5_0) x 3 sets (opaque, WATER_REFRACTION, WATER_VOLUME) x 4 shadow
+variants, and DynWavesCS (cs_5_0) in its 3 modes (M8). Prints compiler errors and exits with 1 if any permutation fails.
 
 Usage (from the repository root):
     python tools/compile_shaders.py [game Content/Shaders folder]
@@ -69,7 +69,7 @@ class Macro(ctypes.Structure):
 def compile_one(dll, game, file, profile, macros):
     source = flatten(os.path.join(SRC, file), game, set()).encode()
     array = (Macro * (len(macros) + 1))(*[Macro(k.encode(), (v or "").encode()) for k, v in macros], Macro(None, None))
-    entry = b"__vertex_shader" if profile.startswith("vs") else b"__pixel_shader"
+    entry = {"vs": b"__vertex_shader", "cs": b"__compute_shader"}.get(profile[:2], b"__pixel_shader")
     code = ctypes.c_void_p()
     errors = ctypes.c_void_p()
     hr = dll.D3DCompile(source, len(source), file.encode(), array, None, entry, profile.encode(), 0, 0,
@@ -103,6 +103,8 @@ def main():
             if shader_set == 2:
                 macros.append(("WATER_VOLUME", None))
             ok &= compile_one(dll, game, "WaterPS.hlsl", "ps_5_0", macros)
+    for mode in ("DYN_MODE_STEP", "DYN_MODE_DISPLAY", "DYN_MODE_REMAP"):  # M8: ShaderSet compiles the same three
+        ok &= compile_one(dll, game, "DynWavesCS.hlsl", "cs_5_0", [(mode, None)])
     print("All permutations compiled" if ok else "Some permutations FAILED")
     sys.exit(0 if ok else 1)
 

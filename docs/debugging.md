@@ -12,8 +12,12 @@ Where to look when the sea looks wrong, is missing, or costs too much.
 | `Shaders compiled from <folder> in N ms` | Which shader sources were used, and the first-load compile time |
 | `Sea renderer: drawing; handled 1 of 1` (and other states) | Which planets the plugin draws; logged on every change |
 | `Camera above the water` / `under the water` / `at the waterline` | Each crossing of the surface (M6) |
-| `GPU WaterSurface: avg ... ms, max ... ms ...` | `GpuTiming`, every 5 s |
+| `GPU WaterSurface: avg ... ms, max ... ms ...` | `GpuTiming`, every 5 s; from M8 it ends with `dynamic waves avg ... ms` |
 | `Local lights: N near the sea, M used (...)` | M7 light list, every 5 s while `DebugView` is `LocalLights` or `GpuTiming` is on |
+| `Dynamic waves: started on planet ...` / `re-anchored at the camera` | M8: the simulation started; the map was re-centred after more than 2 km of travel |
+| `Dynamic waves: N contacts over the limit ...` / `Water contacts: more than N pieces ...` | M8: contacts left out (too many at once) |
+| `Water contacts: avg ... ms per tick ...` | M8: the contacts' game-thread cost, every 10 s with `GpuTiming` |
+| `ERROR: Dynamic waves failed ...` / `ERROR: Water contacts failed ...` | M8: only that feature is off for the session |
 | `Constant buffer sizes: b8 ..., b9 ..., b10 ...` | Once per session (M7) |
 | `ERROR: Water renderer failed; switched off for this session, the mod's sea is restored` | The fail-safe fired: the exception follows on the same line |
 | `ERROR: Update failed; plugin off until restart` | The game-thread side failed |
@@ -50,6 +54,7 @@ In the plugin's config dialog, group "Debug":
 | `Reflections` | Red = SSR confidence, green tint = hit, blue = miss, purple = SSR off |
 | `Underwater` | Volume pass: red = near point under water, green = light left after the view path, blue = ray ends at the surface, yellow = caustics, white = meniscus. Surface from below: red = Fresnel, green = scene-copy weight, blue = 1 |
 | `LocalLights` | Only the light the ship, station and character lights add, in each pass |
+| `DynamicWaves` | M8: red crests and blue troughs of the dynamic waves (0.5 m = full), green their foam |
 
 Views from `Thickness` on show purple when the refraction shader is not in use (Refraction off, or the camera below
 the surface); `Underwater` is the exception.

@@ -27,6 +27,7 @@ Render thread: MyRender11.DrawGameScene
  │   │    └─ sun + cascaded shadows, sky light (IBL), emissive, fog
  │   └─ MyTransparentRendering.Render
  │        ├─ ★ prefix on MyAtmosphereRenderer.RenderGBuffer: WaterRenderer.Draw
+ │        │     M8: DynamicWaves.Update first (contacts in, simulation steps, display maps; compute stage),
  │        │     quadtree, light list (b10), scene copies (t20, t21), surface pass into LBuffer + depth,
  │        │     GlareDimming.Set; returns false when every pixel is under water (atmosphere and clouds skipped)
  │        ├─ Atmosphere: reads depth, so it hazes the sea like terrain
@@ -47,7 +48,7 @@ The game's light beams (`ReflectorCone*` billboards) are added on the game threa
 |---|---|---|
 | Game thread, every simulation tick | `Plugin.Update` → `WaterModBridge.Update`, `WaterTakeover.Update`, `WaterContacts.Update` (M8), `WaterDebugDraw.Draw`, `WaveParityProbe.Update`; the prefix on the mod's `WaterRenderComponent.Draw`; `UnderwaterFogPatch` (postfix on `MySectorWeatherComponent.ApplyCurrentWeather`); `BeamPatches` | Mod and game objects |
 | Render thread | `LocalLightSplit.BeginFrame` / `EndFrame`, `GpuTimer.Collect`, `ShadowCascadeSkipPatch` | Render objects; the immediate context |
-| Render jobs (worker threads, deferred contexts) | Lighting job: `LocalLightSplit.Capture`. Transparent job: `WaterRenderer.Draw` (with `OceanQuadtree`, `WaterLights.Select`, `GlareDimming.Set`), `WaterRenderer.DrawVolume`, `FlarePatch` | `WaterSnapshot`, render objects, the context passed in. Never mod objects. No allocation, LINQ or locks per frame |
+| Render jobs (worker threads, deferred contexts) | Lighting job: `LocalLightSplit.Capture`. Transparent job: `WaterRenderer.Draw` (with `DynamicWaves.Update`, `OceanQuadtree`, `WaterLights.Select`, `GlareDimming.Set`), `WaterRenderer.DrawVolume`, `FlarePatch` | `WaterSnapshot`, render objects, the context passed in. Never mod objects. No allocation, LINQ or locks per frame |
 
 The hand-off is by immutable objects published with a reference swap:
 
@@ -86,6 +87,8 @@ ClientPlugin/
     ShaderSet.cs             finds, flattens and compiles the shaders; the permutation index
     WaterQualitySettings.cs  the frame's quality settings: the config, or the CostSweep override
     WaterOptics.cs           the sea's optics, shared by the shader constants, GlareDimming and BeamTint
+    DynamicWaves.cs          M8: dynamic-wave textures, the map and its anchor, the cascades' windows, contact routing,
+                             the compute dispatches, the b8 constants and binding t5–t7
     WaterLights.cs           M7: the frame's light list (b10), spot shadow maps and reflector masks
     LocalLightSplit.cs       M7: the LBuffer copy taken before the game's sun and sky pass
     GlareDimming.cs          M7: light glare dimmed and tinted by the water between the camera and the light
@@ -112,6 +115,7 @@ ClientPlugin/
     WaterVS.hlsl             surface vertex shader: SV_VertexID grid, CDLOD morph, swell and tide
     WaterPS.hlsl             pixel shader in three sets (opaque, WATER_REFRACTION, WATER_VOLUME) and the debug views
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
+    DynWavesCS.hlsl          M8: dynamic-wave compute shader (cs_5_0), modes STEP, DISPLAY, REMAP
 tools/compile_shaders.py     offline compile check of every permutation (d3dcompiler_47)
 WaterModShader.xml           PluginHub manifest; AssetFolder = ClientPlugin/Shaders
 Directory.Build.props        build settings; reads Bin64 from Directory.Build.props.user (local, not committed)
@@ -125,7 +129,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   recompile after device resets.
 - Pixel shader permutations: 3 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`. 14 in all; `tools/compile_shaders.py` compiles the same list.
+  `UnderwaterVS`. Compute (M8): `DynWavesCS` in three modes (`DYN_MODE_STEP`, `DYN_MODE_DISPLAY`, `DYN_MODE_REMAP`).
+  17 in all; `tools/compile_shaders.py` compiles the same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
 - `ShaderSet.Files` lists the files extracted from the DLL when Pulsar gives no asset folder: a new shader file must be
@@ -140,8 +145,9 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b8 | `WaterGlobals` (vertex and pixel shader): the `Globals` struct, the detail vectors, then 10 M8 vectors (`DynParams` .. `DynCascadeB[2]`, `FoamPast`); size `WaterRenderer.GlobalsSize` | `WriteGlobals` | all |
 | b9 | `WaterInstances`: per patch 7 `float4` (face axes with the corner's cube coordinates and grid step; then the frame's anchor, the same for every patch: sphere point, direction, noise cell and offset) | per draw | surface |
 | b10 | `WaterLights`: header + 32 × `WaterLightData` (160 bytes each) | `WaterLights.Bind` | surface, volume |
+| b11, t0, u0 (compute stage) | M8: `DynSim` constants, the state read and the texture written by `DynWavesCS` | `DynamicWaves.Update`, unbound after each dispatch | dynamic waves |
 | t0–t4 | the G-buffer, for emissive | `DrawVolume`, only with the local-light split | volume |
-| t5–t7 | M8: dynamic-wave cascades 0–2 (height, slope, foam); nulls until M8 step 3 | `DynamicWaves.Bind` in `Begin` (vertex and pixel) and `DrawVolume` (pixel); `DynamicWaves.Unbind` | surface (vertex and pixel), volume |
+| t5–t7 | M8: dynamic-wave cascades 0–2 (height, slope, foam); nulls while the dynamic waves are off | `DynamicWaves.Bind` in `Begin` (vertex and pixel) and `DrawVolume` (pixel); `DynamicWaves.Unbind` | surface (vertex and pixel), volume |
 | t10 | skybox | `BindLighting` | all |
 | t11, t17 | close and far environment probes | `BindLighting` | all |
 | t15 | ambient BRDF lookup | `BindLighting` | all |
@@ -192,6 +198,8 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | The mod's `Draw` cannot be patched | Falls back to filtering the sea billboards in `AddBillboards` |
 | `LocalLightSplit` | Only the split is off for the session (M6 look under water) |
 | `GpuTimer` | Only the timing is off |
+| `DynamicWaves` (M8), or its compute shaders do not compile | Only the dynamic waves are off for the session; the sea stays (flat dynamic maps) |
+| `WaterContacts` (M8) | The dynamic waves get no objects for the session; the simulation keeps running |
 
 ## Files written at run time
 

@@ -124,6 +124,21 @@ public static class ShaderSet
             ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;
         }
 
+        // M8: the dynamic waves' compute shader in its three modes. A failure here switches only the dynamic waves off
+        // (DynamicWaves checks the shaders before it runs).
+        try
+        {
+            string csFlat = Path.Combine(flatDir, "DynWavesCS.flat.hlsl");
+            Flatten(Path.Combine(sourceDir, "DynWavesCS.hlsl"), csFlat);
+            string[] modes = { "DYN_MODE_STEP", "DYN_MODE_DISPLAY", "DYN_MODE_REMAP" };
+            for (int i = 0; i < modes.Length; i++)
+                DynamicWaves.Shaders[i] = MyComputeShaders.Create(csFlat, new[] { new ShaderMacro(modes[i], null) });
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "Dynamic waves: the compute shaders failed to compile; dynamic waves are off");
+        }
+
         if (ok)
             Log.Info($"Shaders compiled from {sourceDir} in {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms");
         else

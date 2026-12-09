@@ -271,6 +271,26 @@ public static class WaterRenderer
         bool refraction = settings.Refraction || volumePlanet >= 0;
         volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
 
+        // M8: step the dynamic waves first, over the sea the camera is nearest to, inside the frame's GPU timing.
+        bool timing = false;
+        var dynSettings = new DynamicWavesSettings
+        {
+            WakeStrength = Config.Current.WakeStrength,
+            SplashStrength = Config.Current.SplashStrength,
+            InteractionFoam = Config.Current.InteractionFoam,
+            FoamLife = Config.Current.FoamLife,
+        };
+        if (settings.DynamicWaves && !DynamicWaves.Failed)
+        {
+            GpuTimer.Begin(rc);
+            timing = true;
+            GpuTimer.DynamicBegin(rc);
+            DynamicWaves.Update(rc, planets[nearest], cameraPos, true, ref dynSettings);
+            GpuTimer.DynamicEnd(rc);
+        }
+        else
+            DynamicWaves.Update(rc, null, cameraPos, false, ref dynSettings);
+
         bool begun = false;
         int patches = 0;
         try
@@ -287,7 +307,8 @@ public static class WaterRenderer
                 patches += quadtree.Count;
                 if (!begun)
                 {
-                    GpuTimer.Begin(rc);
+                    if (!timing)
+                        GpuTimer.Begin(rc);
                     Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
                     begun = true;
                 }
@@ -298,7 +319,8 @@ public static class WaterRenderer
             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
             if (volumePending && !begun)
             {
-                GpuTimer.Begin(rc);
+                if (!timing)
+                    GpuTimer.Begin(rc);
                 Begin(rc, ShaderSet.Variant(true, settings.Preset));
                 begun = true;
             }
@@ -326,7 +348,15 @@ public static class WaterRenderer
                     GpuTimer.Finish(rc);
             }
             else
+            {
                 volumePending = false;
+                if (timing)
+                {
+                    // M8: only the dynamic waves ran this frame (no sea in view): close their timing bracket.
+                    GpuTimer.End(rc);
+                    GpuTimer.Finish(rc);
+                }
+            }
             LastPatchCount = patches;
             KeepShadowCascades = patches > 0;
         }
@@ -504,7 +534,8 @@ public static class WaterRenderer
         }
         st.HeightAboveTide = (float)(r - water.Radius - tide);
         st.Height = r - (water.Radius + tide + swell);
-        double margin = Math.Max(0.5, NearClip() * 8);
+        // M8: a wake or splash ring can lift the waterline by up to ~1.5 m: test per pixel in that band too.
+        double margin = Math.Max(0.5, NearClip() * 8) + (DynamicWaves.ActiveThisFrame ? 1.5 : 0.0);
         st.Side = st.Height > margin ? 1 : st.Height < -margin ? -1 : 0;
     }
 

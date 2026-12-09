@@ -372,4 +372,8 @@ water. The prototype suggests the compute passes cost well under these, but noth
   the dynamic-wave sampling in `WaterVS`/`WaterPS` (inert), debug view `DynamicWaves`, cost-sweep step
   `High-ClassicFoam`. Shader check: all 14 permutations OK; build 0 errors. In-game check passed (user).
 - 2026-12-08, step 2 built: the Interaction settings, `WaterContacts` on the game thread, contact drawing in
-  `DebugDraw`, cost-sweep step `High-NoDynamicWaves`. Shader check OK; build 0 errors. In-game check pending.
+  `DebugDraw`, cost-sweep step `High-NoDynamicWaves`. Shader check OK; build 0 errors. In-game: contact lines show when things
+  enter the water (user).
+- 2026-12-08, step 3 built: the GPU simulation (`DynWavesCS`, three modes), its update and timing in
+  `WaterRenderer.Draw`, the wider camera margin, the dynamic-waves GPU timing. Shader check: 17 compiles OK; build 0
+  errors. In-game check pending.

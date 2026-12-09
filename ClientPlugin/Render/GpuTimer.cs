@@ -21,8 +21,8 @@ public static class GpuTimer
 
     private sealed class Slot
     {
-        public Query Disjoint, Start, End, VolumeStart, VolumeEnd, CopyStart, CopyEnd;
-        public bool HasVolume, HasCopy;
+        public Query Disjoint, Start, End, VolumeStart, VolumeEnd, CopyStart, CopyEnd, DynStart, DynEnd;
+        public bool HasVolume, HasCopy, HasDyn;
         public volatile int State; // 0 free, 1 recorded (not yet executed), 2 submitted
         public int Width, Height;
     }
@@ -39,6 +39,8 @@ public static class GpuTimer
     private static int volumeCount;
     private static double copySum;
     private static int copyCount;
+    private static double dynSum;
+    private static int dynCount;
     private static long windowStart;
     private static int lastWidth, lastHeight;
 
@@ -65,6 +67,8 @@ public static class GpuTimer
                     VolumeEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                     CopyStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                     CopyEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                    DynStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
+                    DynEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                 };
             }
             if (slot.State != 0)
@@ -75,6 +79,7 @@ public static class GpuTimer
             slot.Height = size.Y;
             slot.HasVolume = false;
             slot.HasCopy = false;
+            slot.HasDyn = false;
             rc.Begin(slot.Disjoint);
             rc.End(slot.Start);
             recording = slot;
@@ -111,6 +116,24 @@ public static class GpuTimer
             return;
         rc.End(slot.VolumeEnd);
         slot.HasVolume = true;
+    }
+
+    /// <summary>M8: the dynamic waves' compute passes, timed on their own inside the same disjoint bracket.</summary>
+    public static void DynamicBegin(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.DynStart);
+    }
+
+    public static void DynamicEnd(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.DynEnd);
+        slot.HasDyn = true;
     }
 
     /// <summary>True while a frame is being timed, so a caller can skip work done only for the timing.</summary>
@@ -201,6 +224,17 @@ public static class GpuTimer
                         copyCount++;
                     }
                 }
+                if (slot.HasDyn &&
+                    rc.GetData(slot.DynStart, AsynchronousFlags.DoNotFlush, out long y0) &&
+                    rc.GetData(slot.DynEnd, AsynchronousFlags.DoNotFlush, out long y1))
+                {
+                    double yms = (y1 - y0) * 1000.0 / d.Frequency;
+                    if (yms >= 0 && yms < 1000)
+                    {
+                        dynSum += yms;
+                        dynCount++;
+                    }
+                }
                 sum += ms;
                 max = Math.Max(max, ms);
                 count++;
@@ -241,6 +275,8 @@ public static class GpuTimer
             volumeCount = 0;
             copySum = 0;
             copyCount = 0;
+            dynSum = 0;
+            dynCount = 0;
             return;
         }
         double avg = sum / count;
@@ -252,7 +288,10 @@ public static class GpuTimer
                  $"x{scale:F2} to 1440p = {avg * scale:F3} ms, {verdict}. {(sweepStep != null ? "Sweep step " : "Preset ")}{settings}, " +
                  $"patches {WaterRenderer.LastPatchCount}, disjoint {disjointFrames}" +
                  (volumeCount > 0 ? $"; underwater volume pass avg {volumeSum / volumeCount:F3} ms, max {volumeMax:F3} ms over {volumeCount} frames, x{scale:F2} = {volumeSum / volumeCount * scale:F3} ms" : "; no underwater volume pass") +
-                 (copyCount > 0 ? $"; local-light copy avg {copySum / copyCount:F3} ms over {copyCount} frames (volume + copy {volumeSum / Math.Max(1, volumeCount) + copySum / copyCount:F3} ms)" : ""));
+                 (copyCount > 0 ? $"; local-light copy avg {copySum / copyCount:F3} ms over {copyCount} frames (volume + copy {volumeSum / Math.Max(1, volumeCount) + copySum / copyCount:F3} ms)" : "") +
+                 (dynCount > 0 ? $"; dynamic waves avg {dynSum / dynCount:F3} ms over {dynCount} frames (included in the surface pass)" : ""));
+        dynSum = 0;
+        dynCount = 0;
         volumeSum = volumeMax = 0;
         volumeCount = 0;
         copySum = 0;
