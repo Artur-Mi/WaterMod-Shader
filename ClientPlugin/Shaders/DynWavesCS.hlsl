@@ -2,7 +2,8 @@
 // height-field simulation per dispatch (docs/milestones/m8-water-interaction.md, D1-D4). Three modes, one per
 // permutation (ShaderSet, tools/compile_shaders.py):
 //   DYN_MODE_STEP     one time step: State (t0) -> StateOut (u0)
-//   DYN_MODE_DISPLAY  State (t0) -> Display (u0): interpolated height, its gradient and the foam, for the water shaders
+//   DYN_MODE_DISPLAY  State (t0) -> Display (u0): interpolated height, its gradient and the foam, for the water shaders;
+//                     plus the cascade's inherited layer (t1, M8 fix) where the next finer cascade has faded out
 //   DYN_MODE_REMAP    State (t0) of the old frame -> StateOut (u0) of the new frame, after the anchor moved
 //
 // Storage: a DYN_N x DYN_N texture used as a torus. World texel w (integer, along the frame's map axes, x = texture
@@ -25,10 +26,12 @@ cbuffer DynSim : register(b11)
     float4 Step;        // x dt (s), y g * dt^2 / dx, z damping alpha * dt, w viscosity (per step)
     float4 CascadeP;    // x dx (m), y 1 / dx, z foam decay per step exp(-dt / life), w foam diffusion per step
     float4 FoamP;       // x breaking foam per second per unit of slope over the threshold, y slope threshold, z foam max, w max |height| (m)
-    float4 Misc;        // x display interpolation (0 = height one step earlier, 1 = height now), y contact count
+    float4 Misc;        // x display interpolation (0 = height one step earlier, 1 = height now), y contact count,
+                        // z display: 1 = add the inherited layer (t1), w display: 1 / fade width (texels of the finer cascade)
     float4 Remap0;      // remap: old world texel coordinate x = Remap0.x * (w.x + 0.5) + Remap0.y * (w.y + 0.5) + Remap0.z
     float4 Remap1;      //        old world texel coordinate y, the same with Remap1
     int4 RemapOrigin;   // xy the old window centre (world texel)
+    float4 Finer;       // display: xy this window's corner (Origin) minus the finer window's (m), z 1 / finer dx, w fade end (finer texels)
     // Per contact, two float4: (x, y, r, s) with x, y in metres from the corner of world texel Origin.xy, r the radius
     // (m), s the weight (0..1, how much of the object crosses the surface); (ax, ay, vz, foam): the horizontal push
     // (WakeStrength x horizontal velocity, m/s^2 per unit of q), the vertical push (SplashStrength x w |w| / r, m/s^2)
@@ -37,6 +40,7 @@ cbuffer DynSim : register(b11)
 };
 
 Texture2D<float4> State : register(t0);
+Texture2D<float4> StateInherited : register(t1); // display mode only (M8 fix)
 RWTexture2D<float4> Output : register(u0);
 
 // Fitted for this grid (planning, least squares): the convolution's symbol is |k| (deep water, w^2 = g |k|) within
@@ -193,22 +197,34 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 
 // Height interpolated between the last two steps (smooth at frame rates above the 60 Hz step), its gradient along the
 // map axes (per metre), and the foam. The window did not move since the last step, so nothing here was recycled.
-float InterpolatedHeight(int2 s)
+float InterpolatedHeight(int2 s, out float foam)
 {
     float4 v = State.Load(int3(s & DYN_MASK, 0));
-    return lerp(v.y, v.x, Misc.x);
+    foam = v.z;
+    float h = lerp(v.y, v.x, Misc.x);
+    [branch] if (Misc.z > 0)
+    {
+        // The inherited layer shows where the finer cascade's display fade (DynamicWaves.hlsli) is below 1.
+        float2 m = ((float2)(WorldTexel(s, Origin.xy) - Origin.xy) + 0.5) * CascadeP.x + Finer.xy;
+        float2 local = m * Finer.z;
+        float show = 1 - saturate((Finer.w - max(abs(local.x), abs(local.y))) * Misc.w);
+        float4 vi = StateInherited.Load(int3(s & DYN_MASK, 0));
+        h += lerp(vi.y, vi.x, Misc.x) * show;
+        foam += vi.z * show;
+    }
+    return h;
 }
 
 [numthreads(DYN_TILE, DYN_TILE, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     int2 s = (int2)id.xy;
-    float h = InterpolatedHeight(s);
-    float hE = InterpolatedHeight(s + int2(1, 0));
-    float hW = InterpolatedHeight(s + int2(-1, 0));
-    float hN = InterpolatedHeight(s + int2(0, 1));
-    float hS = InterpolatedHeight(s + int2(0, -1));
-    float foam = State.Load(int3(s, 0)).z;
+    float foam, unused;
+    float h = InterpolatedHeight(s, foam);
+    float hE = InterpolatedHeight(s + int2(1, 0), unused);
+    float hW = InterpolatedHeight(s + int2(-1, 0), unused);
+    float hN = InterpolatedHeight(s + int2(0, 1), unused);
+    float hS = InterpolatedHeight(s + int2(0, -1), unused);
     Output[s] = float4(h, (hE - hW) * (0.5 * CascadeP.y), (hN - hS) * (0.5 * CascadeP.y), foam);
 }
 

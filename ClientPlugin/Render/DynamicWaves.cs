@@ -28,6 +28,11 @@ public struct DynamicWavesSettings
 /// The water shaders read the display textures at t5-t7 (Shaders/DynamicWaves.hlsli) with the constants from
 /// <see cref="WriteConstants"/>.
 ///
+/// Range (M8 fix): each contact pushes its own cascade (the "own" layer) and, as a copy with the same volume, a second
+/// simulation in every coarser cascade (the "inherited" layer). A cascade's display adds its inherited layer only where
+/// the next finer cascade has faded out, so a wave made in a fine cascade carries on in the coarser ones past the fine
+/// window instead of dying at its edge. Five simulations in all: 0 own, 1 own, 1 inherited, 2 own, 2 inherited.
+///
 /// The map: a gnomonic projection of the sea sphere onto the plane tangent at an anchor point, in metres. The anchor is
 /// the camera's foot point when the simulation starts, and moves there again (with a remap of the cascades) when the
 /// foot point gets more than <see cref="AnchorReach"/> from it. Each cascade's window is centred on whole texels near the
@@ -47,7 +52,14 @@ public static class DynamicWaves
     public const double MaxCameraHeight = 1500;
 
     public static readonly double[] TexelSize = { 0.25, 1.0, 4.0 };
-    private static readonly float[] Damping = { 0.05f, 0.15f, 0.06f }; // 1/s (cascade 0 was 0.3: splash rings died within 3 m, M8 fix)
+    // The simulations (layers): their cascade, whether they hold the coarser copies, and their damping (1/s). Cascade 0
+    // was 0.3 (splash rings died within 3 m, M8 fix); the inherited layers use 0.05 so the copies match the fine rings
+    // (tools/dynwaves, 1 m copy of a 0.25 m splash: 0.049 / 0.019 m at 10 / 15 m against 0.056 / 0.027 m).
+    private const int Layers = 5;
+    private static readonly int[] LayerCascade = { 0, 1, 1, 2, 2 };
+    private static readonly float[] Damping = { 0.05f, 0.15f, 0.05f, 0.06f, 0.05f };
+    private static readonly int[] OwnLayer = { 0, 1, 3 };
+    private static readonly int[] InheritedLayer = { -1, 2, 4 };
     private const double StepSeconds = 1.0 / 60.0;
     private const int MaxStepsPerFrame = 4;
     private const int RecentreTexels = 8;
@@ -78,7 +90,7 @@ public static class DynamicWaves
         public Int4(int x, int y, int z, int w) { X = x; Y = y; Z = z; W = w; }
     }
 
-    // Matches cbuffer DynSim in DynWavesCS.hlsl field for field (8 float4), followed by the contacts.
+    // Matches cbuffer DynSim in DynWavesCS.hlsl field for field (9 float4), followed by the contacts.
     [StructLayout(LayoutKind.Sequential)]
     private struct SimHeader
     {
@@ -90,9 +102,10 @@ public static class DynamicWaves
         public Vector4 Remap0;
         public Vector4 Remap1;
         public Int4 RemapOrigin;
+        public Vector4 Finer;
     }
 
-    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * 2 * 16; // 4224 bytes
+    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * 2 * 16; // 4240 bytes
 
     private static bool failed;
     private static bool active;
@@ -100,10 +113,10 @@ public static class DynamicWaves
     public static bool ActiveThisFrame { get; private set; }
     public static bool Failed => failed;
 
-    private static readonly IUavTexture[] stateA = new IUavTexture[Cascades];
-    private static readonly IUavTexture[] stateB = new IUavTexture[Cascades];
+    private static readonly IUavTexture[] stateA = new IUavTexture[Layers];
+    private static readonly IUavTexture[] stateB = new IUavTexture[Layers];
     private static readonly IUavTexture[] display = new IUavTexture[Cascades];
-    private static readonly int[] latest = new int[Cascades]; // 0: stateA holds the latest step, 1: stateB
+    private static readonly int[] latest = new int[Layers]; // 0: stateA holds the latest step, 1: stateB
     private static SharpDX.Direct3D11.Resource deviceMarker;
 
     private static long planetId;
@@ -122,8 +135,9 @@ public static class DynamicWaves
     private static readonly Vector4[][] contacts =
     {
         new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2],
+        new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2],
     };
-    private static readonly int[] contactCount = new int[Cascades];
+    private static readonly int[] contactCount = new int[Layers];
 
     /// <summary>
     /// Render thread, once per frame before the surface pass, inside its GPU timing bracket. water: the handled sea the
@@ -205,12 +219,16 @@ public static class DynamicWaves
 
         BuildContacts(WaterContacts.Current, now, ref settings);
 
+        for (int l = 0; l < Layers; l++)
+        {
+            int c = LayerCascade[l];
+            for (int k = 0; k < steps; k++)
+                Dispatch(rc, l, ModeStep, k == 0 ? prevOrigin[c] : origin[c], ref settings);
+        }
         for (int c = 0; c < Cascades; c++)
         {
-            for (int k = 0; k < steps; k++)
-                Dispatch(rc, c, ModeStep, k == 0 ? prevOrigin[c] : origin[c], ref settings);
             prevOrigin[c] = origin[c];
-            Dispatch(rc, c, ModeDisplay, origin[c], ref settings);
+            Dispatch(rc, OwnLayer[c], ModeDisplay, origin[c], ref settings);
         }
         UnbindCompute(rc);
         ActiveThisFrame = true;
@@ -220,12 +238,13 @@ public static class DynamicWaves
     {
         if (stateA[0] != null)
             return;
-        for (int c = 0; c < Cascades; c++)
+        for (int l = 0; l < Layers; l++)
         {
-            stateA[c] = MyManagers.RwTextures.CreateUav("WaterDynState" + c + "A", Size, Size, Format.R32G32B32A32_Float);
-            stateB[c] = MyManagers.RwTextures.CreateUav("WaterDynState" + c + "B", Size, Size, Format.R32G32B32A32_Float);
-            display[c] = MyManagers.RwTextures.CreateUav("WaterDynDisplay" + c, Size, Size, Format.R16G16B16A16_Float);
+            stateA[l] = MyManagers.RwTextures.CreateUav("WaterDynState" + l + "A", Size, Size, Format.R32G32B32A32_Float);
+            stateB[l] = MyManagers.RwTextures.CreateUav("WaterDynState" + l + "B", Size, Size, Format.R32G32B32A32_Float);
         }
+        for (int c = 0; c < Cascades; c++)
+            display[c] = MyManagers.RwTextures.CreateUav("WaterDynDisplay" + c, Size, Size, Format.R16G16B16A16_Float);
     }
 
     /// <summary>Starts clean, anchored at the camera's foot point (a new sea, a device reset, or after a pause in use).</summary>
@@ -237,12 +256,15 @@ public static class DynamicWaves
         anchor = footDir;
         BuildAxes(anchor, out axisE, out axisN);
         var zero = default(RawColor4);
+        for (int l = 0; l < Layers; l++)
+        {
+            rc.ClearRtv(stateA[l], zero);
+            rc.ClearRtv(stateB[l], zero);
+            latest[l] = 0;
+        }
         for (int c = 0; c < Cascades; c++)
         {
-            rc.ClearRtv(stateA[c], zero);
-            rc.ClearRtv(stateB[c], zero);
             rc.ClearRtv(display[c], zero);
-            latest[c] = 0;
             origin[c] = prevOrigin[c] = Vector2I.Zero;
         }
         accumulator = 0;
@@ -308,7 +330,9 @@ public static class DynamicWaves
             remap1 = new Vector4((float)ox.Y, (float)oy.Y, (float)(o0.Y / dx), 0f);
             remapOrigin = origin[c];
             origin[c] = prevOrigin[c] = Vector2I.Zero; // the foot point is the new anchor
-            Dispatch(rc, c, ModeRemap, origin[c], ref none);
+            Dispatch(rc, OwnLayer[c], ModeRemap, origin[c], ref none);
+            if (InheritedLayer[c] >= 0)
+                Dispatch(rc, InheritedLayer[c], ModeRemap, origin[c], ref none);
         }
         UnbindCompute(rc);
         Log.Info("Dynamic waves: re-anchored at the camera");
@@ -318,14 +342,16 @@ public static class DynamicWaves
     private static Vector2I remapOrigin;
 
     /// <summary>
-    /// Routes each contact to the cascade that fits its size (radius below 1.5 m: 0.25 m texels; below 6 m: 1 m; else
-    /// 4 m), or to the next coarser one where it leaves that cascade's window (blended over the fade band). Positions are
-    /// moved on by their velocity to this frame's time (at most 50 ms).
+    /// Routes each contact to the own layer of the cascade that fits its size (radius below 1.5 m: 0.25 m texels; below
+    /// 6 m: 1 m; else 4 m) and to the inherited layer of every coarser cascade (M8 fix), each where it is inside that
+    /// cascade's window. A copy is wider (at least 2.5 texels); its pushes are scaled so it moves the same water: the
+    /// vertical push by own radius / copy radius, the horizontal one and the foam by its square. Positions are moved on
+    /// by their velocity to this frame's time (at most 50 ms).
     /// </summary>
     private static void BuildContacts(ContactFrame frame, long now, ref DynamicWavesSettings settings)
     {
-        for (int c = 0; c < Cascades; c++)
-            contactCount[c] = 0;
+        for (int l = 0; l < Layers; l++)
+            contactCount[l] = 0;
         if (frame == null || frame.Count == 0 || frame.PlanetId != planetId)
             return;
         double age = MathHelper.Clamp((now - frame.Timestamp) / (double)Stopwatch.Frequency, 0.0, 0.05);
@@ -349,69 +375,83 @@ public static class DynamicWaves
             float w = MathHelper.Clamp(k.VerticalRel, -MaxVerticalSpeed, MaxVerticalSpeed);
 
             int first = k.Radius < 1.5f ? 0 : k.Radius < 6f ? 1 : 2;
-            float remaining = 1f;
-            for (int c = first; c < Cascades && remaining > 0.01f; c++)
+            float rOwn = Math.Max(k.Radius, (float)(2.5 * TexelSize[first]));
+            for (int c = first; c < Cascades; c++)
             {
                 double lx = m.X / TexelSize[c] - origin[c].X;
                 double ly = m.Y / TexelSize[c] - origin[c].Y;
-                double edge = Math.Max(Math.Abs(lx), Math.Abs(ly));
-                float fade = c == Cascades - 1 ? (edge < Size / 2 ? 1f : 0f) : (float)MathHelper.Clamp((FadeEnd - edge) / FadeWidth, 0.0, 1.0);
-                float weight = remaining * fade;
-                remaining -= c == Cascades - 1 ? remaining : weight;
-                if (weight <= 0.01f)
+                if (Math.Max(Math.Abs(lx), Math.Abs(ly)) >= Size / 2)
                     continue;
-                if (contactCount[c] >= MaxContactsPerCascade)
+                int layer = c == first ? OwnLayer[c] : InheritedLayer[c];
+                if (contactCount[layer] >= MaxContactsPerCascade)
                 {
                     dropped++;
                     continue;
                 }
                 float r = Math.Max(k.Radius, (float)(2.5 * TexelSize[c]));
-                int n = contactCount[c]++;
-                var list = contacts[c];
-                list[n * 2] = new Vector4((float)(m.X - origin[c].X * TexelSize[c]), (float)(m.Y - origin[c].Y * TexelSize[c]), r, k.Submerged * weight);
-                list[n * 2 + 1] = new Vector4(u.X * HorizontalPush * settings.WakeStrength, u.Y * HorizontalPush * settings.WakeStrength,
-                    VerticalPush * settings.SplashStrength * w * Math.Abs(w) / r, k.Foam * settings.InteractionFoam);
+                float scale = rOwn / r;
+                float scale2 = scale * scale;
+                int n = contactCount[layer]++;
+                var list = contacts[layer];
+                list[n * 2] = new Vector4((float)(m.X - origin[c].X * TexelSize[c]), (float)(m.Y - origin[c].Y * TexelSize[c]), r, k.Submerged);
+                list[n * 2 + 1] = new Vector4(u.X * HorizontalPush * settings.WakeStrength * scale2, u.Y * HorizontalPush * settings.WakeStrength * scale2,
+                    VerticalPush * settings.SplashStrength * w * Math.Abs(w) / r * scale, k.Foam * settings.InteractionFoam * scale2);
             }
         }
         if (dropped > 0 && now - lastContactLog > Stopwatch.Frequency * 10)
         {
             lastContactLog = now;
-            Log.Warn($"Dynamic waves: {dropped} contacts over the limit of {MaxContactsPerCascade} per cascade were left out");
+            Log.Warn($"Dynamic waves: {dropped} contacts over the limit of {MaxContactsPerCascade} per layer were left out");
         }
     }
 
-    private static void Dispatch(MyRenderContext rc, int c, int mode, Vector2I previous, ref DynamicWavesSettings settings)
+    /// <summary>
+    /// One dispatch of a layer: a step, a remap, or (with the cascade's own layer) the cascade's display, which adds the
+    /// inherited layer where the next finer cascade has faded out.
+    /// </summary>
+    private static void Dispatch(MyRenderContext rc, int layer, int mode, Vector2I previous, ref DynamicWavesSettings settings)
     {
+        int c = LayerCascade[layer];
         double dx = TexelSize[c];
+        int inherited = mode == ModeDisplay ? InheritedLayer[c] : -1;
+        Vector4 finer = Vector4.Zero;
+        if (inherited >= 0)
+        {
+            double dxF = TexelSize[c - 1];
+            finer = new Vector4((float)(origin[c].X * dx - origin[c - 1].X * dxF), (float)(origin[c].Y * dx - origin[c - 1].Y * dxF),
+                (float)(1 / dxF), FadeEnd);
+        }
         float life = Math.Max(settings.FoamLife, 1f);
         var header = new SimHeader
         {
             Origin = new Int4(origin[c].X, origin[c].Y, previous.X, previous.Y),
-            Step = new Vector4((float)StepSeconds, (float)(9.81 * StepSeconds * StepSeconds / dx), (float)(Damping[c] * StepSeconds), Viscosity),
+            Step = new Vector4((float)StepSeconds, (float)(9.81 * StepSeconds * StepSeconds / dx), (float)(Damping[layer] * StepSeconds), Viscosity),
             CascadeP = new Vector4((float)dx, (float)(1 / dx), (float)Math.Exp(-StepSeconds / life),
                 (float)Math.Min(FoamDiffusion * StepSeconds / (dx * dx), 0.2)),
             FoamP = new Vector4(BreakingFoam * settings.InteractionFoam, BreakingSlope, FoamMax, MaxHeight),
-            Misc = new Vector4(displayAlpha, mode == ModeStep ? contactCount[c] : 0, 0f, 0f),
+            Misc = new Vector4(displayAlpha, mode == ModeStep ? contactCount[layer] : 0, inherited >= 0 ? 1f : 0f, 1f / FadeWidth),
             Remap0 = remap0,
             Remap1 = remap1,
             RemapOrigin = new Int4(remapOrigin.X, remapOrigin.Y, 0, 0),
+            Finer = finer,
         };
         IConstantBuffer cb = rc.GetObjectCB(SimCbSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
         mapping.WriteAndPosition(ref header);
-        mapping.WriteAndPosition(contacts[c], MaxContactsPerCascade * 2, 0);
+        mapping.WriteAndPosition(contacts[layer], MaxContactsPerCascade * 2, 0);
         mapping.Unmap();
 
-        IUavTexture source = latest[c] == 0 ? stateA[c] : stateB[c];
-        IUavTexture target = mode == ModeDisplay ? display[c] : (latest[c] == 0 ? stateB[c] : stateA[c]);
+        IUavTexture source = latest[layer] == 0 ? stateA[layer] : stateB[layer];
+        IUavTexture target = mode == ModeDisplay ? display[c] : (latest[layer] == 0 ? stateB[layer] : stateA[layer]);
         rc.ComputeShader.SetUav(0, null);
         rc.ComputeShader.SetSrv(0, source);
+        rc.ComputeShader.SetSrv(1, inherited >= 0 ? (latest[inherited] == 0 ? stateA[inherited] : stateB[inherited]) : null);
         rc.ComputeShader.SetUav(0, target);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, cb.Buffer);
         rc.ComputeShader.Set(Shaders[mode]);
         rc.Dispatch(Size / 16, Size / 16, 1);
         if (mode != ModeDisplay)
-            latest[c] ^= 1;
+            latest[layer] ^= 1;
     }
 
     private static void UnbindCompute(MyRenderContext rc)
@@ -419,6 +459,7 @@ public static class DynamicWaves
         rc.ComputeShader.Set(null);
         rc.ComputeShader.SetUav(0, null);
         rc.ComputeShader.SetSrv(0, null);
+        rc.ComputeShader.SetSrv(1, null);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, null);
     }
 

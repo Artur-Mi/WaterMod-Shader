@@ -125,6 +125,10 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   remap pass per cascade. The torus logic was checked against a 512 x 512 fixed grid: after several window moves the
   heights inside the window match to 5e-7 m. The outer 16 texels are a sponge that damps waves before they can wrap;
   the shaders fade a cascade out between 80 and 104 texels from its window centre.
+  *Changed after the step 3 check (range):* each contact also pushes an inherited layer in every coarser cascade (a
+  copy at least 2.5 texels wide that moves the same water), and a cascade's display adds that layer only where the next
+  finer cascade has faded out. Waves then carry on past a window's edge: a character's rings past 26 m, a boat's wake
+  past 104 m, out to about 400 m. Five simulations instead of three.
 - **D4. A compute shader with shared-memory tiles** (`DynWavesCS.hlsl`): each 16 x 16 tile loads its heights and a
   6-texel apron once, then the 137-tap kernel reads shared memory. The contacts go in a constant buffer and each tile
   culls them itself, so there is no splat pass and no blend state. One shader in three modes (step, display, remap).
@@ -173,13 +177,14 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
 
 | Slot | Contents | Passes |
 |---|---|---|
-| b11 | `DynSim`: header (8 float4) + 128 contacts × 2 float4 = 4224 bytes | compute |
-| t0 / u0 | the cascade's state (read) / the next state or the display (written) | compute |
+| b11 | `DynSim`: header (9 float4) + 128 contacts × 2 float4 = 4240 bytes | compute |
+| t0 / u0 | the layer's state (read) / the next state or the display (written) | compute |
+| t1 | display mode: the cascade's inherited layer (M8 fix) | compute |
 | t5–t7 | `DynWave0..2`: the display of cascades 0–2 | surface (vertex and pixel), volume |
 | s3 | the game's `TextureSampler`, also bound on the vertex stage | surface |
 
 The constant buffers stay all different sizes: b8 grows from 720 to 880 bytes (10 float4 more), b9 is 57 344, b10
-5152, b11 4224.
+5152, b11 4240.
 
 Layouts that must match:
 
@@ -381,4 +386,9 @@ water. The prototype suggests the compute passes cost well under these, but noth
   errors. In-game: a character's splash far too small (user). Measured offline at 8 m/s: rings 0.05 m at 2 m,
   0.003 m at 5 m; cascade 0 damping (0.3/s) killed them and the push was tuned on pictures drawn 3x tall.
 - 2026-12-08, M8 fix (user agreed): `VerticalPush` 0.7 -> 2.1, cascade 0 damping 0.3 -> 0.05/s, character radius
-  0.5 -> 1.0 m; offline: rings 0.52 m at 2 m, 0.17 m at 5 m, 0.06 m at 8 m. In-game check pending.
+  0.5 -> 1.0 m; offline: rings 0.52 m at 2 m, 0.17 m at 5 m, 0.06 m at 8 m. In game: looks cheap, the range limit
+  far too short (user); the missing spray looks cheapest (a later whitewater milestone).
+- 2026-12-09, M8 fix (user agreed): range. Contacts also push an inherited layer in each coarser cascade, shown
+  where the finer cascade has faded (D3). Copy pushes scaled by own / copy radius (vertical) and its square
+  (horizontal, foam); inherited damping 0.05/s. Offline, a 1 m copy of a 0.25 m splash: 0.049 / 0.019 / 0.006 m at
+  10 / 15 / 20 m against 0.056 / 0.027 / 0.004 m. Shader check 17 OK; build 0 errors. In-game check pending.
