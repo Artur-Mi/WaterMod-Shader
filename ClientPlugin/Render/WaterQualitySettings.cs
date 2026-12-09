@@ -18,6 +18,7 @@ public sealed class WaterQualitySettings
     public float LocalLightCount;
     public bool LocalLightShadows;
     public FoamStyle FoamStyle; // M8: not driven by the presets; ForPreset uses Rich
+    public bool DynamicWaves;
     public bool Budgeted = true;
 
     public static WaterQualitySettings FromConfig(Config c) => new WaterQualitySettings
@@ -34,6 +35,7 @@ public sealed class WaterQualitySettings
         LocalLightCount = c.LocalLightCount,
         LocalLightShadows = c.LocalLightShadows,
         FoamStyle = c.FoamStyle,
+        DynamicWaves = c.DynamicWaves,
     };
 
     /// <summary>The preset's values, as <see cref="Config"/> applies them.</summary>
@@ -54,6 +56,7 @@ public sealed class WaterQualitySettings
             LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f },
             LocalLightShadows = q >= 2,
             FoamStyle = FoamStyle.Rich,
+            DynamicWaves = q >= 1,
         };
     }
 
@@ -68,7 +71,7 @@ public sealed class WaterQualitySettings
     }
 
     public override string ToString() =>
-        $"{Label} (Refraction {Refraction}, Reflections {Reflections}, Caustics {Caustics}, Ripples {Ripples}, Glow {Glow:F2}, MeshDetail {MeshDetail:F2}, LocalLights {LocalLights}, LocalLightCount {LocalLightCount:F0}, LocalLightShadows {LocalLightShadows}, FoamStyle {FoamStyle})";
+        $"{Label} (Refraction {Refraction}, Reflections {Reflections}, Caustics {Caustics}, Ripples {Ripples}, Glow {Glow:F2}, MeshDetail {MeshDetail:F2}, LocalLights {LocalLights}, LocalLightCount {LocalLightCount:F0}, LocalLightShadows {LocalLightShadows}, FoamStyle {FoamStyle}, DynamicWaves {DynamicWaves})";
 }
 
 /// <summary>
@@ -106,6 +109,7 @@ public static class CostSweep
             high.With("High-NoLightShadows", s => s.LocalLightShadows = false),
             // M8
             high.With("High-ClassicFoam", s => s.FoamStyle = FoamStyle.Classic),
+            high.With("High-NoDynamicWaves", s => s.DynamicWaves = false),
         };
     }
 

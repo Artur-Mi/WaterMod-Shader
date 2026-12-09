@@ -370,4 +370,6 @@ water. The prototype suggests the compute passes cost well under these, but noth
 
 - 2026-12-08, step 1 built: Rich foam (`FoamStyle`, default Rich), the M8 b8 constants (`DynParams.x` stays 0),
   the dynamic-wave sampling in `WaterVS`/`WaterPS` (inert), debug view `DynamicWaves`, cost-sweep step
-  `High-ClassicFoam`. Shader check: all 14 permutations OK; build 0 errors. In-game check pending.
+  `High-ClassicFoam`. Shader check: all 14 permutations OK; build 0 errors. In-game check passed (user).
+- 2026-12-08, step 2 built: the Interaction settings, `WaterContacts` on the game thread, contact drawing in
+  `DebugDraw`, cost-sweep step `High-NoDynamicWaves`. Shader check OK; build 0 errors. In-game check pending.

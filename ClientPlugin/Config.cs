@@ -84,6 +84,12 @@ public class Config : INotifyPropertyChanged
     private bool localLightShadows = true;
     private float lightScatter = 1f;
     private FoamStyle foamStyle = FoamStyle.Rich;
+    private bool dynamicWaves = true;
+    private float wakeStrength = 1f;
+    private float splashStrength = 1f;
+    private float interactionFoam = 1f;
+    private float foamLife = 25f;
+    private bool hideModWakes = true;
     private bool costSweep = false;
     private bool applyingPreset;
 
@@ -101,7 +107,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref enabled, value);
     }
 
-    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, Local lights, Local light count and Local light shadows. Changing one of those switches to Custom.")]
+    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, Local lights, Local light count, Local light shadows and Dynamic waves. Changing one of those switches to Custom.")]
     public WaterQuality Quality
     {
         get => quality;
@@ -261,6 +267,49 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref lightScatter, value);
     }
 
+    [Separator("Interaction")]
+    [Checkbox(description: "Waves from ships, characters and objects touching the water: bow waves and wakes behind moving hulls, rings where things fall in or come out, and the foam they churn up. Runs a small wave simulation around the camera on the GPU.")]
+    public bool DynamicWaves
+    {
+        get => dynamicWaves;
+        set => SetDriven(ref dynamicWaves, value);
+    }
+
+    [Slider(0f, 3f, 0.05f, description: "Height of the waves moving hulls and bodies push up: bow waves and wakes.")]
+    public float WakeStrength
+    {
+        get => wakeStrength;
+        set => SetField(ref wakeStrength, value);
+    }
+
+    [Slider(0f, 3f, 0.05f, description: "Height of the rings from things falling into or coming out of the water, and from explosions at the surface.")]
+    public float SplashStrength
+    {
+        get => splashStrength;
+        set => SetField(ref splashStrength, value);
+    }
+
+    [Slider(0f, 3f, 0.05f, description: "How much foam wakes, splashes and breaking bow waves leave on the water.")]
+    public float InteractionFoam
+    {
+        get => interactionFoam;
+        set => SetField(ref interactionFoam, value);
+    }
+
+    [Slider(5f, 120f, 1f, description: "Seconds the foam of wakes and splashes takes to fade to about a third.")]
+    public float FoamLife
+    {
+        get => foamLife;
+        set => SetField(ref foamLife, value);
+    }
+
+    [Checkbox(description: "Hide the Water Mod's flat foam wake sprites behind grids while Dynamic waves draws the wakes, on the seas this plugin draws.")]
+    public bool HideModWakes
+    {
+        get => hideModWakes;
+        set => SetField(ref hideModWakes, value);
+    }
+
     [Separator("Debug")]
     [Dropdown(description: "Show one term of the sea shading instead of the final colour")]
     public WaterDebugView DebugView
@@ -318,6 +367,7 @@ public class Config : INotifyPropertyChanged
             LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full;
             LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f };
             LocalLightShadows = q >= 2;
+            DynamicWaves = q >= 1;
         }
         finally
         {

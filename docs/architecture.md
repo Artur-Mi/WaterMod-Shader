@@ -45,7 +45,7 @@ The game's light beams (`ReflectorCone*` billboards) are added on the game threa
 
 | Where it runs | What runs there | May touch |
 |---|---|---|
-| Game thread, every simulation tick | `Plugin.Update` → `WaterModBridge.Update`, `WaterTakeover.Update`, `WaterDebugDraw.Draw`, `WaveParityProbe.Update`; the prefix on the mod's `WaterRenderComponent.Draw`; `UnderwaterFogPatch` (postfix on `MySectorWeatherComponent.ApplyCurrentWeather`); `BeamPatches` | Mod and game objects |
+| Game thread, every simulation tick | `Plugin.Update` → `WaterModBridge.Update`, `WaterTakeover.Update`, `WaterContacts.Update` (M8), `WaterDebugDraw.Draw`, `WaveParityProbe.Update`; the prefix on the mod's `WaterRenderComponent.Draw`; `UnderwaterFogPatch` (postfix on `MySectorWeatherComponent.ApplyCurrentWeather`); `BeamPatches` | Mod and game objects |
 | Render thread | `LocalLightSplit.BeginFrame` / `EndFrame`, `GpuTimer.Collect`, `ShadowCascadeSkipPatch` | Render objects; the immediate context |
 | Render jobs (worker threads, deferred contexts) | Lighting job: `LocalLightSplit.Capture`. Transparent job: `WaterRenderer.Draw` (with `OceanQuadtree`, `WaterLights.Select`, `GlareDimming.Set`), `WaterRenderer.DrawVolume`, `FlarePatch` | `WaterSnapshot`, render objects, the context passed in. Never mod objects. No allocation, LINQ or locks per frame |
 
@@ -53,6 +53,8 @@ The hand-off is by immutable objects published with a reference swap:
 
 - `WaterModBridge.Current`: a `WaterFrame` holding one `WaterSnapshot` per water planet, rebuilt every tick.
 - `WaterRenderer.PublishHandled(WaterSnapshot[])`: the planets the plugin draws, set by `WaterTakeover`.
+- `WaterContacts.Current` (M8): a `ContactFrame` with this tick's water contacts (grids, characters, objects,
+  explosions), rebuilt every tick on the handled planets.
 - `Config.Current`: plain fields, read on both sides; the renderer turns them into a `WaterQualitySettings` per frame.
 
 The wave clock is extrapolated on the render side from the snapshot's `WaveTimer` and ticks per second, so waves move
@@ -71,6 +73,8 @@ ClientPlugin/
   Bridge/
     WaterModBridge.cs        the mod's API (message 50271) plus reflection for what it lacks; builds the WaterFrame
     WaterSnapshot.cs         immutable per-planet data for the render side
+    WaterContacts.cs         M8, game thread: the contacts that push the dynamic waves (entity query, grid cells,
+                             surface height and rise rate, explosions), the CPU cost log
     ModSurfaceSuppression.cs hides the mod's sea on handled planets: prefix on the mod's Draw (patched by name per
                              session), or a filter on MyTransparentGeometry.AddBillboards if that fails
   Render/

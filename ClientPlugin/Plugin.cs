@@ -39,6 +39,7 @@ public class Plugin : IPlugin
             harmony.PatchAll(Assembly.GetExecutingAssembly());
             WaterModBridge.Init();
             WaterTakeover.Init();
+            WaterContacts.Init(); // M8
             Log.Info($"Initialized (Enabled {Config.Current.Enabled}, DebugDraw {Config.Current.DebugDraw}, assets {AssetFolder ?? "none"})");
         }
         catch (Exception e)
@@ -51,6 +52,7 @@ public class Plugin : IPlugin
     {
         // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
         WaterTakeover.Dispose();
+        WaterContacts.Dispose(); // M8
         WaterModBridge.Dispose();
         Instance = null;
     }
@@ -65,6 +67,8 @@ public class Plugin : IPlugin
             // the sea back to the mod at once and turning it on takes it again.
             WaterModBridge.Update();
             WaterTakeover.Update();
+            // M8: what touches the sea near the camera, for the dynamic waves.
+            WaterContacts.Update(WaterTakeover.Handled, Config.Current.Enabled && Config.Current.DynamicWaves);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
             WaveParityProbe.Update();

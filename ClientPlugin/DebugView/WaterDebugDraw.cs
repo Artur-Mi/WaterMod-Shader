@@ -58,6 +58,7 @@ public static class WaterDebugDraw
 
                 DrawMarkers(w, origin, t1, t2, thickness);
             }
+            DrawContacts();
         }
         catch (Exception e)
         {
@@ -95,6 +96,24 @@ public static class WaterDebugDraw
             Vector3D surface = getPoint(sphere, planet);
             MyTransparentGeometry.AddPointBillboard(Material, MarkerColor, surface, thickness * 4f, 0f);
             Line(sphere, surface, LinkColor, thickness * 0.5f);
+        }
+    }
+
+    /// <summary>
+    /// M8: the contacts the dynamic waves get: a point per piece of an object that crosses the surface, green when its
+    /// centre is at the surface, red when it barely touches, and a white line along its velocity.
+    /// </summary>
+    private static void DrawContacts()
+    {
+        var frame = WaterContacts.Current;
+        for (int i = 0; i < frame.Count; i++)
+        {
+            WaterContact k = frame.Contacts[i];
+            var color = new Vector4(1f - k.Submerged, k.Submerged, 0.1f, 1f);
+            MyTransparentGeometry.AddPointBillboard(Material, color, k.Position, Math.Max(k.Radius * 0.3f, 0.08f), 0f);
+            float speed = k.Velocity.Length();
+            if (speed > 0.5f)
+                Line(k.Position, k.Position + (Vector3D)(k.Velocity / speed) * Math.Min(speed, 20f), Vector4.One, 0.04f);
         }
     }
 

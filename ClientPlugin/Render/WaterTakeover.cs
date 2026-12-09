@@ -25,6 +25,9 @@ public static class WaterTakeover
     private static Assembly patchedFor;
     private static string lastState;
 
+    /// <summary>M8: the planets handed over at the last tick (game thread), for WaterContacts.</summary>
+    public static WaterSnapshot[] Handled { get; private set; } = new WaterSnapshot[0];
+
     public static void Init()
     {
         WaterModBridge.SessionUnloading += OnSessionUnloading;
@@ -40,6 +43,9 @@ public static class WaterTakeover
     {
         WaterRenderer.PublishHandled(new WaterSnapshot[0]);
         BeamTint.Publish(new WaterSnapshot[0]);
+        Handled = new WaterSnapshot[0];
+        WaterContacts.Clear();          // M8
+        DynamicWaves.ResetForSession(); // M8
         WaterRenderer.WantShaders = false;
         ModSurfaceSuppression.Remove();
         patchedFor = null;
@@ -102,6 +108,7 @@ public static class WaterTakeover
         // The order matters for a clean hand-over: hide the mod's sea and start drawing together.
         ModSurfaceSuppression.SetHandled(handled);
         WaterRenderer.PublishHandled(handled);
+        Handled = handled;
         BeamTint.Publish(handled);
         Patches.UnderwaterFogPatch.Neutralise = !Config.Current.UseModUnderwaterFog && CameraInHandledSea(handled);
 
