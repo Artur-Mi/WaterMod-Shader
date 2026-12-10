@@ -12,9 +12,11 @@ there, and with `DynamicWaves` off and `FoamStyle` Classic the sea looks exactly
 
 ## Where it stands
 
-Planned 2026-12-08; nothing is wired in yet. Five files were written and checked during planning and are in the
-repository, unused until the steps wire them in ([section 4](#4-data-slots-and-files)). The exact edits for steps 1–4
-are in [m8-edits.md](m8-edits.md).
+Planned 2026-12-08. Steps 1–4 are built, each with the user's in-game report in the [progress log](#progress-log),
+followed by fixes to range, contacts, drawing and how hulls push the water (the hull-push rework and the fast-hull fix
+looked good in game, 2026-12-10). Next: the foam and bubble steps F0–F7 in
+[m8-foam-bubbles.md](m8-foam-bubbles.md), then step 5 (cost, tuning and closing). The exact edits for steps 1–4 are in
+[m8-edits.md](m8-edits.md).
 
 ## Work plan
 
@@ -479,4 +481,4 @@ water. The prototype suggests the compute passes cost well under these, but noth
   hull about 0 from 13 m/s up (was +0.4 m); wakes steady with speed (4 m craft 0.15 / -0.33 m at 13-100 m/s, 10 m raft
   0.4 / -0.7 m at 13-60 m/s). `scenes.py all`: raft at 20 m/s 0.42 / -0.73 m (was 0.21 / -0.37 m), bows lower (raft
   5 m/s 0.49 m, boat 0.13 m, frigate 0.39 m: part was the mound), drop and character unchanged. Shader check 17 OK;
-  build 0 errors. In-game check pending.
+  build 0 errors. In game: looks good (user, 2026-12-10).
