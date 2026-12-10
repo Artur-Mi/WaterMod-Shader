@@ -29,7 +29,7 @@ public struct WaterContact
     public float Foam;
     /// <summary>
     /// M8 fix: the water a piece of a grid's hull displaces near the surface (m^3), pressed into the sea as a pressure
-    /// head (DynamicWaves); 0 for bodies.
+    /// head (DynamicWaves), times the fast-hull boost; 0 for bodies.
     /// </summary>
     public float Displaced;
     /// <summary>M8 fix: a piece of a grid's hull. It pushes by the water it displaces; bodies push as a dipole.</summary>
@@ -82,6 +82,10 @@ public static class WaterContacts
     private const double DepthSpread = 2.0;
     private const double HeadDraft = 1.2;
     private const double AgitationSeconds = 4.0;
+    // M8 fix (fast hulls): above its own wave speed sqrt(g L), L the grid's longest side, a hull outruns the water it
+    // presses down and the waves it makes fade as 1 / v; its push grows by v / sqrt(g L) there so small fast craft keep a
+    // wake (tools/dynwaves/fast.py: a 4 m craft 0.15 / -0.33 m from 13 to 100 m/s, a 10 m raft 0.4 / -0.7 m).
+    private const double Gravity = 9.81;
 
     private static volatile ContactFrame current = ContactFrame.Empty;
     public static ContactFrame Current => current;
@@ -90,6 +94,7 @@ public static class WaterContacts
     {
         public int Blocks;
         public float CellSize;
+        public float Length;     // the grid's longest side (m)
         public Vector3[] Cells;  // grid-local centres of the occupied cells (m)
         public int BuiltTick;
         public int SeenTick;
@@ -312,9 +317,9 @@ public static class WaterContacts
     /// A round piece of radius r at its centre: kept when it crosses the surface, with its push and foam. cell: for a
     /// cell of a grid's hull, its size (m), and draftCap the most draft that makes waves (m): the cell then also reports
     /// the water it displaces, from the surface down to the depth where the cells stop counting (continuous there), and
-    /// its radius grows with the depth of that water.
+    /// its radius grows with the depth of that water; boost multiplies that water for a fast grid (see Gravity).
     /// </summary>
-    private static void AddBody(Vector3D centre, float r, Vector3 velocity, double cell = 0, double draftCap = 0)
+    private static void AddBody(Vector3D centre, float r, Vector3 velocity, double cell = 0, double draftCap = 0, double boost = 1)
     {
         SurfaceAt(centre, out double y, out double rise, out Vector3D slope, out Vector3D up);
         float s = (float)MathHelper.Clamp(1 - Math.Abs(y) / (1.5 * r), 0.0, 1.0);
@@ -327,7 +332,7 @@ public static class WaterContacts
             double bottom = Math.Max(y - cell / 2, -deepest);
             if (top > bottom)
             {
-                displaced = (float)(cell * cell * Math.Min(top - bottom, draftCap));
+                displaced = (float)(cell * cell * Math.Min(top - bottom, draftCap) * boost);
                 double depth = -(top + bottom) / 2 * DepthSpread;
                 radius = (float)Math.Sqrt(r * r + depth * depth);
             }
@@ -385,7 +390,13 @@ public static class WaterContacts
         double since = hull.AgitationStamp == 0 ? 0 : (tickStamp - hull.AgitationStamp) / (double)Stopwatch.Frequency;
         hull.Agitation = Math.Max(grid.Physics.LinearVelocity.Length(), hull.Agitation * Math.Exp(-Math.Max(since, 0) / AgitationSeconds));
         hull.AgitationStamp = tickStamp;
-        double draftCap = HeadDraft * hull.Agitation * hull.Agitation / (2 * 9.81);
+        double draftCap = HeadDraft * hull.Agitation * hull.Agitation / (2 * Gravity);
+
+        // Above the hull's own wave speed its push grows with its horizontal speed (see Gravity).
+        Vector3D up = Vector3D.Normalize(volume.Center - water.Center);
+        Vector3D velocity = grid.Physics.LinearVelocity;
+        double speedH = (velocity - up * Vector3D.Dot(velocity, up)).Length();
+        double boost = Math.Max(1.0, speedH / Math.Sqrt(Gravity * Math.Max(hull.Length, 1f)));
 
         MatrixD world = grid.WorldMatrix;
         float r = hull.CellSize * 0.75f;
@@ -398,7 +409,7 @@ public static class WaterContacts
             Vector3D p = Vector3D.Transform((Vector3D)local, ref world);
             if (Math.Abs((p - water.Center).Length() - surfaceR) > band)
                 continue;
-            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p), hull.CellSize, draftCap);
+            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p), hull.CellSize, draftCap, boost);
         }
     }
 
@@ -433,7 +444,7 @@ public static class WaterContacts
         foreach (var c in cellSet)
             cells[i++] = new Vector3((min.X + c.X * k + (k - 1) * 0.5f) * gs, (min.Y + c.Y * k + (k - 1) * 0.5f) * gs, (min.Z + c.Z * k + (k - 1) * 0.5f) * gs);
         cellSet.Clear();
-        return new GridHull { Blocks = grid.BlocksCount, CellSize = gs * k, Cells = cells, BuiltTick = tick, SeenTick = tick };
+        return new GridHull { Blocks = grid.BlocksCount, CellSize = gs * k, Length = extent * gs, Cells = cells, BuiltTick = tick, SeenTick = tick };
     }
 
     /// <summary>An explosion touching the surface pushes the water down hard for ExplosionSeconds, with a lot of foam.</summary>

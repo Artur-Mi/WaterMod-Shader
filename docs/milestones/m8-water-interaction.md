@@ -164,6 +164,20 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   -> 0.55 m; a 20 m boat at 10 m/s 0.38/-0.36 -> 0.36/-0.54 m, bow 0.17 -> 0.67 m, a clean V; an 80 m frigate with 5 m
   draft at 12 m/s 0.13/-0.14 -> 1.07/-1.40 m, bow 0.14 -> 1.12 m; the frigate dropped at 20 m/s, ring at 50 m 0.28 ->
   1.43 m after 3 s; a character falling in at 8 m/s about unchanged (0.34 -> 0.46 m at 2 m after 2 s).
+  *Changed after the first in-game check of the rework (fast hulls, M8 fix):* a hull faster than about `sqrt(g L)`
+  outruns the dent it presses, so drawing `h + P` put the water it displaces on top of it (in game a raft at 13 m/s
+  sat under a mound of water; offline the mean over a 10 m raft's footprint was +0.38 m at 13 m/s, +0.46 m at 30 and
+  60 m/s), and its waves faded as 1 / v (raft wake 0.29 / 0.12 / 0.06 m at 13 / 30 / 60 m/s; a 4 m craft 0.07 m at
+  13 m/s, 0.01 m at 100 m/s). Now the shaders draw `h + clamp(-h, min(P, 0), max(P, 0))` (`ShownWaves`): the head hides
+  the dent it presses, up to `|P|` in its own direction, and never lifts the water above its height; at rest the sea
+  stays flat as before. The height cap applies to what can be shown (`h` limited to `±MaxHeight` beyond the dent). A
+  grid's displaced water is multiplied by `max(1, v / sqrt(g L))`, v its horizontal speed and L its longest side, so
+  fast small craft keep a wake (big ships at normal speeds unchanged: an 80 m frigate from 28 m/s). Offline with the
+  windows following the boat (`tools/dynwaves/fast.py`): water over the hull about 0 from 13 m/s up; a 4 m craft's
+  wake 0.15 / -0.33 m from 13 to 100 m/s, the raft's 0.4 / -0.7 m from 13 to 60 m/s and while speeding up to 14 m/s;
+  the frigate at 12 m/s 1.02 / -1.13 m. A tall bow wave ahead of a fast hull is gone (part of it was the mound
+  spilling forward; a fast hull throws spray instead, which is for the whitewater milestone). Tried and dropped:
+  moving the water inside the footprint out across its edge each step (bow piles of 2-3 m).
 - **D6. Grids as coarse cells.** Each grid is cut once into cells of `k x k x k` block positions, with `k` chosen so its
   longest side has at most 16 cells (at most 1500 cells), cached by entity id and rebuilt at most once a second when
   its block count changes. Only cells within a band of the surface cost anything per tick. Neighbouring cells' dipoles
@@ -229,8 +243,8 @@ Layouts that must match:
   the corner of world texel `Origin`, `p` the pressure head at the centre (m of water), and `(ax, ay, vz, foam)`, the
   pushes already scaled by the settings and by the weight `s` (hull push rework; the size is unchanged).
 - State texel: `(height, height one step earlier, foam, pressure head)` (the head at the first height's time; the
-  waves are height + head); display texel: `(waves, dh/dx, dh/dy, foam)` along the map axes, the height interpolated
-  between the last two steps plus the latest head. The remap pass copies all four channels.
+  step's convolution acts on height + head); display texel: `(waves, dh/dx, dh/dy, foam)` along the map axes, the
+  waves `ShownWaves` of the height interpolated between the last two steps and the latest head. The remap pass copies all four channels.
 - The M8 block at the end of `WaterGlobals` (b8), after `ShoreFrac[3]`: `DynParams` (x on, y foam display strength,
   z FoamStyle Rich), `DynAxisX`, `DynAxisY` (map metres per metre of camera-relative offset), `DynCascadeA[3]` (storage
   texel coordinate of the foot point, texels per metre, 256), `DynCascadeB[3]` (offset of the foot point from the
@@ -457,5 +471,12 @@ water. The prototype suggests the compute passes cost well under these, but noth
   water with a depth spread and a speed-based draft cap (D6); bands routed to coarser own layers with a band guard
   (D7); damping 0.05/s on all layers. Offline before -> after: raft at 5 m/s wake 0.16 -> 1.07 m, bow 0.15 -> 0.77 m;
   boat at 10 m/s a clean V, bow 0.17 -> 0.67 m; frigate at 12 m/s 0.13 -> 1.07 m; dropped frigate ring at 50 m 0.28 ->
-  1.43 m (D5). b11 stays 16 528 bytes. Shader check 17 OK; build 0 errors. GPU cost not measured. In-game check
-  pending.
+  1.43 m (D5). b11 stays 16 528 bytes. Shader check 17 OK; build 0 errors. GPU cost not measured. In game (user,
+  screenshot): a raft at 13 m/s sits under a mound of water instead of pushing it aside.
+- 2026-12-10, M8 fix (user agreed): fast hulls. The display draws `ShownWaves` (the head hides the dent, never lifts
+  the water), the cap is on what can be shown, and a grid's displaced water grows by `v / sqrt(g L)` above its own
+  wave speed (D5). New offline scene `tools/dynwaves/fast.py` (windows follow the boat, all cascades): water over the
+  hull about 0 from 13 m/s up (was +0.4 m); wakes steady with speed (4 m craft 0.15 / -0.33 m at 13-100 m/s, 10 m raft
+  0.4 / -0.7 m at 13-60 m/s). `scenes.py all`: raft at 20 m/s 0.42 / -0.73 m (was 0.21 / -0.37 m), bows lower (raft
+  5 m/s 0.49 m, boat 0.13 m, frigate 0.39 m: part was the mound), drop and character unchanged. Shader check 17 OK;
+  build 0 errors. In-game check pending.

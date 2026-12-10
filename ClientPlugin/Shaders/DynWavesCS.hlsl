@@ -10,8 +10,9 @@
 // column, y = texture row) lives at storage texel w & DYN_MASK. The window of world texels in use is
 // [Origin - N/2, Origin + N/2); when the CPU moves Origin, storage texels whose world texel changed are read as 0.
 // State channels: x the water's height (m), y the same one step earlier, z foam density, w the hulls' pressure head at
-// x's time (m of water, M8 fix). The waves the shaders draw are x + w: under a hull at rest x settles at -w (the water it
-// displaces), so the sea around it stays flat while the dent stays hidden under the hull.
+// x's time (m of water, M8 fix). The shaders draw x + clamp(-x, min(w, 0), max(w, 0)) (ShownWaves): the head hides the
+// dent it presses (under a hull at rest x settles at -w, so the sea around it stays flat), but never draws water above
+// its height (a fast hull outruns its dent; drawing x + w put the water it displaces on top of it, M8 fix).
 // Written during planning and compile-checked with tools/compile_shaders.py (all three modes, cs_5_0).
 
 #define DYN_N 256
@@ -198,10 +199,12 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     float lapV = vN + vS + vE + vW - 4 * vC;
 
     // Velocity damping (M8 fix: the iWave form h (2 - a) - hp also pulled every height back to 0, a spring that made
-    // all waves longer than a few texels swing with the same period). The cap is on the waves, not on the dents.
+    // all waves longer than a few texels swing with the same period). The cap is on what can be shown, the height
+    // beyond the dent the pressure hides (M8 fix: a fast hull's head can be far over the cap).
     float dt = Step.x;
     float hn = (2 * h - (1 - Step.z) * hp - Step.y * conv + accel * dt * dt + Step.w * lapV) / (1 + Step.z);
-    float wave = clamp(hn + press, -FoamP.w, FoamP.w);
+    hn = clamp(hn, -FoamP.w - max(press, 0), FoamP.w + max(-press, 0));
+    float wave = hn + press;
 
     // Sponge: the last DYN_SPONGE texels damp the waves away before they can wrap round the torus.
     float edge = EdgeDistance(w);
@@ -218,15 +221,22 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 
 #elif defined(DYN_MODE_DISPLAY)
 
+// What the shaders draw of a height h under a pressure head p: the head hides the dent it presses (up to |p|, in its
+// own direction) and never lifts the water above its height (M8 fix).
+float ShownWaves(float h, float p)
+{
+    return h + clamp(-h, min(p, 0), max(p, 0));
+}
+
 // Height interpolated between the last two steps (smooth at frame rates above the 60 Hz step), its gradient along the
 // map axes (per metre), and the foam. The window did not move since the last step, so nothing here was recycled.
 float InterpolatedHeight(int2 s, out float foam)
 {
     float4 v = State.Load(int3(s & DYN_MASK, 0));
     foam = v.z;
-    // The waves: the water's height plus the hulls' pressure head (the dents stay hidden under the hulls). The head is
+    // The waves: the water's height, its dents under the hulls hidden by their pressure head (ShownWaves). The head is
     // the latest step's for both times, so a hull's edge lags by up to one step of its motion.
-    float h = lerp(v.y, v.x, Misc.x) + v.w;
+    float h = ShownWaves(lerp(v.y, v.x, Misc.x), v.w);
     [branch] if (Misc.z > 0)
     {
         // The inherited layer shows where the finer cascade's display fade (DynamicWaves.hlsli) is below 1.
@@ -234,7 +244,7 @@ float InterpolatedHeight(int2 s, out float foam)
         float2 local = m * Finer.z;
         float show = 1 - saturate((Finer.w - max(abs(local.x), abs(local.y))) * Misc.w);
         float4 vi = StateInherited.Load(int3(s & DYN_MASK, 0));
-        h += (lerp(vi.y, vi.x, Misc.x) + vi.w) * show;
+        h += ShownWaves(lerp(vi.y, vi.x, Misc.x), vi.w) * show;
         foam += vi.z * show;
     }
     return h;

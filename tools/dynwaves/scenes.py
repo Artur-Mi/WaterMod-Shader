@@ -63,6 +63,7 @@ class Hull:
         deepest = band - c / 2   # the water a cell displaces counts down to this depth
         a = np.hypot(speed, w) if agitation is None else agitation
         draft_cap = HEAD_DRAFT * a * a / (2 * sim.G)
+        boost = max(1.0, speed / np.sqrt(sim.G * self.length))   # WaterContacts: fast hulls (Gravity)
         ch, sh = np.cos(heading), np.sin(heading)
         out = []
         for lx, ly, lz in self.cells:
@@ -82,7 +83,7 @@ class Hull:
             else:
                 depth = -(top + bottom_) / 2 if slab > 0 else 0.0
                 rc = np.hypot(r, DEPTH_SPREAD * depth)
-                out.append((px, py, rc, s, 0.0, 0.0, w, foam, c * c * min(slab, draft_cap), np.hypot(ux, uy)))
+                out.append((px, py, rc, s, 0.0, 0.0, w, foam, c * c * min(slab, draft_cap) * boost, np.hypot(ux, uy)))
         return out
 
 
@@ -192,6 +193,7 @@ def run_hull(name, hull, draft, speed, turn_rate=0.0, seconds=None, frac=0.6, sc
         view = Cascade.__new__(Cascade)
         view.X, view.Y, view.dx = own.X, own.Y, own.dx
         view.h, view.p, view.foam = near, 0 * near, own.foam
+        view.legacy = True   # near is already what is shown: wave = h + 0
         text = summary(label, view, x, hull.length)
         panels = [(near, own.foam, own.dx)]
         if far:

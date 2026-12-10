@@ -64,8 +64,12 @@ class Cascade:
 
     @property
     def wave(self):
-        """What the shaders draw: the height of the waves over the swell (m)."""
-        return self.h + self.p
+        """What the shaders draw (ShownWaves): the height of the waves over the swell (m). The pressure head hides the
+        dent it presses, up to |p| in its own direction, and never lifts the water above its height (a fast hull
+        outruns its dent; legacy: h + p, which put the water it displaces on top of it)."""
+        if self.legacy:
+            return self.h + self.p
+        return self.h + np.clip(-self.h, np.minimum(self.p, 0), np.maximum(self.p, 0))
 
     def pushes(self, contacts):
         """contacts: (x, y, r, s, ux, uy, w, foam[, volume, ...]) in metres, m/s, foam per second, m^3; r raised to 2.5
@@ -123,7 +127,8 @@ class Cascade:
             hn = np.clip((h * (2 - ad) - hp + force) / (1 + ad), -MAX_HEIGHT, MAX_HEIGHT)
         else:
             hn = (2 * h - (1 - ad) * hp + force) / (1 + ad)
-            hn = np.clip(hn + press, -MAX_HEIGHT, MAX_HEIGHT) - press
+            # the cap is on what can be shown: the height beyond the dent the pressure hides
+            hn = np.clip(hn, -MAX_HEIGHT - np.maximum(press, 0), MAX_HEIGHT + np.maximum(-press, 0))
         slope = np.hypot(np.roll(wave, -1, 1) - np.roll(wave, 1, 1), np.roll(wave, -1, 0) - np.roll(wave, 1, 0)) * 0.5 / self.dx
         f = self.foam
         lap_f = np.roll(f, 1, 0) + np.roll(f, -1, 0) + np.roll(f, 1, 1) + np.roll(f, -1, 1) - 4 * f
