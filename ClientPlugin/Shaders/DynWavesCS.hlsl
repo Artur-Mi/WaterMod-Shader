@@ -9,7 +9,9 @@
 // Storage: a DYN_N x DYN_N texture used as a torus. World texel w (integer, along the frame's map axes, x = texture
 // column, y = texture row) lives at storage texel w & DYN_MASK. The window of world texels in use is
 // [Origin - N/2, Origin + N/2); when the CPU moves Origin, storage texels whose world texel changed are read as 0.
-// State channels: x height (m), y height one step earlier (m), z foam density, w unused.
+// State channels: x the water's height (m), y the same one step earlier, z foam density, w the hulls' pressure head at
+// x's time (m of water, M8 fix). The waves the shaders draw are x + w: under a hull at rest x settles at -w (the water it
+// displaces), so the sea around it stays flat while the dent stays hidden under the hull.
 // Written during planning and compile-checked with tools/compile_shaders.py (all three modes, cs_5_0).
 
 #define DYN_N 256
@@ -19,6 +21,8 @@
 #define DYN_APRON (DYN_TILE + 2 * DYN_P)
 #define DYN_MAX_CONTACTS 512 // was 128: a frigate's hull alone lost 199 contacts (M8 fix)
 #define DYN_SPONGE 16.0
+#define DYN_BAND 9.0 // the pressure's band edge (texels): each contact's pressure minus the same spread over
+                     // r^2 + (DYN_BAND dx)^2, so a cascade only gets the waves it runs well (DynamicWaves.PressureBand)
 
 cbuffer DynSim : register(b11)
 {
@@ -32,10 +36,11 @@ cbuffer DynSim : register(b11)
     float4 Remap1;      //        old world texel coordinate y, the same with Remap1
     int4 RemapOrigin;   // xy the old window centre (world texel)
     float4 Finer;       // display: xy this window's corner (Origin) minus the finer window's (m), z 1 / finer dx, w fade end (finer texels)
-    // Per contact, two float4: (x, y, r, s) with x, y in metres from the corner of world texel Origin.xy, r the radius
-    // (m), s the weight (0..1, how much of the object crosses the surface); (ax, ay, vz, foam): the horizontal push
-    // (WakeStrength x horizontal velocity, m/s^2 per unit of q), the vertical push (SplashStrength x w |w| / r, m/s^2)
-    // and the foam emitted per second at the centre.
+    // Per contact, two float4: (x, y, r, p) with x, y in metres from the corner of world texel Origin.xy, r the radius
+    // (m), p the pressure head at the centre (m of water: the water the piece displaces, M8 fix); (ax, ay, vz, foam):
+    // the horizontal push (WakeStrength x horizontal velocity, m/s^2 per unit of q), the vertical push (SplashStrength x
+    // w |w| / r, m/s^2) and the foam emitted per second at the centre, all three already weighted by how much of the
+    // piece crosses the surface.
     float4 Contacts[DYN_MAX_CONTACTS * 2];
 };
 
@@ -93,11 +98,12 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     int2 tile0 = (int2)(group.xy * DYN_TILE);
     uint li = local.y * DYN_TILE + local.x;
 
-    // Heights of the tile and an apron of DYN_P texels into shared memory.
+    // The waves (height plus pressure head) of the tile and an apron of DYN_P texels into shared memory.
     for (uint k = li; k < DYN_APRON * DYN_APRON; k += DYN_TILE * DYN_TILE)
     {
         int2 o = int2(k % DYN_APRON, k / DYN_APRON);
-        sH[o.y][o.x] = LoadState(tile0 + o - DYN_P).x;
+        float4 v = LoadState(tile0 + o - DYN_P);
+        sH[o.y][o.x] = v.x + v.w;
     }
     if (li == 0)
         sCount = 0;
@@ -105,6 +111,7 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 
     // Contacts that can reach this tile (conservative: a tile that holds the window's seam tests the whole window).
     float dx = CascadeP.x;
+    float band2 = DYN_BAND * DYN_BAND * dx * dx;
     uint count = (uint)Misc.y;
     int2 wFirst = WorldTexel(tile0, Origin.xy);
     int2 wLast = WorldTexel(tile0 + DYN_TILE - 1, Origin.xy);
@@ -116,7 +123,7 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     for (uint ci = li; ci < count; ci += DYN_TILE * DYN_TILE)
     {
         float4 c = Contacts[ci * 2];
-        float reach = 2 * c.z;
+        float reach = 2 * (c.w != 0 ? sqrt(c.z * c.z + band2) : c.z);
         if (all(c.xy + reach >= tMin) && all(c.xy - reach <= tMax))
         {
             uint slot;
@@ -130,7 +137,8 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     int2 w = WorldTexel(s, Origin.xy);
     uint2 c0 = local.xy + DYN_P;
 
-    // Vertical derivative of the height (deep-water operator), in texel units.
+    // Vertical derivative of the waves (deep-water operator), in texel units. The pressure head acts through the same
+    // operator as the height: a hull presses the water down towards its draft, and pushes waves out as it moves.
     float conv = 0;
     [unroll] for (int dy = -DYN_P; dy <= DYN_P; dy++)
     [unroll] for (int dxk = -DYN_P; dxk <= DYN_P; dxk++)
@@ -139,59 +147,73 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
             conv += Kernel[abs(dy)][abs(dxk)] * sH[c0.y + dy][c0.x + dxk];
     }
 
-    float h = sH[c0.y][c0.x];
     float4 here = LoadState(s);
+    float h = here.x;
     float hp = here.y;
     float foam = here.z;
+    float p = here.w;
 
     // Pushes of the contacts: a dipole for horizontal motion (water piles up ahead, drops behind), a ring-balanced
-    // bump for vertical motion relative to the surface (zero net volume), and the foam they churn up.
+    // bump for vertical motion relative to the surface (zero net volume), the foam they churn up, and the pressure
+    // head of the water they displace (M8 fix), less its long waves (DYN_BAND; zero net volume too).
     float2 xm = ((float2)(w - Origin.xy) + 0.5) * dx;
     float accel = 0;
     float emit = 0;
+    float press = 0;
     uint n = sCount;
     for (uint i = 0; i < n; i++)
     {
         uint ci = sList[i];
         float4 pr = Contacts[ci * 2];
         float4 push = Contacts[ci * 2 + 1];
-        float2 q = (xm - pr.xy) / pr.z;
-        float rho2 = dot(q, q);
+        float2 d = xm - pr.xy;
+        float r2 = pr.z * pr.z;
+        float rho2 = dot(d, d) / r2;
         if (rho2 < 4)
         {
-            float g = exp(-2 * rho2) * pr.w;
-            accel += (dot(push.xy, q) + push.z * (1 - 2 * rho2)) * g;
+            float g = exp(-2 * rho2);
+            accel += (dot(push.xy, d) / pr.z + push.z * (1 - 2 * rho2)) * g;
             emit += push.w * g;
+            press += pr.w * g;
+        }
+        [branch] if (pr.w != 0)
+        {
+            float rb2 = r2 + band2;
+            float rhob2 = dot(d, d) / rb2;
+            if (rhob2 < 4)
+                press -= pr.w * (r2 / rb2) * exp(-2 * rhob2);
         }
     }
 
-    // Viscosity on the vertical velocity: only the shortest waves on the grid feel it.
+    // Viscosity on the vertical velocity of the water: only the shortest waves on the grid feel it.
+    float4 lN = LoadState(s + int2(0, 1));
+    float4 lS = LoadState(s + int2(0, -1));
+    float4 lE = LoadState(s + int2(1, 0));
+    float4 lW = LoadState(s + int2(-1, 0));
     float vC = h - hp;
-    float vN = sH[c0.y + 1][c0.x] - LoadState(s + int2(0, 1)).y;
-    float vS = sH[c0.y - 1][c0.x] - LoadState(s + int2(0, -1)).y;
-    float vE = sH[c0.y][c0.x + 1] - LoadState(s + int2(1, 0)).y;
-    float vW = sH[c0.y][c0.x - 1] - LoadState(s + int2(-1, 0)).y;
+    float vN = sH[c0.y + 1][c0.x] - lN.w - lN.y;
+    float vS = sH[c0.y - 1][c0.x] - lS.w - lS.y;
+    float vE = sH[c0.y][c0.x + 1] - lE.w - lE.y;
+    float vW = sH[c0.y][c0.x - 1] - lW.w - lW.y;
     float lapV = vN + vS + vE + vW - 4 * vC;
 
+    // Velocity damping (M8 fix: the iWave form h (2 - a) - hp also pulled every height back to 0, a spring that made
+    // all waves longer than a few texels swing with the same period). The cap is on the waves, not on the dents.
     float dt = Step.x;
-    float hn = (h * (2 - Step.z) - hp - Step.y * conv + accel * dt * dt + Step.w * lapV) / (1 + Step.z);
-    hn = clamp(hn, -FoamP.w, FoamP.w);
+    float hn = (2 * h - (1 - Step.z) * hp - Step.y * conv + accel * dt * dt + Step.w * lapV) / (1 + Step.z);
+    float wave = clamp(hn + press, -FoamP.w, FoamP.w);
 
-    // Sponge: the last DYN_SPONGE texels damp everything away before it can wrap round the torus.
+    // Sponge: the last DYN_SPONGE texels damp the waves away before they can wrap round the torus.
     float edge = EdgeDistance(w);
     float keep = edge <= 0 ? 0 : 1 - 0.08 * pow(saturate((DYN_SPONGE - edge) / DYN_SPONGE), 2);
 
-    // Foam: spreads a little, fades, is churned up by the contacts and by steep (breaking) slopes.
-    float fN = LoadState(s + int2(0, 1)).z;
-    float fS = LoadState(s + int2(0, -1)).z;
-    float fE = LoadState(s + int2(1, 0)).z;
-    float fW = LoadState(s + int2(-1, 0)).z;
+    // Foam: spreads a little, fades, is churned up by the contacts and by steep (breaking) slopes of the waves.
     float2 slope2 = float2(sH[c0.y][c0.x + 1] - sH[c0.y][c0.x - 1], sH[c0.y + 1][c0.x] - sH[c0.y - 1][c0.x]) * (0.5 * CascadeP.y);
     float breaking = max(length(slope2) - FoamP.y, 0) * FoamP.x;
-    float fn = (foam + CascadeP.w * (fN + fS + fE + fW - 4 * foam)) * CascadeP.z + (emit + breaking) * dt;
+    float fn = (foam + CascadeP.w * (lN.z + lS.z + lE.z + lW.z - 4 * foam)) * CascadeP.z + (emit + breaking) * dt;
     fn = clamp(fn, 0, FoamP.z);
 
-    Output[s] = float4(hn * keep, h * keep, fn * keep, 0);
+    Output[s] = float4(wave * keep - press, (h + p) * keep - p, fn * keep, press);
 }
 
 #elif defined(DYN_MODE_DISPLAY)
@@ -202,7 +224,9 @@ float InterpolatedHeight(int2 s, out float foam)
 {
     float4 v = State.Load(int3(s & DYN_MASK, 0));
     foam = v.z;
-    float h = lerp(v.y, v.x, Misc.x);
+    // The waves: the water's height plus the hulls' pressure head (the dents stay hidden under the hulls). The head is
+    // the latest step's for both times, so a hull's edge lags by up to one step of its motion.
+    float h = lerp(v.y, v.x, Misc.x) + v.w;
     [branch] if (Misc.z > 0)
     {
         // The inherited layer shows where the finer cascade's display fade (DynamicWaves.hlsli) is below 1.
@@ -210,7 +234,7 @@ float InterpolatedHeight(int2 s, out float foam)
         float2 local = m * Finer.z;
         float show = 1 - saturate((Finer.w - max(abs(local.x), abs(local.y))) * Misc.w);
         float4 vi = StateInherited.Load(int3(s & DYN_MASK, 0));
-        h += lerp(vi.y, vi.x, Misc.x) * show;
+        h += (lerp(vi.y, vi.x, Misc.x) + vi.w) * show;
         foam += vi.z * show;
     }
     return h;
@@ -250,7 +274,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float4 v = lerp(lerp(LoadOld(t0), LoadOld(t0 + int2(1, 0)), f.x),
                     lerp(LoadOld(t0 + int2(0, 1)), LoadOld(t0 + int2(1, 1)), f.x), f.y);
     float edge = EdgeDistance(WorldTexel(s, Origin.xy));
-    Output[s] = edge <= 0 ? 0 : float4(v.xyz, 0);
+    Output[s] = edge <= 0 ? 0 : v;
 }
 
 #endif

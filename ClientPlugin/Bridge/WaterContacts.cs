@@ -27,6 +27,13 @@ public struct WaterContact
     public float VerticalRel;
     /// <summary>Foam the piece churns up, per second at its centre, before the InteractionFoam setting.</summary>
     public float Foam;
+    /// <summary>
+    /// M8 fix: the water a piece of a grid's hull displaces near the surface (m^3), pressed into the sea as a pressure
+    /// head (DynamicWaves); 0 for bodies.
+    /// </summary>
+    public float Displaced;
+    /// <summary>M8 fix: a piece of a grid's hull. It pushes by the water it displaces; bodies push as a dipole.</summary>
+    public bool Hull;
 }
 
 /// <summary>The contacts of one simulation tick, published by reference swap. Never changed after it is published.</summary>
@@ -54,7 +61,8 @@ public sealed class ContactFrame
 /// surface of the sea nearest the camera, within <see cref="QueryRadius"/> of the camera's foot point, and publishes them
 /// as <see cref="WaterContact"/>s for <see cref="DynamicWaves"/> on the render side. A grid is cut into coarse cells
 /// (at most <see cref="MaxCellsPerAxis"/> along its longest axis), cached per grid and rebuilt when its block count
-/// changes; only cells near the waterline cost anything. Explosions at the surface become short downward pushes.
+/// changes; only cells near the waterline cost anything. Each cell reports the water it displaces (M8 fix: a moving hull
+/// presses that water aside, which makes its bow wave and wake). Explosions at the surface become short downward pushes.
 /// The surface is the mod's (swell and tide, through WaveNoiseMirror), never the dynamic waves.
 /// Fails alone: the first error stops the contacts for the session (the waves then just stay calm).
 /// Written during planning and compile-checked against the game's assemblies.
@@ -67,6 +75,13 @@ public static class WaterContacts
     private const int MaxCellsPerGrid = 1500;
     private const float CharacterRadius = 1.0f; // M8 fix: was 0.5; the body's footprint and its +-1.5 m crossing band
     private const double ExplosionSeconds = 0.15;
+    // M8 fix (hull push), tuned offline with tools/dynwaves (scenes.py: DEPTH_SPREAD, HEAD_DRAFT):
+    // a cell's radius grows by twice the depth of the water it displaces (deep water only moves the long waves), and the
+    // draft that makes waves is at most HeadDraft x v^2 / 2g, v the grid's speed fading over AgitationSeconds (a slow
+    // boxy hull otherwise makes steep short waves no real hull makes; a dropped grid keeps its push while it settles).
+    private const double DepthSpread = 2.0;
+    private const double HeadDraft = 1.2;
+    private const double AgitationSeconds = 4.0;
 
     private static volatile ContactFrame current = ContactFrame.Empty;
     public static ContactFrame Current => current;
@@ -78,6 +93,8 @@ public static class WaterContacts
         public Vector3[] Cells;  // grid-local centres of the occupied cells (m)
         public int BuiltTick;
         public int SeenTick;
+        public double Agitation;   // m/s: the grid's speed, fading over AgitationSeconds (M8 fix)
+        public long AgitationStamp;
     }
 
     private struct Explosion
@@ -100,6 +117,7 @@ public static class WaterContacts
     private static WaterContact[] buffer = new WaterContact[64];
     private static int count;
     private static int tick;
+    private static long tickStamp;
     private static bool rebuiltThisTick;
     private static bool failed;
     private static bool subscribed;
@@ -177,6 +195,7 @@ public static class WaterContacts
         count = 0;
         rebuiltThisTick = false;
         long now = Stopwatch.GetTimestamp();
+        tickStamp = now;
         var camera = MyAPIGateway.Session?.Camera;
         water = null;
         if (enabled && handled != null && camera != null)
@@ -289,12 +308,31 @@ public static class WaterContacts
         buffer[count++] = contact;
     }
 
-    /// <summary>A round piece of radius r at its centre: kept when it crosses the surface, with its push and foam.</summary>
-    private static void AddBody(Vector3D centre, float r, Vector3 velocity)
+    /// <summary>
+    /// A round piece of radius r at its centre: kept when it crosses the surface, with its push and foam. cell: for a
+    /// cell of a grid's hull, its size (m), and draftCap the most draft that makes waves (m): the cell then also reports
+    /// the water it displaces, from the surface down to the depth where the cells stop counting (continuous there), and
+    /// its radius grows with the depth of that water.
+    /// </summary>
+    private static void AddBody(Vector3D centre, float r, Vector3 velocity, double cell = 0, double draftCap = 0)
     {
         SurfaceAt(centre, out double y, out double rise, out Vector3D slope, out Vector3D up);
         float s = (float)MathHelper.Clamp(1 - Math.Abs(y) / (1.5 * r), 0.0, 1.0);
-        if (s <= 0)
+        float displaced = 0;
+        float radius = r;
+        if (cell > 0)
+        {
+            double deepest = 1.5 * r + 1 - cell / 2;
+            double top = Math.Min(y + cell / 2, 0);
+            double bottom = Math.Max(y - cell / 2, -deepest);
+            if (top > bottom)
+            {
+                displaced = (float)(cell * cell * Math.Min(top - bottom, draftCap));
+                double depth = -(top + bottom) / 2 * DepthSpread;
+                radius = (float)Math.Sqrt(r * r + depth * depth);
+            }
+        }
+        if (s <= 0 && displaced <= 0)
             return;
         Vector3D v = velocity;
         double vUp = Vector3D.Dot(v, up);
@@ -306,10 +344,12 @@ public static class WaterContacts
         {
             Position = centre,
             Velocity = velocity,
-            Radius = r,
+            Radius = radius,
             Submerged = s,
             VerticalRel = (float)wRel,
             Foam = (float)(0.08 * Math.Max(speedH - 1, 0) + 0.3 * Math.Max(Math.Abs(wRel) - 0.5, 0)),
+            Displaced = displaced,
+            Hull = cell > 0,
         };
         Add(ref contact);
     }
@@ -329,11 +369,23 @@ public static class WaterContacts
         bool changed = hull != null && hull.Blocks != grid.BlocksCount && tick - hull.BuiltTick > 60;
         if (hull == null || (changed && !rebuiltThisTick))
         {
+            GridHull old = hull;
             hull = BuildHull(grid);
+            if (old != null)
+            {
+                hull.Agitation = old.Agitation;
+                hull.AgitationStamp = old.AgitationStamp;
+            }
             hulls[grid.EntityId] = hull;
             rebuiltThisTick = true;
         }
         hull.SeenTick = tick;
+
+        // The grid's speed, fading over AgitationSeconds once it slows down: it caps the draft that makes waves.
+        double since = hull.AgitationStamp == 0 ? 0 : (tickStamp - hull.AgitationStamp) / (double)Stopwatch.Frequency;
+        hull.Agitation = Math.Max(grid.Physics.LinearVelocity.Length(), hull.Agitation * Math.Exp(-Math.Max(since, 0) / AgitationSeconds));
+        hull.AgitationStamp = tickStamp;
+        double draftCap = HeadDraft * hull.Agitation * hull.Agitation / (2 * 9.81);
 
         MatrixD world = grid.WorldMatrix;
         float r = hull.CellSize * 0.75f;
@@ -346,7 +398,7 @@ public static class WaterContacts
             Vector3D p = Vector3D.Transform((Vector3D)local, ref world);
             if (Math.Abs((p - water.Center).Length() - surfaceR) > band)
                 continue;
-            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p));
+            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p), hull.CellSize, draftCap);
         }
     }
 

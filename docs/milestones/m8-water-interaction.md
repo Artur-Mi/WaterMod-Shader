@@ -117,6 +117,14 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   `|k|` within ±7 % for wavelengths of 3 to 16 texels in every direction, never negative, and the weights sum to 0; at
   60 Hz the step is stable with a margin of over 100. Waves longer than 16 texels run slower than real (accepted: the
   next coarser cascade carries those lengths).
+  *Found with the hull push rework (M8 fix):* for long waves the kernel acts like water about 3 texels deep, so no
+  wave runs faster than 5.48 m/s x sqrt(texel): 2.7 / 5.5 / 11 m/s on the 0.25 / 1 / 4 m cascades. A source moving near
+  that speed piles up a resonant crest; faster, it makes the smooth Mach V again. The bands and the band guard of D5
+  keep the pushes out of that range. The step's damping was also a spring: the iWave form `(h (2 - a) - hp) / (1 + a)`
+  means `hn - 2h + hp = -a (hn + h)`, a restoring force of about 2a/dt² on every height, so at the 1 m cascade's damping
+  (0.15/s) every wave longer than about 4 m swung with one ~1.4 s period (32 m waves: 1.44 s against 4.53 s in deep
+  water), which squeezed any wake into a strip behind the hull. Now `hn = (2h - (1 - a) hp - ...) / (1 + a)`, a =
+  damping x dt: the height decays as e^(-damping t) and nothing else changes.
 - **D3. Three cascades, each on a torus around the camera.** 256 x 256 texels of 0.25 m, 1 m and 4 m (windows of 64 m,
   256 m and 1024 m). The texels are fixed in the world on a map of the sea: the gnomonic projection onto the plane
   tangent at an anchor point. Each window is centred on whole texels near the camera's foot point and moves in whole
@@ -141,16 +149,42 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   a 0.3 m crater and rings of about 0.2 m after a second (`tools/dynwaves/scenes.py`). As tuned after the step 3
   check: `VerticalPush` 2.1, cascade 0 damping 0.05/s, character radius 1 m; at 8 m/s rings of about 0.5 m at 2 m and
   0.17 m at 5 m (`tools/dynwaves`). Heights are clamped to ±2.5 m.
+  *Changed with the hull push rework (M8 fix):* the weight `s` is folded into the pushes on the CPU, and hulls no
+  longer push as dipoles. A hull's piece reports the water it displaces (D6), pressed into the sea as a pressure head
+  `P` (m of water: the linear free-surface condition with surface pressure): the kernel acts on `h + P`, and the
+  shaders draw `h + P`, so a hull at rest leaves flat water and its dent stays hidden under it. Each contact's pressure
+  is a Gaussian `p e^(-2 d²/r²)`, `p = Displaced x PressurePush (0.5) x WakeStrength / (π r² / 2)`, minus the same
+  volume spread over `R² = r² + (9 dx)²` (`DYN_BAND`, zero net volume): a cascade only gets the waves it runs well, and
+  the longer band goes to the coarser cascades (D7). A band in a coarser cascade is multiplied by
+  `1 - 0.6 exp(-((v / (5.48 sqrt(dx)) - 1) / 0.2)²)`, v the horizontal speed (`BandGuard`): it kills the resonance of
+  D2 (a frigate at 12 m/s on the 4 m cascade). Damping is 0.05/s on all five layers (was 0.05, 0.15, 0.05, 0.06, 0.05)
+  with the damping form of D2. The cap of ±2.5 m and the sponge apply to `h + P`. Offline before -> after
+  (`tools/dynwaves/scenes.py all`): a 10 x 7.5 m raft with 1.25 m draft at 5 m/s, wake 0.16/-0.17 -> 1.07/-0.54 m and
+  bow 0.15 -> 0.77 m; the raft at 20 m/s 0.40/-0.42 m (a strip under the foam) -> 0.21/-0.37 m as a narrow V, bow 0.09
+  -> 0.55 m; a 20 m boat at 10 m/s 0.38/-0.36 -> 0.36/-0.54 m, bow 0.17 -> 0.67 m, a clean V; an 80 m frigate with 5 m
+  draft at 12 m/s 0.13/-0.14 -> 1.07/-1.40 m, bow 0.14 -> 1.12 m; the frigate dropped at 20 m/s, ring at 50 m 0.28 ->
+  1.43 m after 3 s; a character falling in at 8 m/s about unchanged (0.34 -> 0.46 m at 2 m after 2 s).
 - **D6. Grids as coarse cells.** Each grid is cut once into cells of `k x k x k` block positions, with `k` chosen so its
   longest side has at most 16 cells (at most 1500 cells), cached by entity id and rebuilt at most once a second when
   its block count changes. Only cells within a band of the surface cost anything per tick. Neighbouring cells' dipoles
   cancel, so only the hull's outline makes waves, while the whole waterline area churns foam; as the hull moves on, that
-  foam becomes the trail. Characters are one disc of 0.5 m; floating objects, bags, meteors and missiles one disc of
+  foam becomes the trail.
+  *Changed with the hull push rework (M8 fix):* cells have no dipole (bodies keep it). Each cell reports `Displaced` =
+  c² x min(slab, draftCap), slab its part below the swell surface, counted down to `1.5 r + 1 - c/2` (r = 0.75 c, so it
+  is continuous where the cell band drops the cell). Its radius grows to `sqrt(r² + (2 x slab centroid depth)²)`: deep
+  water only moves long waves. `draftCap = 1.2 a² / 2g`, a the grid's speed fading over 4 s (`Agitation`, per grid,
+  kept over a hull rebuild): a slow boxy hull otherwise makes steep short waves no real hull makes, a dropped grid keeps
+  its push while it settles, and a grid at rest or riding the swell pushes nothing.
+  Characters are one disc of 0.5 m; floating objects, bags, meteors and missiles one disc of
   0.8 x their bounding radius (0.25–3 m).
 - **D7. Contacts go to the cascade that fits them.** Radius under 1.5 m: the 0.25 m cascade; under 6 m: the 1 m one;
   else the 4 m one. Outside that cascade's window they move to the next coarser one, blended over the fade band, with
   the radius raised to at least 2.5 texels (smaller discs excited the shortest waves of the grid, which ran slower in
   some directions and made square rings in the prototype).
+  *Hull push rework (M8 fix):* a hull piece's pressure goes to its own cascade's own layer only, and the longer band of
+  it to the own layer of each coarser cascade as a pressure-only contact of radius
+  `rBand = sqrt(rPrev² + (9 dxPrev)²)` (no 2.5-texel raise, so the bands add up exactly), weakened by the band guard.
+  The tiles cull a pressure contact at `2 sqrt(r² + (9 dx)²)`.
 - **D8. Foam is part of the simulation.** Each cascade carries a foam density: churned up by the contacts (0.08 per
   second per m/s of horizontal speed over 1 m/s, 0.3 per m/s of vertical speed over 0.5 m/s) and by slopes steeper
   than 0.3 (breaking crests), spreading a little (0.3 m²/s) and fading with `FoamLife` (25 s). The shaders draw it with
@@ -191,10 +225,12 @@ Layouts that must match:
 - `cbuffer DynSim` (`DynWavesCS.hlsl`) and `SimHeader` + contacts (`DynamicWaves.cs`): `int4 Origin` (xy window centre
   now, zw at the previous step), `Step` (dt, g dt² / dx, damping × dt, viscosity), `CascadeP` (dx, 1 / dx, foam decay
   per step, foam diffusion per step), `FoamP` (breaking rate, breaking slope, foam max, max height), `Misc` (display
-  interpolation, contact count), `Remap0`, `Remap1`, `int4 RemapOrigin`; then per contact `(x, y, r, s)` in metres from
-  the corner of world texel `Origin` and `(ax, ay, vz, foam)`, the pushes already scaled by the settings.
-- State texel: `(height, height one step earlier, foam, 0)`; display texel: `(height, dh/dx, dh/dy, foam)` along the
-  map axes, height interpolated between the last two steps.
+  interpolation, contact count), `Remap0`, `Remap1`, `int4 RemapOrigin`; then per contact `(x, y, r, p)` in metres from
+  the corner of world texel `Origin`, `p` the pressure head at the centre (m of water), and `(ax, ay, vz, foam)`, the
+  pushes already scaled by the settings and by the weight `s` (hull push rework; the size is unchanged).
+- State texel: `(height, height one step earlier, foam, pressure head)` (the head at the first height's time; the
+  waves are height + head); display texel: `(waves, dh/dx, dh/dy, foam)` along the map axes, the height interpolated
+  between the last two steps plus the latest head. The remap pass copies all four channels.
 - The M8 block at the end of `WaterGlobals` (b8), after `ShoreFrac[3]`: `DynParams` (x on, y foam display strength,
   z FoamStyle Rich), `DynAxisX`, `DynAxisY` (map metres per metre of camera-relative offset), `DynCascadeA[3]` (storage
   texel coordinate of the foot point, texels per metre, 256), `DynCascadeB[3]` (offset of the foot point from the
@@ -372,6 +408,10 @@ water. The prototype suggests the compute passes cost well under these, but noth
 - The refraction through the water does not follow the dynamic waves (D12).
 - Splashes of bullets and of the mod's own `SimulatedSplash` droplets do not push the water.
 - At most 512 contacts per layer and 512 per tick; with more, the rest are left out (logged).
+- The display pairs the latest step's pressure head with both interpolated heights, so a hull's edge lags by up to
+  one step of its motion (about 0.3 m at 20 m/s).
+- The waves' top speed is 5.48 m/s x sqrt(texel) per cascade (D2): a fast small hull spreads its wake as a narrow V
+  rather than a tall bow wave.
 
 ## Progress log
 
@@ -410,3 +450,12 @@ water. The prototype suggests the compute passes cost well under these, but noth
 - 2026-12-09, M8 fix: `WaterContacts` takes entities nearest the camera first (the query's order let a big grid
   farther away use the whole budget of 512). Offline a 10 m raft at 5.4 m/s makes waves of about 0.25 m. Build 0
   errors. In-game check pending.
+- 2026-12-09, M8 fix (user agreed): hulls push by the water they displace; damping without the spring. Offline
+  (`tools/dynwaves`): the step's iWave damping was a spring (all long waves swung at ~1.4 s on the 1 m cascade), the
+  per-cell dipoles ignored size and draft and cancelled inside the hull, and the kernel caps the wave speed at
+  5.48 m/s x sqrt(texel) (D2). Now: pressure head in state `w`, drawn as height + head (D5); cells report displaced
+  water with a depth spread and a speed-based draft cap (D6); bands routed to coarser own layers with a band guard
+  (D7); damping 0.05/s on all layers. Offline before -> after: raft at 5 m/s wake 0.16 -> 1.07 m, bow 0.15 -> 0.77 m;
+  boat at 10 m/s a clean V, bow 0.17 -> 0.67 m; frigate at 12 m/s 0.13 -> 1.07 m; dropped frigate ring at 50 m 0.28 ->
+  1.43 m (D5). b11 stays 16 528 bytes. Shader check 17 OK; build 0 errors. GPU cost not measured. In-game check
+  pending.

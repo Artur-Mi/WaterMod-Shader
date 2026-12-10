@@ -52,12 +52,13 @@ public static class DynamicWaves
     public const double MaxCameraHeight = 1500;
 
     public static readonly double[] TexelSize = { 0.25, 1.0, 4.0 };
-    // The simulations (layers): their cascade, whether they hold the coarser copies, and their damping (1/s). Cascade 0
-    // was 0.3 (splash rings died within 3 m, M8 fix); the inherited layers use 0.05 so the copies match the fine rings
-    // (tools/dynwaves, 1 m copy of a 0.25 m splash: 0.049 / 0.019 m at 10 / 15 m against 0.056 / 0.027 m).
+    // The simulations (layers): their cascade, whether they hold the coarser copies, and their damping (1/s: the waves'
+    // height decays as e^(-damping t)). M8 fix (hull push): 0.05 everywhere; before, the step's iWave damping form also
+    // pulled every height back to 0, a spring that made all waves longer than a few texels swing at one period (1.4 s
+    // on the 1 m cascade at its 0.15), which flattened wakes into a strip behind the hull.
     private const int Layers = 5;
     private static readonly int[] LayerCascade = { 0, 1, 1, 2, 2 };
-    private static readonly float[] Damping = { 0.05f, 0.15f, 0.05f, 0.06f, 0.05f };
+    private static readonly float[] Damping = { 0.05f, 0.05f, 0.05f, 0.05f, 0.05f };
     private static readonly int[] OwnLayer = { 0, 1, 3 };
     private static readonly int[] InheritedLayer = { -1, 2, 4 };
     private const double StepSeconds = 1.0 / 60.0;
@@ -70,11 +71,16 @@ public static class DynamicWaves
     private const float FoamDiffusion = 0.3f; // m^2/s
     private const float BreakingFoam = 0.5f, BreakingSlope = 0.3f, FoamMax = 4f;
     private const float Viscosity = 0.001f;
-    // Pushes before WakeStrength and SplashStrength (tuned offline with tools/dynwaves, M8 D5): a 20 m boat at 10 m/s
-    // makes a ~0.4 m wake; a character falling in at 8 m/s rings of ~0.5 m at 2 m, ~0.17 m at 5 m (M8 fix: VerticalPush was
-    // 0.7, judged on pictures drawn 3x tall, and gave 0.05 m at 2 m). Keep tools/dynwaves/sim.py
-    // in step when changing them.
-    private const float HorizontalPush = 1.0f, VerticalPush = 2.1f;
+    // Pushes before WakeStrength and SplashStrength (tuned offline with tools/dynwaves, M8 D5): a character falling in at
+    // 8 m/s makes rings of ~0.5 m at 2 m (M8 fix: VerticalPush was 0.7, judged on pictures drawn 3x tall, and gave 0.05 m
+    // at 2 m). Hulls push by the water they displace (M8 fix, hull push): PressurePush of it as a pressure head, the
+    // part of its waves each cascade runs well (PressureBand texels: DYN_BAND in DynWavesCS.hlsl) in the hull's own
+    // cascade and the longer bands in the coarser ones, weakened by up to BandGuard where a band moves near the top speed
+    // of its cascade's waves (TopSpeed x sqrt(texel)). Keep tools/dynwaves/sim.py and scenes.py in step when changing them.
+    private const float HorizontalPush = 1.0f, VerticalPush = 2.1f, PressurePush = 0.5f;
+    private const float PressureBand = 9f;
+    private const float BandGuard = 0.6f, BandGuardWidth = 0.2f;
+    private const double TopSpeed = 5.48;
     private const float MaxHorizontalSpeed = 30f, MaxVerticalSpeed = 20f;
     private const int SimSlot = 11;          // b11, cbuffer DynSim
     private const int FirstDisplaySlot = 5;  // t5-t7
@@ -346,7 +352,10 @@ public static class DynamicWaves
     /// 6 m: 1 m; else 4 m) and to the inherited layer of every coarser cascade (M8 fix), each where it is inside that
     /// cascade's window. A copy is wider (at least 2.5 texels); its pushes are scaled so it moves the same water: the
     /// vertical push by own radius / copy radius, the horizontal one and the foam by its square. Positions are moved on
-    /// by their velocity to this frame's time (at most 50 ms).
+    /// by their velocity to this frame's time (at most 50 ms). The pushes are weighted by Submerged here.
+    /// A hull's piece (M8 fix, hull push) has no dipole; the water it displaces goes into the own layer as a pressure
+    /// head, and the longer waves of it into the own layer of each coarser cascade as a wider contact of its own (the
+    /// shader takes each contact's pressure less the same spread PressureBand texels wider, so the bands add up).
     /// </summary>
     private static void BuildContacts(ContactFrame frame, long now, ref DynamicWavesSettings settings)
     {
@@ -373,29 +382,45 @@ public static class DynamicWaves
             if (speed > MaxHorizontalSpeed)
                 u *= MaxHorizontalSpeed / speed;
             float w = MathHelper.Clamp(k.VerticalRel, -MaxVerticalSpeed, MaxVerticalSpeed);
+            float s = k.Submerged;
+            Vector2 dipole = k.Hull ? Vector2.Zero : u * (HorizontalPush * settings.WakeStrength * s);
+            float vertical = VerticalPush * settings.SplashStrength * w * Math.Abs(w) * s;
+            float foam = k.Foam * settings.InteractionFoam * s;
+            float head = k.Displaced * PressurePush * settings.WakeStrength; // m^3, spread over each contact's area below
 
             int first = k.Radius < 1.5f ? 0 : k.Radius < 6f ? 1 : 2;
             float rOwn = Math.Max(k.Radius, (float)(2.5 * TexelSize[first]));
+            float rBand = rOwn;
             for (int c = first; c < Cascades; c++)
             {
+                if (c > first)
+                    rBand = (float)Math.Sqrt(rBand * rBand + PressureBand * PressureBand * TexelSize[c - 1] * TexelSize[c - 1]);
                 double lx = m.X / TexelSize[c] - origin[c].X;
                 double ly = m.Y / TexelSize[c] - origin[c].Y;
                 if (Math.Max(Math.Abs(lx), Math.Abs(ly)) >= Size / 2)
                     continue;
-                int layer = c == first ? OwnLayer[c] : InheritedLayer[c];
-                if (contactCount[layer] >= MaxContactsPerCascade)
+                var at = new Vector2((float)(m.X - origin[c].X * TexelSize[c]), (float)(m.Y - origin[c].Y * TexelSize[c]));
+                if (c == first)
                 {
-                    dropped++;
+                    float pressure = head / (MathHelper.Pi * rOwn * rOwn / 2);
+                    if (!AddContact(OwnLayer[c], at, rOwn, pressure, dipole, vertical / rOwn, foam))
+                        dropped++;
                     continue;
                 }
-                float r = Math.Max(k.Radius, (float)(2.5 * TexelSize[c]));
-                float scale = rOwn / r;
-                float scale2 = scale * scale;
-                int n = contactCount[layer]++;
-                var list = contacts[layer];
-                list[n * 2] = new Vector4((float)(m.X - origin[c].X * TexelSize[c]), (float)(m.Y - origin[c].Y * TexelSize[c]), r, k.Submerged);
-                list[n * 2 + 1] = new Vector4(u.X * HorizontalPush * settings.WakeStrength * scale2, u.Y * HorizontalPush * settings.WakeStrength * scale2,
-                    VerticalPush * settings.SplashStrength * w * Math.Abs(w) / r * scale, k.Foam * settings.InteractionFoam * scale2);
+                if (s > 0)
+                {
+                    float r = Math.Max(k.Radius, (float)(2.5 * TexelSize[c]));
+                    float scale = rOwn / r;
+                    if (!AddContact(InheritedLayer[c], at, r, 0f, dipole * (scale * scale), vertical / r * scale, foam * scale * scale))
+                        dropped++;
+                }
+                if (head > 0)
+                {
+                    float guard = 1 - BandGuard * (float)Math.Exp(-Sq((speed / (TopSpeed * Math.Sqrt(TexelSize[c])) - 1) / BandGuardWidth));
+                    float pressure = head * guard / (MathHelper.Pi * rBand * rBand / 2);
+                    if (!AddContact(OwnLayer[c], at, rBand, pressure, Vector2.Zero, 0f, 0f))
+                        dropped++;
+                }
             }
         }
         if (dropped > 0 && now - lastContactLog > Stopwatch.Frequency * 10)
@@ -403,6 +428,20 @@ public static class DynamicWaves
             lastContactLog = now;
             Log.Warn($"Dynamic waves: {dropped} contacts over the limit of {MaxContactsPerCascade} per layer were left out");
         }
+    }
+
+    private static double Sq(double v) => v * v;
+
+    /// <summary>One contact into a layer's list: (x, y, r, pressure head) and (dipole push, vertical push, foam).</summary>
+    private static bool AddContact(int layer, Vector2 at, float r, float pressure, Vector2 dipole, float vertical, float foam)
+    {
+        if (contactCount[layer] >= MaxContactsPerCascade)
+            return false;
+        int n = contactCount[layer]++;
+        var list = contacts[layer];
+        list[n * 2] = new Vector4(at.X, at.Y, r, pressure);
+        list[n * 2 + 1] = new Vector4(dipole.X, dipole.Y, vertical, foam);
+        return true;
     }
 
     /// <summary>
