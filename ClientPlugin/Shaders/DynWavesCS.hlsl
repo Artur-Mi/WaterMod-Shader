@@ -1,10 +1,11 @@
 // M8: dynamic waves (wakes, bow waves, splash rings, interaction foam). One cascade of a camera-following, world-anchored
 // height-field simulation per dispatch (docs/milestones/m8-water-interaction.md, D1-D4). Three modes, one per
 // permutation (ShaderSet, tools/compile_shaders.py):
-//   DYN_MODE_STEP     one time step: State (t0) -> StateOut (u0)
+//   DYN_MODE_STEP     one time step: State (t0) -> StateOut (u0), Flow (t2) -> FlowOut (u1)
 //   DYN_MODE_DISPLAY  State (t0) -> Display (u0): interpolated height, its gradient and the foam, for the water shaders;
 //                     plus the cascade's inherited layer (t1, M8 fix) where the next finer cascade has faded out
-//   DYN_MODE_REMAP    State (t0) of the old frame -> StateOut (u0) of the new frame, after the anchor moved
+//   DYN_MODE_REMAP    State (t0), Flow (t2) of the old frame -> StateOut (u0), FlowOut (u1) of the new frame, after the
+//                     anchor moved
 //
 // Storage: a DYN_N x DYN_N texture used as a torus. World texel w (integer, along the frame's map axes, x = texture
 // column, y = texture row) lives at storage texel w & DYN_MASK. The window of world texels in use is
@@ -13,6 +14,9 @@
 // x's time (m of water, M8 fix). The shaders draw x + clamp(-x, min(w, 0), max(w, 0)) (ShownWaves): the head hides the
 // dent it presses (under a hull at rest x settles at -w, so the sea around it stays flat), but never draws water above
 // its height (a fast hull outruns its dent; drawing x + w put the water it displaces on top of it, M8 fix).
+// Flow channels (M8 step F0, a second texture per layer): xy the foam's momentum m = foam x its velocity (m/s, along the
+// map axes); zw unused (F3's air goes in z). The foam moves: foam and momentum are carried by the foam's velocity
+// (semi-Lagrangian), the waves push it to and fro, it slows down (tools/dynwaves/sim.py, FLOW_LIFE, ORBITAL).
 // Written during planning and compile-checked with tools/compile_shaders.py (all three modes, cs_5_0).
 
 #define DYN_N 256
@@ -37,17 +41,22 @@ cbuffer DynSim : register(b11)
     float4 Remap1;      //        old world texel coordinate y, the same with Remap1
     int4 RemapOrigin;   // xy the old window centre (world texel)
     float4 Finer;       // display: xy this window's corner (Origin) minus the finer window's (m), z 1 / finer dx, w fade end (finer texels)
-    // Per contact, two float4: (x, y, r, p) with x, y in metres from the corner of world texel Origin.xy, r the radius
+    float4 FlowP;       // M8 step F0: x the foam's momentum kept per step exp(-dt / life), y its top speed (m/s, 0.9 texel
+                        // per step), z the waves' push on it (g dt / (2 dx), per texel of height difference)
+    // Per contact, three float4: (x, y, r, p) with x, y in metres from the corner of world texel Origin.xy, r the radius
     // (m), p the pressure head at the centre (m of water: the water the piece displaces, M8 fix); (ax, ay, vz, foam):
     // the horizontal push (WakeStrength x horizontal velocity, m/s^2 per unit of q), the vertical push (SplashStrength x
-    // w |w| / r, m/s^2) and the foam emitted per second at the centre, all three already weighted by how much of the
-    // piece crosses the surface.
-    float4 Contacts[DYN_MAX_CONTACTS * 2];
+    // w |w| / r, m/s^2) and the foam emitted per second, all three already weighted by how much of the piece crosses the
+    // surface; (tx, ty, off, rf) (M8 step F0): the velocity the foam is thrown at (m/s), and the foam's blob centred off
+    // m along it from the centre, rf wide (rf < 0: at the centre, r wide, as before F0).
+    float4 Contacts[DYN_MAX_CONTACTS * 3];
 };
 
 Texture2D<float4> State : register(t0);
 Texture2D<float4> StateInherited : register(t1); // display mode only (M8 fix)
+Texture2D<float4> Flow : register(t2);           // step and remap modes (M8 step F0)
 RWTexture2D<float4> Output : register(u0);
+RWTexture2D<float4> FlowOut : register(u1);      // step and remap modes (M8 step F0)
 
 // Fitted for this grid (planning, least squares): the convolution's symbol is |k| (deep water, w^2 = g |k|) within
 // +-7 % for wavelengths of 3 to 16 texels in every direction, never negative, and its weights sum to 0. Indexed by
@@ -78,6 +87,13 @@ float4 LoadState(int2 s)
     return same ? State.Load(int3(s, 0)) : 0;
 }
 
+// What the shaders draw of a height h under a pressure head p: the head hides the dent it presses (up to |p|, in its
+// own direction) and never lifts the water above its height (M8 fix).
+float ShownWaves(float h, float p)
+{
+    return h + clamp(-h, min(p, 0), max(p, 0));
+}
+
 // Texels from the window edge (0 on the outermost ring).
 float EdgeDistance(int2 w)
 {
@@ -88,6 +104,14 @@ float EdgeDistance(int2 w)
 }
 
 #if defined(DYN_MODE_STEP)
+
+// Flow at storage texel s, as LoadState.
+float4 LoadFlow(int2 s)
+{
+    s &= DYN_MASK;
+    bool same = all(WorldTexel(s, Origin.xy) == WorldTexel(s, Origin.zw));
+    return same ? Flow.Load(int3(s, 0)) : 0;
+}
 
 groupshared float sH[DYN_APRON][DYN_APRON];
 groupshared uint sList[DYN_MAX_CONTACTS];
@@ -123,8 +147,11 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     // More contacts than threads in a tile: each thread tests every (DYN_TILE^2)-th one.
     for (uint ci = li; ci < count; ci += DYN_TILE * DYN_TILE)
     {
-        float4 c = Contacts[ci * 2];
+        float4 c = Contacts[ci * 3];
+        float4 f = Contacts[ci * 3 + 2];
         float reach = 2 * (c.w != 0 ? sqrt(c.z * c.z + band2) : c.z);
+        if (f.w >= 0)
+            reach = max(reach, f.z + 2 * max(f.w, 1.5 * dx));
         if (all(c.xy + reach >= tMin) && all(c.xy - reach <= tMax))
         {
             uint slot;
@@ -160,13 +187,15 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     float2 xm = ((float2)(w - Origin.xy) + 0.5) * dx;
     float accel = 0;
     float emit = 0;
+    float2 kick = 0;
     float press = 0;
     uint n = sCount;
     for (uint i = 0; i < n; i++)
     {
         uint ci = sList[i];
-        float4 pr = Contacts[ci * 2];
-        float4 push = Contacts[ci * 2 + 1];
+        float4 pr = Contacts[ci * 3];
+        float4 push = Contacts[ci * 3 + 1];
+        float4 thrown = Contacts[ci * 3 + 2];
         float2 d = xm - pr.xy;
         float r2 = pr.z * pr.z;
         float rho2 = dot(d, d) / r2;
@@ -174,8 +203,22 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
         {
             float g = exp(-2 * rho2);
             accel += (dot(push.xy, d) / pr.z + push.z * (1 - 2 * rho2)) * g;
-            emit += push.w * g;
             press += pr.w * g;
+        }
+        // The foam (M8 step F0): a hull piece's is centred off m along its throw, rf wide (at least 1.5 texels), and
+        // carries the throw's momentum; a body's is at its centre, as wide as the contact.
+        [branch] if (push.w != 0)
+        {
+            float tn = length(thrown.xy);
+            float2 df = thrown.w >= 0 && tn > 1e-6 ? d - thrown.xy * (thrown.z / tn) : d;
+            float rf = thrown.w >= 0 ? max(thrown.w, 1.5 * dx) : pr.z;
+            float rhof2 = dot(df, df) / (rf * rf);
+            if (rhof2 < 4)
+            {
+                float gf = push.w * exp(-2 * rhof2);
+                emit += gf;
+                kick += gf * thrown.xy;
+            }
         }
         [branch] if (pr.w != 0)
         {
@@ -210,23 +253,43 @@ void __compute_shader(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     float edge = EdgeDistance(w);
     float keep = edge <= 0 ? 0 : 1 - 0.08 * pow(saturate((DYN_SPONGE - edge) / DYN_SPONGE), 2);
 
-    // Foam: spreads a little, fades, is churned up by the contacts and by steep (breaking) slopes of the waves.
-    float2 slope2 = float2(sH[c0.y][c0.x + 1] - sH[c0.y][c0.x - 1], sH[c0.y + 1][c0.x] - sH[c0.y - 1][c0.x]) * (0.5 * CascadeP.y);
+    // Foam: churned up by the contacts and by breaking crests: steep slopes of the waves as shown (M8 step F0: not of
+    // height + head, whose edge round a fast hull is no crest).
+    float2 slope2 = float2(ShownWaves(lE.x, lE.w) - ShownWaves(lW.x, lW.w), ShownWaves(lN.x, lN.w) - ShownWaves(lS.x, lS.w)) * (0.5 * CascadeP.y);
     float breaking = max(length(slope2) - FoamP.y, 0) * FoamP.x;
-    float fn = (foam + CascadeP.w * (lN.z + lS.z + lE.z + lW.z - 4 * foam)) * CascadeP.z + (emit + breaking) * dt;
+
+    // The foam moves (M8 step F0): foam and momentum carried one step by the foam's velocity here (at most 0.9 texel:
+    // bilinear within the neighbours), pushed by the waves' slope (the deep-water surface: du/dt = -g grad(height +
+    // head)), slowing down. They spread a little and fade, the spread taken on the neighbours as stored.
+    float4 flow = LoadFlow(s);
+    float2 u = flow.xy / max(foam, 0.01);
+    float speed = length(u);
+    if (speed > FlowP.y)
+        u *= FlowP.y / speed;
+    float2 back = (float2)s - u * (dt * CascadeP.y);
+    int2 b0 = (int2)floor(back);
+    float2 bf = back - (float2)b0;
+    float4 a00 = float4(LoadFlow(b0).xy, LoadState(b0).z, 0);
+    float4 a10 = float4(LoadFlow(b0 + int2(1, 0)).xy, LoadState(b0 + int2(1, 0)).z, 0);
+    float4 a01 = float4(LoadFlow(b0 + int2(0, 1)).xy, LoadState(b0 + int2(0, 1)).z, 0);
+    float4 a11 = float4(LoadFlow(b0 + int2(1, 1)).xy, LoadState(b0 + int2(1, 1)).z, 0);
+    float4 carried = lerp(lerp(a00, a10, bf.x), lerp(a01, a11, bf.x), bf.y);
+    float2 gradH = float2(sH[c0.y][c0.x + 1] - sH[c0.y][c0.x - 1], sH[c0.y + 1][c0.x] - sH[c0.y - 1][c0.x]);
+    float2 m = (carried.xy - carried.z * FlowP.z * gradH) * FlowP.x;
+    float4 fN = LoadFlow(s + int2(0, 1));
+    float4 fS = LoadFlow(s + int2(0, -1));
+    float4 fE = LoadFlow(s + int2(1, 0));
+    float4 fW = LoadFlow(s + int2(-1, 0));
+    float fn = (carried.z + CascadeP.w * (lN.z + lS.z + lE.z + lW.z - 4 * foam)) * CascadeP.z + (emit + breaking) * dt;
+    float2 mn = (m + CascadeP.w * (fN.xy + fS.xy + fE.xy + fW.xy - 4 * flow.xy)) * CascadeP.z + kick * dt;
+    mn *= min(1, FoamP.z / max(fn, 1e-9)); // the foam's cap keeps its velocity
     fn = clamp(fn, 0, FoamP.z);
 
     Output[s] = float4(wave * keep - press, (h + p) * keep - p, fn * keep, press);
+    FlowOut[s] = float4(mn * keep, 0, 0);
 }
 
 #elif defined(DYN_MODE_DISPLAY)
-
-// What the shaders draw of a height h under a pressure head p: the head hides the dent it presses (up to |p|, in its
-// own direction) and never lifts the water above its height (M8 fix).
-float ShownWaves(float h, float p)
-{
-    return h + clamp(-h, min(p, 0), max(p, 0));
-}
 
 // Height interpolated between the last two steps (smooth at frame rates above the 60 Hz step), its gradient along the
 // map axes (per metre), and the foam. The window did not move since the last step, so nothing here was recycled.
@@ -273,6 +336,14 @@ float4 LoadOld(int2 t)
     return inside ? State.Load(int3(t & DYN_MASK, 0)) : 0;
 }
 
+// Old flow (momentum) at old world texel t; 0 outside the old window.
+float4 LoadOldFlow(int2 t)
+{
+    int2 base = RemapOrigin.xy - DYN_N / 2;
+    bool inside = all(t >= base) && all(t < base + DYN_N);
+    return inside ? Flow.Load(int3(t & DYN_MASK, 0)) : 0;
+}
+
 [numthreads(DYN_TILE, DYN_TILE, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
@@ -283,8 +354,15 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float2 f = t - (float2)t0;
     float4 v = lerp(lerp(LoadOld(t0), LoadOld(t0 + int2(1, 0)), f.x),
                     lerp(LoadOld(t0 + int2(0, 1)), LoadOld(t0 + int2(1, 1)), f.x), f.y);
+    float4 fl = lerp(lerp(LoadOldFlow(t0), LoadOldFlow(t0 + int2(1, 0)), f.x),
+                     lerp(LoadOldFlow(t0 + int2(0, 1)), LoadOldFlow(t0 + int2(1, 1)), f.x), f.y);
+    // The momentum is a vector along the map axes: old = A new, A the remap's linear part, so new = A^-1 old.
+    float2x2 a = float2x2(Remap0.xy, Remap1.xy);
+    float det = determinant(a);
+    float2 mNew = abs(det) > 1e-6 ? float2(a._22 * fl.x - a._12 * fl.y, -a._21 * fl.x + a._11 * fl.y) / det : 0;
     float edge = EdgeDistance(WorldTexel(s, Origin.xy));
     Output[s] = edge <= 0 ? 0 : v;
+    FlowOut[s] = edge <= 0 ? 0 : float4(mNew, fl.zw);
 }
 
 #endif

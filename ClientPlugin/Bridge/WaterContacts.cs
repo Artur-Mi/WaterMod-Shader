@@ -34,6 +34,14 @@ public struct WaterContact
     public float Displaced;
     /// <summary>M8 fix: a piece of a grid's hull. It pushes by the water it displaces; bodies push as a dipole.</summary>
     public bool Hull;
+    /// <summary>
+    /// M8 step F0: the velocity a hull piece throws its foam out at (world, m/s, horizontal), its foam centred
+    /// FoamOffset m along it from the piece's centre and FoamRadius m wide. FoamRadius 0: the foam at the centre, as wide
+    /// as the piece, not thrown (bodies, explosions, pieces with no side to the water).
+    /// </summary>
+    public Vector3 Throw;
+    public float FoamOffset;
+    public float FoamRadius;
 }
 
 /// <summary>The contacts of one simulation tick, published by reference swap. Never changed after it is published.</summary>
@@ -86,6 +94,14 @@ public static class WaterContacts
     // presses down and the waves it makes fade as 1 / v; its push grows by v / sqrt(g L) there so small fast craft keep a
     // wake (tools/dynwaves/fast.py: a 4 m craft 0.15 / -0.33 m from 13 to 100 m/s, a 10 m raft 0.4 / -0.7 m).
     private const double Gravity = 9.81;
+    // M8 step F0 (FD15, tools/dynwaves/scenes.py FOAM_MODEL 'flow'): a hull piece with an open side to the water across
+    // its motion throws that water out at v tan(a), a the wake's half-angle WakeAngle / Froude (at most Kelvin's 19.47
+    // degrees), and foams: SideFoam per unit of side at the bow, falling to SideEnd of it at the stern, plus BowFoam at a
+    // bow corner and SternFoam at a stern corner (the user, 2026-12-12: most at the bow). The foam is centred half a
+    // cell out, FoamWidth cells wide, and moves (DynWavesCS.hlsl). Keep scenes.py in step when changing these.
+    private const double SideFoam = 2.0, SideEnd = 0.2, BowFoam = 6.0, SternFoam = 2.0;
+    private const double WakeAngle = 0.4, ThrowScale = 1.0, FoamWidth = 0.4;
+    private const double MaxWakeAngle = 19.47 * Math.PI / 180;
 
     private static volatile ContactFrame current = ContactFrame.Empty;
     public static ContactFrame Current => current;
@@ -96,6 +112,8 @@ public static class WaterContacts
         public float CellSize;
         public float Length;     // the grid's longest side (m)
         public Vector3[] Cells;  // grid-local centres of the occupied cells (m)
+        public byte[] Faces;     // per cell, its open faces: bit i set when no cell is next to it along FaceDirs[i] (M8 step F0)
+        public Vector3 BoxMin, BoxMax; // grid-local bounds of the cells (m)
         public int BuiltTick;
         public int SeenTick;
         public double Agitation;   // m/s: the grid's speed, fading over AgitationSeconds (M8 fix)
@@ -120,6 +138,21 @@ public static class WaterContacts
     private static readonly HashSet<Vector3I> cellSet = new HashSet<Vector3I>();
     private static readonly List<Explosion> explosions = new List<Explosion>();
     private static WaterContact[] buffer = new WaterContact[64];
+
+    // The six grid-local face directions (bit order of GridHull.Faces), and for the grid being added this tick their
+    // world directions less their part along the sea's up (M8 step F0).
+    private static readonly Vector3I[] FaceDirs =
+    {
+        new Vector3I(1, 0, 0), new Vector3I(-1, 0, 0), new Vector3I(0, 1, 0),
+        new Vector3I(0, -1, 0), new Vector3I(0, 0, 1), new Vector3I(0, 0, -1),
+    };
+    private static readonly Vector3D[] faceH = new Vector3D[6];
+    private static readonly double[] faceHLength = new double[6];
+    // The grid being added: whether it moves, its direction of motion, its extent along it (front and back from boxCentre)
+    // and tan of its wake's angle.
+    private static bool gridMoves;
+    private static Vector3D gridDir, boxCentre;
+    private static double gridFront, gridBack, gridTanA, gridCell;
     private static int count;
     private static int tick;
     private static long tickStamp;
@@ -318,8 +351,9 @@ public static class WaterContacts
     /// cell of a grid's hull, its size (m), and draftCap the most draft that makes waves (m): the cell then also reports
     /// the water it displaces, from the surface down to the depth where the cells stop counting (continuous there), and
     /// its radius grows with the depth of that water; boost multiplies that water for a fast grid (see Gravity).
+    /// faces: a hull cell's open faces (M8 step F0, HullFoam); -1 for bodies.
     /// </summary>
-    private static void AddBody(Vector3D centre, float r, Vector3 velocity, double cell = 0, double draftCap = 0, double boost = 1)
+    private static void AddBody(Vector3D centre, float r, Vector3 velocity, double cell = 0, double draftCap = 0, double boost = 1, int faces = -1)
     {
         SurfaceAt(centre, out double y, out double rise, out Vector3D slope, out Vector3D up);
         float s = (float)MathHelper.Clamp(1 - Math.Abs(y) / (1.5 * r), 0.0, 1.0);
@@ -356,7 +390,66 @@ public static class WaterContacts
             Displaced = displaced,
             Hull = cell > 0,
         };
+        if (faces >= 0)
+            HullFoam(ref contact, faces, vH, speedH, wRel);
         Add(ref contact);
+    }
+
+    /// <summary>
+    /// M8 step F0 (FD15): a hull piece's foam from its open faces. The speed term counts only the sides across the motion
+    /// (most at the bow, then the bow and stern corners); the vertical term every open face by its horizontal part (a
+    /// plunging hull squirts water out at its edges). A piece with no open face (inside the hull) makes none.
+    /// </summary>
+    private static void HullFoam(ref WaterContact contact, int faces, Vector3D vH, double speedH, double wRel)
+    {
+        double around = 0, ahead = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            if ((faces & (1 << i)) != 0)
+                around += faceHLength[i];
+        }
+        if (gridMoves && speedH > 0.1)
+        {
+            Vector3D e = vH / speedH;
+            double fwd = 0, back = 0, across = 0;
+            Vector3D outward = Vector3D.Zero;
+            for (int i = 0; i < 6; i++)
+            {
+                if ((faces & (1 << i)) == 0 || faceHLength[i] < 0.5)
+                    continue; // decks and bottoms
+                Vector3D n = faceH[i];
+                double dot = Vector3D.Dot(n, e);
+                Vector3D side = n - e * dot;
+                fwd += Math.Max(dot, 0);
+                back += Math.Max(-dot, 0);
+                across += side.Length();
+                outward += side;
+            }
+            if (across > 1e-3)
+            {
+                double xi = Vector3D.Dot(contact.Position - boxCentre, gridDir);
+                double t = MathHelper.Clamp((gridFront - xi) / Math.Max(gridFront - gridBack, 1e-3), 0, 1); // 0 bow, 1 stern
+                ahead = across * SideFoam * (1 - (1 - SideEnd) * t);
+                ahead += BowFoam * across * Smooth(fwd);   // a face turned forward: a bow corner
+                ahead += SternFoam * across * Smooth(back); // a face turned back: a stern corner
+                // Thrown out from its open side; a piece open on both sides (a hull one cell wide) foams at its centre.
+                double outLength = outward.Length();
+                if (outLength > 0.1 * across)
+                {
+                    contact.Throw = (Vector3)(outward / outLength * (ThrowScale * speedH * gridTanA));
+                    contact.FoamOffset = (float)(gridCell / 2);
+                    contact.FoamRadius = (float)(FoamWidth * gridCell);
+                }
+            }
+        }
+        contact.Foam = (float)(0.08 * Math.Max(speedH - 1, 0) * ahead + 0.3 * Math.Max(Math.Abs(wRel) - 0.5, 0) * around);
+    }
+
+    /// <summary>0 for a face along the motion (below 0.2 of its normal forward or back), 1 from 0.5 up.</summary>
+    private static double Smooth(double v)
+    {
+        double x = MathHelper.Clamp((v - 0.2) / 0.3, 0, 1);
+        return x * x * (3 - 2 * x);
     }
 
     private static void AddGrid(MyCubeGrid grid)
@@ -399,18 +492,54 @@ public static class WaterContacts
         double boost = Math.Max(1.0, speedH / Math.Sqrt(Gravity * Math.Max(hull.Length, 1f)));
 
         MatrixD world = grid.WorldMatrix;
+        PrepareHullFoam(hull, ref world, up, velocity, speedH);
         float r = hull.CellSize * 0.75f;
         double surfaceR = (volume.Center - water.Center).Length() - yc; // the surface's distance from the centre at the grid
         double band = 1.5 * r + 2 * Math.Abs(amplitude) + 1;
-        foreach (Vector3 local in hull.Cells)
+        Vector3[] cells = hull.Cells;
+        for (int i = 0; i < cells.Length; i++)
         {
             if (count >= MaxContacts)
                 return;
-            Vector3D p = Vector3D.Transform((Vector3D)local, ref world);
+            Vector3D p = Vector3D.Transform((Vector3D)cells[i], ref world);
             if (Math.Abs((p - water.Center).Length() - surfaceR) > band)
                 continue;
-            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p), hull.CellSize, draftCap, boost);
+            AddBody(p, r, grid.Physics.GetVelocityAtPoint(p), hull.CellSize, draftCap, boost, hull.Faces[i]);
         }
+    }
+
+    /// <summary>
+    /// M8 step F0: what HullFoam needs of the grid this tick: its faces' horizontal directions, its direction of motion,
+    /// its extent along it (the corners of its cells' box) and the wake's angle (Froude number on its longest side).
+    /// </summary>
+    private static void PrepareHullFoam(GridHull hull, ref MatrixD world, Vector3D up, Vector3D velocity, double speedH)
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            Vector3D n = Vector3D.TransformNormal((Vector3D)(Vector3)FaceDirs[i], ref world);
+            n -= up * Vector3D.Dot(n, up);
+            faceH[i] = n;
+            faceHLength[i] = n.Length();
+        }
+        gridCell = hull.CellSize;
+        Vector3D vH = velocity - up * Vector3D.Dot(velocity, up);
+        gridMoves = speedH > 0.1;
+        if (!gridMoves)
+            return;
+        gridDir = vH / speedH;
+        boxCentre = Vector3D.Transform((Vector3D)((hull.BoxMin + hull.BoxMax) * 0.5f), ref world);
+        gridFront = double.MinValue;
+        gridBack = double.MaxValue;
+        for (int c = 0; c < 8; c++)
+        {
+            var corner = new Vector3D((c & 1) != 0 ? hull.BoxMax.X : hull.BoxMin.X, (c & 2) != 0 ? hull.BoxMax.Y : hull.BoxMin.Y,
+                (c & 4) != 0 ? hull.BoxMax.Z : hull.BoxMin.Z);
+            double along = Vector3D.Dot(Vector3D.Transform(corner, ref world) - boxCentre, gridDir);
+            gridFront = Math.Max(gridFront, along);
+            gridBack = Math.Min(gridBack, along);
+        }
+        double froude = speedH / Math.Sqrt(Gravity * Math.Max(hull.Length, 1f));
+        gridTanA = Math.Tan(Math.Min(WakeAngle / Math.Max(froude, 1e-3), MaxWakeAngle));
     }
 
     /// <summary>
@@ -440,11 +569,32 @@ public static class WaterContacts
         }
         float gs = grid.GridSize;
         var cells = new Vector3[cellSet.Count];
+        var faces = new byte[cellSet.Count];
+        var boxMin = new Vector3(float.MaxValue);
+        var boxMax = new Vector3(float.MinValue);
+        float half = gs * k * 0.5f;
         int i = 0;
         foreach (var c in cellSet)
-            cells[i++] = new Vector3((min.X + c.X * k + (k - 1) * 0.5f) * gs, (min.Y + c.Y * k + (k - 1) * 0.5f) * gs, (min.Z + c.Z * k + (k - 1) * 0.5f) * gs);
+        {
+            var centre = new Vector3((min.X + c.X * k + (k - 1) * 0.5f) * gs, (min.Y + c.Y * k + (k - 1) * 0.5f) * gs, (min.Z + c.Z * k + (k - 1) * 0.5f) * gs);
+            byte open = 0;
+            for (int f = 0; f < 6; f++)
+            {
+                if (!cellSet.Contains(c + FaceDirs[f]))
+                    open |= (byte)(1 << f);
+            }
+            cells[i] = centre;
+            faces[i] = open;
+            boxMin = Vector3.Min(boxMin, centre - half);
+            boxMax = Vector3.Max(boxMax, centre + half);
+            i++;
+        }
         cellSet.Clear();
-        return new GridHull { Blocks = grid.BlocksCount, CellSize = gs * k, Length = extent * gs, Cells = cells, BuiltTick = tick, SeenTick = tick };
+        return new GridHull
+        {
+            Blocks = grid.BlocksCount, CellSize = gs * k, Length = extent * gs, Cells = cells, Faces = faces, BoxMin = boxMin,
+            BoxMax = boxMax, BuiltTick = tick, SeenTick = tick,
+        };
     }
 
     /// <summary>An explosion touching the surface pushes the water down hard for ExplosionSeconds, with a lot of foam.</summary>

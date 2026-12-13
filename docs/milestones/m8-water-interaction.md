@@ -193,6 +193,10 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   its push while it settles, and a grid at rest or riding the swell pushes nothing.
   Characters are one disc of 0.5 m; floating objects, bags, meteors and missiles one disc of
   0.8 x their bounding radius (0.25–3 m).
+  *M8 step F0 ([m8-foam-bubbles.md](m8-foam-bubbles.md) FD15):* each cell also has its open faces (a byte, built with
+  the cells). A waterline cell foams only by its open sides across the motion: most at the bow, falling to 0.2 of
+  that at the stern, plus extra at the bow and stern corners. Its foam is thrown out from that side and centred half a
+  cell out. A cell inside the hull makes no foam.
 - **D7. Contacts go to the cascade that fits them.** Radius under 1.5 m: the 0.25 m cascade; under 6 m: the 1 m one;
   else the 4 m one. Outside that cascade's window they move to the next coarser one, blended over the fade band, with
   the radius raised to at least 2.5 texels (smaller discs excited the shortest waves of the grid, which ran slower in
@@ -205,6 +209,11 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   second per m/s of horizontal speed over 1 m/s, 0.3 per m/s of vertical speed over 0.5 m/s) and by slopes steeper
   than 0.3 (breaking crests), spreading a little (0.3 m²/s) and fading with `FoamLife` (25 s). The shaders draw it with
   the bubble texture of the M4 shore foam (`FoamBubbles`).
+  *M8 step F0 ([m8-foam-bubbles.md](m8-foam-bubbles.md) FD15, FD16):* the speed term is weighted by a hull cell's open
+  sides (D6). Crests break on the waves as shown (`ShownWaves` of the neighbours), not on height + head. The foam
+  moves: each layer has a second texture (RGBA16F, ping-pong) holding the foam's momentum. Foam and momentum are
+  carried semi-Lagrangian by the foam's velocity (at most 0.9 texel per step), pushed by the waves' slope, and slowed
+  over 3 s. A hull piece throws its foam out at `v tan(a)`, a the wake's half-angle.
 - **D9. Rich whitecaps are procedural, not simulated.** Lower thresholds than Classic, the bubble texture, and the crest
   as it was 3 s ago (the swell noise at an earlier timer, the chop at an earlier phase) for foam that lingers where a
   crest passed. That works at any distance and needs no state. Classic keeps M7's crest foam exactly.
@@ -227,23 +236,28 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
 
 | Slot | Contents | Passes |
 |---|---|---|
-| b11 | `DynSim`: header (9 float4) + 512 contacts × 2 float4 = 16 528 bytes (128 before the M8 fixes) | compute |
+| b11 | `DynSim`: header (10 float4) + 512 contacts × 3 float4 = 24 736 bytes (9 + 512 × 2 = 16 528 before M8 step F0; 128 contacts before the M8 fixes) | compute |
 | t0 / u0 | the layer's state (read) / the next state or the display (written) | compute |
+| t2 / u1 | step and remap modes: the layer's foam momentum (read / written), M8 step F0 | compute |
 | t1 | display mode: the cascade's inherited layer (M8 fix) | compute |
 | t5–t7 | `DynWave0..2`: the display of cascades 0–2 | surface (vertex and pixel), volume |
 | s3 | the game's `TextureSampler`, also bound on the vertex stage | surface |
 
 The constant buffers stay all different sizes: b8 grows from 720 to 880 bytes (10 float4 more), b9 is 57 344, b10
-5152, b11 16 528.
+5152, b11 24 736 (since M8 step F0).
 
 Layouts that must match:
 
 - `cbuffer DynSim` (`DynWavesCS.hlsl`) and `SimHeader` + contacts (`DynamicWaves.cs`): `int4 Origin` (xy window centre
   now, zw at the previous step), `Step` (dt, g dt² / dx, damping × dt, viscosity), `CascadeP` (dx, 1 / dx, foam decay
   per step, foam diffusion per step), `FoamP` (breaking rate, breaking slope, foam max, max height), `Misc` (display
-  interpolation, contact count), `Remap0`, `Remap1`, `int4 RemapOrigin`; then per contact `(x, y, r, p)` in metres from
-  the corner of world texel `Origin`, `p` the pressure head at the centre (m of water), and `(ax, ay, vz, foam)`, the
-  pushes already scaled by the settings and by the weight `s` (hull push rework; the size is unchanged).
+  interpolation, contact count), `Remap0`, `Remap1`, `int4 RemapOrigin`, `Finer`, `FlowP` (M8 step F0: momentum kept
+  per step, top speed, the waves' push); then per contact `(x, y, r, p)` in metres from the corner of world texel
+  `Origin`, `p` the pressure head at the centre (m of water), `(ax, ay, vz, foam)`, the pushes already scaled by the
+  settings and by the weight `s` (hull push rework), and `(tx, ty, off, rf)` (M8 step F0): the foam's throw (m/s along
+  the map axes), its blob's offset along it and radius (rf < 0: at the centre, r wide).
+- Flow texel (M8 step F0): `(momentum x, momentum y, 0, 0)` along the map axes; the remap pass turns it by the inverse
+  of the remap's linear part.
 - State texel: `(height, height one step earlier, foam, pressure head)` (the head at the first height's time; the
   step's convolution acts on height + head); display texel: `(waves, dh/dx, dh/dy, foam)` along the map axes, the
   waves `ShownWaves` of the height interpolated between the last two steps and the latest head. The remap pass copies all four channels.
@@ -482,3 +496,6 @@ water. The prototype suggests the compute passes cost well under these, but noth
   0.4 / -0.7 m at 13-60 m/s). `scenes.py all`: raft at 20 m/s 0.42 / -0.73 m (was 0.21 / -0.37 m), bows lower (raft
   5 m/s 0.49 m, boat 0.13 m, frigate 0.39 m: part was the mound), drop and character unchanged. Shader check 17 OK;
   build 0 errors. In game: looks good (user, 2026-12-10).
+- 2026-12-12, M8 step F0 built ([m8-foam-bubbles.md](m8-foam-bubbles.md)): hull foam from the open sides, most at the
+  bow, thrown out and moving (D6, D8); breaking on the waves as shown; b11 24 736 bytes, flow textures at t2 / u1.
+  Shader check OK; build 0 errors. In-game check pending.

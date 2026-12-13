@@ -69,7 +69,13 @@ public static class DynamicWaves
     private const float MaxHeight = 2.5f;   // m
     private const double AnchorReach = 2000; // m of map distance before the frame is re-anchored
     private const float FoamDiffusion = 0.3f; // m^2/s
+    // Breaking crests: foam per second per unit of slope over BreakingSlope, the slope taken on the waves as shown (M8
+    // step F0, FD16). Keep tools/dynwaves/sim.py (BREAKING_SLOPE, BREAKING_FOAM) in step.
     private const float BreakingFoam = 0.5f, BreakingSlope = 0.3f, FoamMax = 4f;
+    // M8 step F0: the foam moves. Its momentum slows down over FlowLife (s) and is pushed by the waves' slope; it moves
+    // at most 0.9 texel per step (the step samples within one texel). sim.py: FLOW_LIFE, ORBITAL.
+    private const double FlowLife = 3.0;
+    private const float FoamMinWidth = 1.5f;  // texels: a thrown foam blob is at least this wide (DynWavesCS.hlsl)
     private const float Viscosity = 0.001f;
     // Pushes before WakeStrength and SplashStrength (tuned offline with tools/dynwaves, M8 D5): a character falling in at
     // 8 m/s makes rings of ~0.5 m at 2 m (M8 fix: VerticalPush was 0.7, judged on pictures drawn 3x tall, and gave 0.05 m
@@ -83,6 +89,7 @@ public static class DynamicWaves
     private const double TopSpeed = 5.48;
     private const float MaxHorizontalSpeed = 30f, MaxVerticalSpeed = 20f;
     private const int SimSlot = 11;          // b11, cbuffer DynSim
+    private const int FlowSlot = 2;          // t2 / u1 (compute): the foam's momentum (M8 step F0)
     private const int FirstDisplaySlot = 5;  // t5-t7
 
     /// <summary>Set by ShaderSet: DynWavesCS.hlsl compiled with DYN_MODE_STEP, DYN_MODE_DISPLAY and DYN_MODE_REMAP.</summary>
@@ -96,7 +103,7 @@ public static class DynamicWaves
         public Int4(int x, int y, int z, int w) { X = x; Y = y; Z = z; W = w; }
     }
 
-    // Matches cbuffer DynSim in DynWavesCS.hlsl field for field (9 float4), followed by the contacts.
+    // Matches cbuffer DynSim in DynWavesCS.hlsl field for field (10 float4), followed by the contacts.
     [StructLayout(LayoutKind.Sequential)]
     private struct SimHeader
     {
@@ -109,9 +116,11 @@ public static class DynamicWaves
         public Vector4 Remap1;
         public Int4 RemapOrigin;
         public Vector4 Finer;
+        public Vector4 FlowP;
     }
 
-    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * 2 * 16; // 16528 bytes
+    private const int ContactVectors = 3; // (x, y, r, p), (ax, ay, vz, foam), (tx, ty, off, rf) (M8 step F0)
+    private static readonly int SimCbSize = Marshal.SizeOf(typeof(SimHeader)) + MaxContactsPerCascade * ContactVectors * 16; // 24736 bytes
 
     private static bool failed;
     private static bool active;
@@ -121,6 +130,8 @@ public static class DynamicWaves
 
     private static readonly IUavTexture[] stateA = new IUavTexture[Layers];
     private static readonly IUavTexture[] stateB = new IUavTexture[Layers];
+    private static readonly IUavTexture[] flowA = new IUavTexture[Layers]; // M8 step F0: the foam's momentum, beside the state
+    private static readonly IUavTexture[] flowB = new IUavTexture[Layers];
     private static readonly IUavTexture[] display = new IUavTexture[Cascades];
     private static readonly int[] latest = new int[Layers]; // 0: stateA holds the latest step, 1: stateB
     private static SharpDX.Direct3D11.Resource deviceMarker;
@@ -140,8 +151,9 @@ public static class DynamicWaves
 
     private static readonly Vector4[][] contacts =
     {
-        new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2],
-        new Vector4[MaxContactsPerCascade * 2], new Vector4[MaxContactsPerCascade * 2],
+        new Vector4[MaxContactsPerCascade * ContactVectors], new Vector4[MaxContactsPerCascade * ContactVectors],
+        new Vector4[MaxContactsPerCascade * ContactVectors], new Vector4[MaxContactsPerCascade * ContactVectors],
+        new Vector4[MaxContactsPerCascade * ContactVectors],
     };
     private static readonly int[] contactCount = new int[Layers];
 
@@ -248,6 +260,8 @@ public static class DynamicWaves
         {
             stateA[l] = MyManagers.RwTextures.CreateUav("WaterDynState" + l + "A", Size, Size, Format.R32G32B32A32_Float);
             stateB[l] = MyManagers.RwTextures.CreateUav("WaterDynState" + l + "B", Size, Size, Format.R32G32B32A32_Float);
+            flowA[l] = MyManagers.RwTextures.CreateUav("WaterDynFlow" + l + "A", Size, Size, Format.R16G16B16A16_Float);
+            flowB[l] = MyManagers.RwTextures.CreateUav("WaterDynFlow" + l + "B", Size, Size, Format.R16G16B16A16_Float);
         }
         for (int c = 0; c < Cascades; c++)
             display[c] = MyManagers.RwTextures.CreateUav("WaterDynDisplay" + c, Size, Size, Format.R16G16B16A16_Float);
@@ -266,6 +280,8 @@ public static class DynamicWaves
         {
             rc.ClearRtv(stateA[l], zero);
             rc.ClearRtv(stateB[l], zero);
+            rc.ClearRtv(flowA[l], zero);
+            rc.ClearRtv(flowB[l], zero);
             latest[l] = 0;
         }
         for (int c = 0; c < Cascades; c++)
@@ -356,6 +372,8 @@ public static class DynamicWaves
     /// A hull's piece (M8 fix, hull push) has no dipole; the water it displaces goes into the own layer as a pressure
     /// head, and the longer waves of it into the own layer of each coarser cascade as a wider contact of its own (the
     /// shader takes each contact's pressure less the same spread PressureBand texels wider, so the bands add up).
+    /// M8 step F0: a hull piece's foam is thrown out (Throw, mapped like the velocity) and centred FoamOffset m along the
+    /// throw, FoamRadius wide; at least FoamMinWidth texels in each layer, a copy's foam scaled to the same amount.
     /// </summary>
     private static void BuildContacts(ContactFrame frame, long now, ref DynamicWavesSettings settings)
     {
@@ -387,6 +405,7 @@ public static class DynamicWaves
             float vertical = VerticalPush * settings.SplashStrength * w * Math.Abs(w) * s;
             float foam = k.Foam * settings.InteractionFoam * s;
             float head = k.Displaced * PressurePush * settings.WakeStrength; // m^3, spread over each contact's area below
+            Vector2 thrown = new Vector2(Vector3.Dot(axisX, k.Throw), Vector3.Dot(axisY, k.Throw));
 
             int first = k.Radius < 1.5f ? 0 : k.Radius < 6f ? 1 : 2;
             float rOwn = Math.Max(k.Radius, (float)(2.5 * TexelSize[first]));
@@ -403,7 +422,8 @@ public static class DynamicWaves
                 if (c == first)
                 {
                     float pressure = head / (MathHelper.Pi * rOwn * rOwn / 2);
-                    if (!AddContact(OwnLayer[c], at, rOwn, pressure, dipole, vertical / rOwn, foam))
+                    var thrownOwn = k.FoamRadius <= 0 ? NoThrow : new Vector4(thrown, k.FoamOffset, FoamWidth(k.FoamRadius, first));
+                    if (!AddContact(OwnLayer[c], at, rOwn, pressure, dipole, vertical / rOwn, foam, thrownOwn))
                         dropped++;
                     continue;
                 }
@@ -411,14 +431,23 @@ public static class DynamicWaves
                 {
                     float r = Math.Max(k.Radius, (float)(2.5 * TexelSize[c]));
                     float scale = rOwn / r;
-                    if (!AddContact(InheritedLayer[c], at, r, 0f, dipole * (scale * scale), vertical / r * scale, foam * scale * scale))
+                    float foamScale = scale * scale;
+                    var thrownCopy = NoThrow;
+                    if (k.FoamRadius > 0)
+                    {
+                        // as much foam in all: its blob is at least FoamMinWidth texels of this cascade
+                        float rf = FoamWidth(k.FoamRadius, c);
+                        foamScale = Sq(FoamWidth(k.FoamRadius, first) / rf);
+                        thrownCopy = new Vector4(thrown, k.FoamOffset, rf);
+                    }
+                    if (!AddContact(InheritedLayer[c], at, r, 0f, dipole * (scale * scale), vertical / r * scale, foam * foamScale, thrownCopy))
                         dropped++;
                 }
                 if (head > 0)
                 {
                     float guard = 1 - BandGuard * (float)Math.Exp(-Sq((speed / (TopSpeed * Math.Sqrt(TexelSize[c])) - 1) / BandGuardWidth));
                     float pressure = head * guard / (MathHelper.Pi * rBand * rBand / 2);
-                    if (!AddContact(OwnLayer[c], at, rBand, pressure, Vector2.Zero, 0f, 0f))
+                    if (!AddContact(OwnLayer[c], at, rBand, pressure, Vector2.Zero, 0f, 0f, NoThrow))
                         dropped++;
                 }
             }
@@ -431,16 +460,27 @@ public static class DynamicWaves
     }
 
     private static double Sq(double v) => v * v;
+    private static float Sq(float v) => v * v;
 
-    /// <summary>One contact into a layer's list: (x, y, r, pressure head) and (dipole push, vertical push, foam).</summary>
-    private static bool AddContact(int layer, Vector2 at, float r, float pressure, Vector2 dipole, float vertical, float foam)
+    /// <summary>The third float4 of a contact whose foam is at its centre, as wide as it, and not thrown.</summary>
+    private static readonly Vector4 NoThrow = new Vector4(0f, 0f, 0f, -1f);
+
+    /// <summary>A thrown foam blob's radius in a cascade: at least FoamMinWidth texels.</summary>
+    private static float FoamWidth(float radius, int cascade) => Math.Max(radius, (float)(FoamMinWidth * TexelSize[cascade]));
+
+    /// <summary>
+    /// One contact into a layer's list: (x, y, r, pressure head), (dipole push, vertical push, foam) and (throw, foam
+    /// offset, foam radius).
+    /// </summary>
+    private static bool AddContact(int layer, Vector2 at, float r, float pressure, Vector2 dipole, float vertical, float foam, Vector4 thrown)
     {
         if (contactCount[layer] >= MaxContactsPerCascade)
             return false;
         int n = contactCount[layer]++;
         var list = contacts[layer];
-        list[n * 2] = new Vector4(at.X, at.Y, r, pressure);
-        list[n * 2 + 1] = new Vector4(dipole.X, dipole.Y, vertical, foam);
+        list[n * ContactVectors] = new Vector4(at.X, at.Y, r, pressure);
+        list[n * ContactVectors + 1] = new Vector4(dipole.X, dipole.Y, vertical, foam);
+        list[n * ContactVectors + 2] = thrown;
         return true;
     }
 
@@ -473,19 +513,29 @@ public static class DynamicWaves
             Remap1 = remap1,
             RemapOrigin = new Int4(remapOrigin.X, remapOrigin.Y, 0, 0),
             Finer = finer,
+            FlowP = new Vector4((float)Math.Exp(-StepSeconds / FlowLife), (float)(0.9 * dx / StepSeconds),
+                (float)(9.81 * StepSeconds / (2 * dx)), 0f),
         };
         IConstantBuffer cb = rc.GetObjectCB(SimCbSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
         mapping.WriteAndPosition(ref header);
-        mapping.WriteAndPosition(contacts[layer], MaxContactsPerCascade * 2, 0);
+        mapping.WriteAndPosition(contacts[layer], MaxContactsPerCascade * ContactVectors, 0);
         mapping.Unmap();
 
         IUavTexture source = latest[layer] == 0 ? stateA[layer] : stateB[layer];
         IUavTexture target = mode == ModeDisplay ? display[c] : (latest[layer] == 0 ? stateB[layer] : stateA[layer]);
+        // The foam's momentum (M8 step F0) ping-pongs with the state; the display does not read it.
+        bool flow = mode != ModeDisplay;
+        IUavTexture flowSource = latest[layer] == 0 ? flowA[layer] : flowB[layer];
+        IUavTexture flowTarget = latest[layer] == 0 ? flowB[layer] : flowA[layer];
         rc.ComputeShader.SetUav(0, null);
+        rc.ComputeShader.SetUav(1, null);
         rc.ComputeShader.SetSrv(0, source);
         rc.ComputeShader.SetSrv(1, inherited >= 0 ? (latest[inherited] == 0 ? stateA[inherited] : stateB[inherited]) : null);
+        rc.ComputeShader.SetSrv(FlowSlot, flow ? flowSource : null);
         rc.ComputeShader.SetUav(0, target);
+        if (flow)
+            rc.ComputeShader.SetUav(1, flowTarget);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, cb.Buffer);
         rc.ComputeShader.Set(Shaders[mode]);
         rc.Dispatch(Size / 16, Size / 16, 1);
@@ -497,8 +547,10 @@ public static class DynamicWaves
     {
         rc.ComputeShader.Set(null);
         rc.ComputeShader.SetUav(0, null);
+        rc.ComputeShader.SetUav(1, null);
         rc.ComputeShader.SetSrv(0, null);
         rc.ComputeShader.SetSrv(1, null);
+        rc.ComputeShader.SetSrv(FlowSlot, null);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, null);
     }
 

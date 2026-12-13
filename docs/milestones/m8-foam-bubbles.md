@@ -17,9 +17,10 @@ off too, exactly as in M7.
 ## Where it stands
 
 Planned 2026-12-09; revised 2026-12-10 for the hull-push rework: step F0 (FD15, FD16: foam from the faces that push
-the water, breaking on the waves as shown), the bubble channel in its own texture (FD7: the state's `w` now holds the
-hulls' pressure head), the hull wash from the same faces (FD9b), the contacts' third `float4` (section 4). Nothing
-built. The look was tried offline first ([tools/foam](../../tools/foam/README.md)):
+the water, breaking on the waves as shown), the hull wash from the same faces (FD9b). Revised 2026-12-12 with the user
+for F0's offline results: the foam moves (a momentum texture per layer, FD15), hull foam is thrown out from the sides,
+most at the bow; the air of F3 goes into that texture's `z` (FD7). Step F0 built 2026-12-12; its in-game check is
+pending. The look was tried offline first ([tools/foam](../../tools/foam/README.md)):
 
 ![Foam prototype](img/m8-foam-look.png)
 
@@ -81,9 +82,10 @@ reported on the previous one.
 5. **The dynamic waves** (M8 D3, D5, D8, after the hull-push rework): state texel `(height, previous height, foam,
    pressure head)`, all four channels used; display texel `(waves, dh/dx, dh/dy, foam)` per cascade at t5–t7, the
    waves `ShownWaves(height, head)` (the head hides the dent it presses, never lifts the water). Contacts in b11:
-   `(x, y, r, p)` and `(ax, ay, vz, foam)` per contact, 512 per layer, 16 528 bytes; a hull piece has no dipole
+   `(x, y, r, p)` and `(ax, ay, vz, foam)` per contact, 512 per layer, 16 528 bytes before F0 (F0: a third `float4`,
+   24 736 bytes); a hull piece has no dipole
    (`ax, ay` = 0) and pushes by the water it displaces (`p`), boosted by `v / sqrt(g L)` above its own wave speed.
-   Compute-stage slots in use: b11, t0, t1, u0. The gnomonic map and its anchor (`DynAxisX/Y`) live in
+   Compute-stage slots in use: b11, t0, t1, u0 (F0 adds t2, u1). The gnomonic map and its anchor (`DynAxisX/Y`) live in
    `DynamicWaves.cs`.
 6. **Free slots:** architecture.md lists t8, t9, t13, t14, t18, t19 and b12 as unused by the water shaders, and the
    flattened shaders of 2026-12-09 (`%APPDATA%\SpaceEngineers\Storage\WaterModShader\Shaders`) declare none of them
@@ -128,17 +130,17 @@ reported on the previous one.
 - **FD6. Freshness.** One foam function takes a density and a freshness: freshness sets the height, the halo and how
   far the sheet has torn. Dynamic foam: from the bubble channel (FD7); until F3, from the density. Whitecaps: the crest
   breaking now is fresh, the lingering one (`FoamPast`) old. Shore foam (Rich only): from its pulse.
-- **FD7. A bubble channel in the dynamic waves (2D), in its own texture.** Air under the surface (m of air per m² of
-  sea), per layer in a second state texture beside the waves' (R16_FLOAT, ping-pong like the state; the state's `w`
-  holds the hulls' pressure head since the hull-push rework, and no channel is free). The step mode reads it at t2
-  and writes it at u1, the remap mode moves it with the state, the display mode writes it to its cascade's slice of
+- **FD7. A bubble channel in the dynamic waves (2D), in the flow texture.** Air under the surface (m of air per m² of
+  sea), per layer in the `z` channel of F0's flow texture (RGBA16F, ping-pong like the state, at t2 / u1; the state's
+  `w` holds the hulls' pressure head, and no state channel is free). Whether the foam's flow carries the air too is
+  decided in F3's offline step. The remap mode moves it with the state, the display mode writes it to its cascade's slice of
   one `Texture2DArray` of 3 slices (R16_FLOAT) at t8 for the water shaders, adding the inherited layer's where the
   finer cascade has faded, as for the foam. The contacts put it in (their air rate, section 4: plunges, the hull wash
   of FD9b) and breaking slopes (FD16) do; it leaves with a ~3 s time constant, and `AirFoam` (about 0.3, set offline)
   of what leaves turns into foam: foam appears where the bubbles come up, a moment after a plunge, while a hull's
   wash shows mostly as milky water and only a faint, short lace, not a white strip. It gives freshness everywhere the
   cascades reach, and the milky water seen from above beyond the bubble volumes (an assumed exponential profile, mean
-  depth 0.7 m). Memory: 5 layers x 2 x 256² x 2 bytes, 1.3 MB, plus the 0.4 MB array.
+  depth 0.7 m). Memory: no new state texture (F0's flow texture has the channel), plus the 0.4 MB array.
 - **FD8. Bubble clouds are a 3D density volume, simulated on the GPU.** Two volumes round the camera, 128 x 128 x 64
   texels of 0.2 m (26 x 26 x 13 m) and 0.8 m (102 x 102 x 51 m), on the dynamic waves' map (x, y) and the anchor's up
   (z), each a torus that moves in whole texels like the cascades (D3). One compute step at 30 Hz: rise (0.3 m/s,
@@ -175,15 +177,28 @@ reported on the previous one.
   channel gets no air, and freshness falls back to the density.
 - **FD14. Fail alone.** The bubble volumes, their compute shader, the thruster scan: each catches its own errors and
   switches only itself off for the session (like D15).
-- **FD15. Hulls make foam where they push the water: the bow and the sides.** `BuildHull` also records, per cell, its
-  open faces: the grid-local directions (±X, ±Y, ±Z) with no occupied cell next to it (a byte per cell, built with
-  the cells, so nothing per tick). Each tick a waterline piece's foam is its speed terms (fact 7) times
-  `Σ open faces (max(n_h · u, 0) + SideFoam |n_h × u|)`, with `n_h` the face's world normal less its part along the
-  sea's up and `u` the piece's horizontal direction of motion (its vertical term uses `|n_h|`: a plunging hull
-  squirts water out at its edges). Faces turned forward count most, side walls `SideFoam` (about 0.3, set offline),
-  the stern and the bottom and deck nothing; a piece inside the hull has no open side face and makes no foam. The
-  middle and back of the track then get foam only from breaking crests (FD16) and the bubbles coming up (FD7).
-  Bodies (characters, objects) keep their foam as now.
+- **FD15. Hulls throw foam out from their sides, most at the bow, and the foam moves.** `BuildHull` also records, per
+  cell, its open faces: the grid-local directions (±X, ±Y, ±Z) with no occupied cell next to it (a byte per cell,
+  built with the cells, so nothing per tick). Each tick, for a waterline piece, take its open faces whose horizontal
+  part `n_h` (the world normal less its part along the sea's up) is at least 0.5 long. `across` is the sum of their
+  parts across the piece's horizontal direction of motion `u`. The piece's speed term (fact 7) is multiplied by
+  `across x (SideFoam (1 - (1 - SideEnd) t) + BowFoam [a face turned forward] + SternFoam [a face turned back])`, with
+  t 0 at the bow and 1 at the stern (the grid's box along its motion). Its vertical term is multiplied by
+  `Σ |n_h|` over all open faces: a plunging hull squirts water out at its edges. The foam is thrown out across the
+  motion at `v tan(a)`, a the wake's half-angle `WakeAngle / Froude` (at most 19.47°). It is centred half a cell out
+  from the piece, `FoamWidth` x the cell wide; a piece open on both sides (one cell wide) foams at its centre,
+  unthrown. A piece inside the hull makes no foam. The foam then moves: each layer has a flow texture (RGBA16F,
+  ping-pong, t2 / u1) holding the foam's momentum `m = f u`. Foam and momentum are carried semi-Lagrangian by
+  `u = m / max(f, 0.01)` (at most 0.9 texel per step), pushed by the waves (`du/dt = -g grad(height + head)`) and
+  slowed over `FlowLife` (3 s); a thrown foam's momentum is put in with it. Carrying `f u` rather than `u` keeps the
+  velocity where the foam is: carrying a velocity field lost a 1 m thrown strip's speed within metres. Constants
+  (2026-12-12): `SideFoam` 2, `SideEnd` 0.2, `BowFoam` 6, `SternFoam` 2, `WakeAngle` 0.4, `Throw` 1, `FoamWidth` 0.4.
+  Bodies (characters, objects) keep their foam at their centre, unthrown, and it moves with the waves.
+  *History:* as first written (forward faces weight 1, sides 0.3, nothing thrown), it left a strip as wide as the
+  hull. A variant with foam only at the bow corners and side walls was rejected after the user's photos (an LCS, a
+  carrier): the foam is thrown out along the sides from the bow wave. The user then asked for the foam to move
+  (2026-12-10). The offline 'flow' model first had the side foam grow towards the stern (`SternFoam` 6, `BowFoam` 4);
+  the user turned it round on 2026-12-12: "not more toward the stern, more at the bow".
 - **FD16. Crests break on the waves as shown.** The breaking slope is taken on `ShownWaves` of the four neighbours
   (the step already loads their whole state), not on `height + head`: the edge of a fast hull's head is no crest.
   `BreakingSlope` and `BreakingFoam` are set offline with the new waves so that the side crests of a boat at 10 m/s,
@@ -197,8 +212,8 @@ reported on the previous one.
 | b8 | grows by the foam constants (`FoamLace`: cell scales, height, opacity; its anchors as 2 more `ShoreCell`-style vectors) and the bubble windows (`BubbleA[2]`, `BubbleB[2]`, `BubbleParams`); size stays different from b9, b10, b11, b12 | surface, volume |
 | b12 (compute) | `BubbleSim`: header + 256 emitters x 2 float4 (`(x, y, z, r)` in texels from the window corner; `(air per step, 0, 0, 0)`) | bubble step |
 | t0 / u0, u1 (compute) | the volume's state read / the next state, the occupancy | bubble step |
-| b11 (compute) | `DynSim` grows by a third `float4` per contact, `(air rate, 0, 0, 0)` (m of air per second at the centre, by the same Gaussian as the foam): 9 + 512 x 3 `float4`, 24 720 bytes | dynamic waves |
-| t2 / u1 (compute) | the layer's air read / written (step and remap modes); display mode: u1 = the cascade's slice of the t8 array | dynamic waves |
+| b11 (compute) | F0: `DynSim` grows by `FlowP` and a third `float4` per contact, `(tx, ty, off, rf)` (the foam's throw, its offset and radius): 10 + 512 x 3 `float4`, 24 736 bytes. F3: a fourth `float4` per contact, `(air rate, 0, 0, 0)` (m of air per second, by the same Gaussian as the foam): 32 928 bytes | dynamic waves |
+| t2 / u1 (compute) | F0: the layer's flow texture read / written (step and remap modes): `(mx, my, air [F3], 0)`; F3, display mode: u1 = the cascade's slice of the t8 array | dynamic waves |
 | t8 | bubble channel of the 3 cascades (`Texture2DArray`, R16_FLOAT), FD7; never bound while the display mode writes it | surface, volume |
 | t9, t13 | bubble volumes, fine and coarse (`Texture3D`, R16_FLOAT) | surface, volume |
 | t14, t18 | their occupancy (16 x 16 x 8, max per brick) | surface, volume |
@@ -241,12 +256,14 @@ simulation and the contacts again.
 
 **Step F0: foam at the bow and the sides, not over the whole track (the current Rich foam look).**
 
-1. Offline first (`tools/dynwaves`): `scenes.Hull` records the open faces and emits foam as FD15; `sim.py` breaks on
-   the shown waves (FD16). Set `SideFoam`, `BreakingSlope` and `BreakingFoam` from top-down foam pictures: the raft at
-   5, 13 and 30 m/s, the boat at 10 m/s, the jetski at 30 m/s, the frigate at 12 m/s, a hull at rest. Show the user
+1. Offline first (`tools/dynwaves`, `wakefoam.py`): `scenes.Hull` records the open faces and throws foam as FD15;
+   `sim.py` moves the foam and breaks on the shown waves (FD16). Constants from top-down foam pictures: the raft at 5,
+   13 and 30 m/s, the boat at 10 m/s, the jetski at 30 m/s, the frigate at 12 m/s, a hull at rest. Show the user
    before and after, and wait for their OK on the constants.
-2. `WaterContacts.cs`: the open faces in `BuildHull` and `GridHull`, the face weights in `AddGrid` and `AddBody` (FD15).
-   `DynWavesCS.hlsl`: the breaking slope on `ShownWaves` (FD16); `DynamicWaves.cs`: the new constants.
+2. `WaterContacts.cs`: the open faces in `BuildHull` and `GridHull`, the face weights and the throw in `AddGrid`,
+   `AddBody`, `HullFoam` (FD15). `DynWavesCS.hlsl`: the third `float4` per contact, the foam's blob and momentum, the
+   flow (t2 / u1) in the step and remap modes, the breaking slope on `ShownWaves` (FD16). `DynamicWaves.cs`: the flow
+   textures, their binding, `FlowP`, the contacts' third `float4` (b11 24 736 bytes).
 3. Docs: m8-water-interaction.md D6 and D8 (where the foam comes from), its log; this file's log.
 
 Check (user, in game): a boat or raft at 5–15 m/s and a small craft at 30+ m/s, from above: foam at the bow and along
@@ -284,13 +301,12 @@ holes show the sky. From above: the water just round fresh foam is lighter turqu
    plunge a fresh ring a moment later.
 2. `DynWavesCS.hlsl`: the air (FD7) at t2 / u1: put in by the contacts' air rate and by breaking slopes, released with
    ~3 s, `AirFoam` of it into foam; the remap mode moves it; the display mode writes it to the array slice (plus the
-   inherited layer's). `DynamicWaves.cs`: the air textures (two per layer), the array texture and a UAV per slice,
-   the third `float4` per contact (b11 24 720 bytes), t2 / u1 bound and unbound per dispatch, t8 binding and
-   unbinding. `WaterContacts.cs`: an air rate per contact (plunge air for bodies; FD9b's face weights for hull pieces).
+   inherited layer's). `DynamicWaves.cs`: the air in the flow texture's `z`, the array texture and a UAV per slice,
+   a fourth `float4` per contact (b11 32 928 bytes), t8 binding and unbinding. `WaterContacts.cs`: an air rate per contact (plunge air for bodies; FD9b's face weights for hull pieces).
    `DynamicWaves.hlsli`: `DynamicWavesAt` also returns the air.
 3. `WaterPS.hlsl`: freshness from the air; the 2D milky term from above (FD7).
-4. Docs: architecture.md (t8; compute t2, u1; b11's size; the air texture), m8-water-interaction.md section 4 (the
-   air beside the state, the contact layout), log.
+4. Docs: architecture.md (t8; b11's size; the air channel), m8-water-interaction.md section 4 (the air in the flow
+   texture, the contact layout), log.
 
 Check (user, in game): jump in: a fresh foam ring a moment after the splash, thick at first, opening into lace; behind a
 fast boat the water under the trail is milky right behind the hull and clears over a few seconds, without turning into
@@ -378,12 +394,25 @@ presets cut.
 
 - Bubble clouds exist only within about 50 m of the camera (the coarse volume); farther away only the 2D milky term.
 - Bubbles rise straight up: no currents, and the wake's flow does not carry them.
-- The foam lace does not flow with the water: it stays where it formed and ages there. The V of a wake comes from
-  crests breaking as they move out, not from foam carried by them.
+- The foam moves only by its own momentum and the waves' slope (F0): no currents. The lace pattern of F1 is fixed in
+  world space and does not move with the foam.
 - A hull's foam lines follow its cells' outline: a hull narrower than a cell foams as wide as the cell.
 - No spray above the water (a later whitewater milestone).
 - The mod's own bubble sprites stay as they are.
 
 ## Progress log
 
-<Filled while building.>
+- 2026-12-10, F0 offline (`tools/dynwaves/wakefoam.py`, `scenes.py`, `sim.py`): FD15 as first written left a
+  hull-wide strip; a shoulder-only variant was rejected with the user's photos; the user asked for the foam to move.
+  The 'flow' model (FD15) and breaking on the shown waves (FD16; 0.3 / 0.5 kept: lower thresholds flood the track at
+  5 m/s).
+- 2026-12-12: the user approved the 'flow' model and its game-side cost (the flow texture at t2 / u1, 5.2 MB; b11
+  24 736 bytes), then turned the side foam round: most at the bow, falling to 0.2 of it at the stern (`BowFoam` 6,
+  `SternFoam` 2; were the other way round). The offline foam spread is now taken before the carrying, as the shader
+  does; a hull piece open on both sides foams unthrown at its centre (offline and in game).
+- 2026-12-12, step F0 built: `WaterContacts` (open faces, `HullFoam`, the throw), `DynWavesCS.hlsl` (the third
+  contact `float4`, the foam's blob and momentum, the flow in the step and remap modes, breaking on `ShownWaves`),
+  `DynamicWaves.cs` (flow textures, binding, `FlowP`). Differs from the offline model in two places: a corner counts
+  as bow or stern by a smooth step on its face's forward part (0.2 to 0.5) rather than any part at all, which float
+  noise would trip; and t along the hull is taken along the grid's motion, not each piece's. Shader check: all
+  permutations OK; build 0 errors. In-game check pending.
