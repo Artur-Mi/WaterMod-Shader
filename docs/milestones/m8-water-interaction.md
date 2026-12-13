@@ -207,7 +207,7 @@ and 4 s (shown 4 times larger, with a stronger vertical push than the final 0.7)
   The tiles cull a pressure contact at `2 sqrt(r² + (9 dx)²)`.
 - **D8. Foam is part of the simulation.** Each cascade carries a foam density: churned up by the contacts (0.08 per
   second per m/s of horizontal speed over 1 m/s, 0.3 per m/s of vertical speed over 0.5 m/s) and by slopes steeper
-  than 0.3 (breaking crests), spreading a little (0.3 m²/s) and fading with `FoamLife` (25 s). The shaders draw it with
+  than 0.3 (breaking crests), spreading a little (0.3 m²/s) and fading with `FoamLife` (25 s; 10 s since the M8 step F0 fix). The shaders draw it with
   the bubble texture of the M4 shore foam (`FoamBubbles`).
   *M8 step F0 ([m8-foam-bubbles.md](m8-foam-bubbles.md) FD15, FD16):* the speed term is weighted by a hull cell's open
   sides (D6). Crests break on the waves as shown (`ShownWaves` of the neighbours), not on height + head. The foam
@@ -294,7 +294,7 @@ Files:
 | `WakeStrength` | slider 0–3, step 0.05 | 1 | not driven | "Height of the waves moving hulls and bodies push up: bow waves and wakes." |
 | `SplashStrength` | slider 0–3, step 0.05 | 1 | not driven | "Height of the rings from things falling into or coming out of the water, and from explosions at the surface." |
 | `InteractionFoam` | slider 0–3, step 0.05 | 1 | not driven | "How much foam wakes, splashes and breaking bow waves leave on the water." |
-| `FoamLife` | slider 5–120 s, step 1 | 25 | not driven | "Seconds the foam of wakes and splashes takes to fade to about a third." |
+| `FoamLife` | slider 5–120 s, step 1 | 10 (25 before the M8 step F0 fix) | not driven | "Seconds the foam of wakes and splashes takes to fade to about a third." |
 | `HideModWakes` | checkbox | on | not driven | "Hide the Water Mod's flat foam wake sprites behind grids while Dynamic waves draws the wakes, on the seas this plugin draws." |
 
 - `DynamicWaves` uses `SetDriven`, is set in `ApplyPreset` and is named in the `Quality` description; it and

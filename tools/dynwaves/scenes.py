@@ -32,10 +32,11 @@ BAND_GUARD = 0.6        # DynamicWaves: a coarser cascade's band is weakened by 
 # from the piece's centre, rf wide (WaterContacts: the contact's third float4).
 FOAM_MODEL = 'flow'
 SHOULDER = 1.0          # 'shoulder': a bow corner's foam over a side wall's
-SIDE_FOAM = 2.0         # a side wall's foam per unit of speed at the bow ('plan', 'shoulder': everywhere along the side)
+SIDE_FOAM = 0.7         # a side wall's foam per unit of speed at the bow ('plan', 'shoulder': everywhere along the side)
+                        # (F0 fix: SIDE_FOAM, BOW_FOAM, STERN_FOAM a third of 2, 6, 2: far too thick in game)
 SIDE_END = 0.2          # 'flow': ... at the stern, as a fraction of SIDE_FOAM (falls linearly from the bow)
-BOW_FOAM = 6.0          # 'flow': a bow corner, on top of its side wall: the bow wave's white water
-STERN_FOAM = 2.0        # 'flow': a stern corner, on top of its side wall
+BOW_FOAM = 2.0          # 'flow': a bow corner, on top of its side wall: the bow wave's white water
+STERN_FOAM = 0.7        # 'flow': a stern corner, on top of its side wall
 WAKE_ANGLE = 0.4        # 'flow': the wake's half-angle a is WAKE_ANGLE / Froude (rad), at most Kelvin's 19.5 degrees
 THROW = 1.0             # 'flow': the throw, x v tan(a)
 FOAM_WIDTH = 0.4        # 'flow': rf, the foam's and the throw's radius, x the cell size
@@ -131,10 +132,11 @@ class Hull:
                         xi = (px - x) * ex + (py - y) * ey
                         t = np.clip((front - xi) / (front - back), 0, 1)   # 0 at the bow, 1 at the stern
                         ahead = across * side * (1 - (1 - SIDE_END) * t)
+                        # the corner terms only on the front and back quarters (WaterContacts.HullFoam)
                         if fwd > 0:
-                            ahead += BOW_FOAM * across
+                            ahead += BOW_FOAM * across * np.clip((0.3 - t) / 0.15, 0, 1)
                         if back_ > 0:
-                            ahead += STERN_FOAM * across
+                            ahead += STERN_FOAM * across * np.clip((t - 0.7) / 0.15, 0, 1)
                         # thrown out from its open side; a piece open on both sides (one cell wide) foams at its centre
                         if on > 0.1 * across:
                             throw = THROW * speed_h * tan_a

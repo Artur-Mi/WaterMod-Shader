@@ -99,7 +99,9 @@ public static class WaterContacts
     // degrees), and foams: SideFoam per unit of side at the bow, falling to SideEnd of it at the stern, plus BowFoam at a
     // bow corner and SternFoam at a stern corner (the user, 2026-12-12: most at the bow). The foam is centred half a
     // cell out, FoamWidth cells wide, and moves (DynWavesCS.hlsl). Keep scenes.py in step when changing these.
-    private const double SideFoam = 2.0, SideEnd = 0.2, BowFoam = 6.0, SternFoam = 2.0;
+    // F0 fix (user, screenshot: a moving frigate's arms far too thick): a third of the offline amounts, and the corner
+    // terms only on the front and back quarters (a tapered bow is a staircase of forward faces along its length).
+    private const double SideFoam = 0.7, SideEnd = 0.2, BowFoam = 2.0, SternFoam = 0.7;
     private const double WakeAngle = 0.4, ThrowScale = 1.0, FoamWidth = 0.4;
     private const double MaxWakeAngle = 19.47 * Math.PI / 180;
     // M8 step F0 fix: a hull piece's vertical foam counts its own vertical speed against the swell's rise, over
@@ -435,8 +437,10 @@ public static class WaterContacts
                 double xi = Vector3D.Dot(contact.Position - boxCentre, gridDir);
                 double t = MathHelper.Clamp((gridFront - xi) / Math.Max(gridFront - gridBack, 1e-3), 0, 1); // 0 bow, 1 stern
                 ahead = across * SideFoam * (1 - (1 - SideEnd) * t);
-                ahead += BowFoam * across * Smooth(fwd);   // a face turned forward: a bow corner
-                ahead += SternFoam * across * Smooth(back); // a face turned back: a stern corner
+                double bowEnd = MathHelper.Clamp((0.3 - t) / 0.15, 0, 1);   // front quarter of the hull
+                double sternEnd = MathHelper.Clamp((t - 0.7) / 0.15, 0, 1); // back quarter
+                ahead += BowFoam * across * Smooth(fwd) * bowEnd;      // a face turned forward: a bow corner
+                ahead += SternFoam * across * Smooth(back) * sternEnd; // a face turned back: a stern corner
                 // Thrown out from its open side; a piece open on both sides (a hull one cell wide) foams at its centre.
                 double outLength = outward.Length();
                 if (outLength > 0.1 * across)

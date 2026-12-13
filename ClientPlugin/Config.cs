@@ -88,7 +88,7 @@ public class Config : INotifyPropertyChanged
     private float wakeStrength = 1f;
     private float splashStrength = 1f;
     private float interactionFoam = 1f;
-    private float foamLife = 25f;
+    private float foamLife = 10f; // M8 step F0 fix: was 25 (the user: the foam lives too long)
     private bool hideModWakes = true;
     private bool costSweep = false;
     private bool applyingPreset;

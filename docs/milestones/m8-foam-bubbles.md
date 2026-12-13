@@ -193,7 +193,9 @@ reported on the previous one.
   `u = m / max(f, 0.01)` (at most 0.9 texel per step), pushed by the waves (`du/dt = -g grad(height + head)`) and
   slowed over `FlowLife` (3 s); a thrown foam's momentum is put in with it. Carrying `f u` rather than `u` keeps the
   velocity where the foam is: carrying a velocity field lost a 1 m thrown strip's speed within metres. Constants
-  (2026-12-12): `SideFoam` 2, `SideEnd` 0.2, `BowFoam` 6, `SternFoam` 2, `WakeAngle` 0.4, `Throw` 1, `FoamWidth` 0.4.
+  (2026-12-12): `SideFoam` 2, `SideEnd` 0.2, `BowFoam` 6, `SternFoam` 2, `WakeAngle` 0.4, `Throw` 1, `FoamWidth` 0.4;
+  after the second in-game check, `SideFoam` 0.7, `BowFoam` 2, `SternFoam` 0.7, the bow term only on the hull's front
+  quarter and the stern term on its back quarter (fading over 0.15 of the length), `FoamLife` 10 s.
   Bodies (characters, objects) keep their foam at their centre, unthrown, and it moves with the waves.
   *History:* as first written (forward faces weight 1, sides 0.3, nothing thrown), it left a strip as wide as the
   hull. A variant with foam only at the bow corners and side walls was rejected after the user's photos (an LCS, a
@@ -423,4 +425,9 @@ presets cut.
   piece's vertical foam took its speed relative to the swell there, which includes the hull's speed times the swell's
   slope (2.4 m/s at 12 m/s on a 0.2 slope): every waterline piece foamed all the time, and the moving foam spread it
   out. Fix: for hull pieces, the vertical speed against the swell's rise only, over 1 m/s (`HullSplash`; offline
-  `scenes.HULL_SPLASH`). Build 0 errors. In-game check pending.
+  `scenes.HULL_SPLASH`). Build 0 errors. In game (user, screenshot): two arms behind the frigate now, but far too
+  thick and wide, and the foam lives too long.
+- 2026-12-12, F0 fix: hull foam a third (`SideFoam` 0.7, `BowFoam` 2, `SternFoam` 0.7); the bow and stern terms only
+  on the front and back quarters of the hull (a real tapered bow is a staircase of forward faces, each of which took
+  the bow term); `FoamLife` default 25 -> 10 s (a saved config keeps its value). Build 0 errors. In-game check
+  pending.
