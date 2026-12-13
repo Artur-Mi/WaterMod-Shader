@@ -184,7 +184,8 @@ reported on the previous one.
   parts across the piece's horizontal direction of motion `u`. The piece's speed term (fact 7) is multiplied by
   `across x (SideFoam (1 - (1 - SideEnd) t) + BowFoam [a face turned forward] + SternFoam [a face turned back])`, with
   t 0 at the bow and 1 at the stern (the grid's box along its motion). Its vertical term is multiplied by
-  `Σ |n_h|` over all open faces: a plunging hull squirts water out at its edges. The foam is thrown out across the
+  `Σ |n_h|` over all open faces: a plunging hull squirts water out at its edges. That term takes the piece's vertical
+  speed less the swell's rise, over `HullSplash` (1 m/s), without the speed along the swell's slope (F0 fix). The foam is thrown out across the
   motion at `v tan(a)`, a the wake's half-angle `WakeAngle / Froude` (at most 19.47°). It is centred half a cell out
   from the piece, `FoamWidth` x the cell wide; a piece open on both sides (one cell wide) foams at its centre,
   unthrown. A piece inside the hull makes no foam. The foam then moves: each layer has a flow texture (RGBA16F,
@@ -416,3 +417,10 @@ presets cut.
   as bow or stern by a smooth step on its face's forward part (0.2 to 0.5) rather than any part at all, which float
   noise would trip; and t along the hull is taken along the grid's motion, not each piece's. Shader check: all
   permutations OK; build 0 errors. In-game check pending.
+- 2026-12-12, F0 in game (user, screenshot, a frigate moving, Wake strength 3): a white sheet all round the hull and
+  ahead of the bow, no V. Offline the same frigate at wake strength 3 still makes a V (1 % of the foam from breaking),
+  so neither the strength nor breaking explains it; the offline scenes have no swell. Cause, most likely: a hull
+  piece's vertical foam took its speed relative to the swell there, which includes the hull's speed times the swell's
+  slope (2.4 m/s at 12 m/s on a 0.2 slope): every waterline piece foamed all the time, and the moving foam spread it
+  out. Fix: for hull pieces, the vertical speed against the swell's rise only, over 1 m/s (`HullSplash`; offline
+  `scenes.HULL_SPLASH`). Build 0 errors. In-game check pending.

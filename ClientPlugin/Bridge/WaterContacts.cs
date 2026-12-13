@@ -102,6 +102,10 @@ public static class WaterContacts
     private const double SideFoam = 2.0, SideEnd = 0.2, BowFoam = 6.0, SternFoam = 2.0;
     private const double WakeAngle = 0.4, ThrowScale = 1.0, FoamWidth = 0.4;
     private const double MaxWakeAngle = 19.47 * Math.PI / 180;
+    // M8 step F0 fix: a hull piece's vertical foam counts its own vertical speed against the swell's rise, over
+    // HullSplash m/s, not its speed along the swell's slope: a ship running over the swell crossed slopes at v x slope
+    // (2.4 m/s at 12 m/s on a 0.2 slope) on every waterline piece and drew a white sheet round the whole hull in game.
+    private const double HullSplash = 1.0;
 
     private static volatile ContactFrame current = ContactFrame.Empty;
     public static ContactFrame Current => current;
@@ -391,16 +395,17 @@ public static class WaterContacts
             Hull = cell > 0,
         };
         if (faces >= 0)
-            HullFoam(ref contact, faces, vH, speedH, wRel);
+            HullFoam(ref contact, faces, vH, speedH, vUp - rise);
         Add(ref contact);
     }
 
     /// <summary>
     /// M8 step F0 (FD15): a hull piece's foam from its open faces. The speed term counts only the sides across the motion
     /// (most at the bow, then the bow and stern corners); the vertical term every open face by its horizontal part (a
-    /// plunging hull squirts water out at its edges). A piece with no open face (inside the hull) makes none.
+    /// plunging hull squirts water out at its edges), wRise the piece's vertical speed less the swell's rise (no slope
+    /// term: see HullSplash). A piece with no open face (inside the hull) makes none.
     /// </summary>
-    private static void HullFoam(ref WaterContact contact, int faces, Vector3D vH, double speedH, double wRel)
+    private static void HullFoam(ref WaterContact contact, int faces, Vector3D vH, double speedH, double wRise)
     {
         double around = 0, ahead = 0;
         for (int i = 0; i < 6; i++)
@@ -442,7 +447,7 @@ public static class WaterContacts
                 }
             }
         }
-        contact.Foam = (float)(0.08 * Math.Max(speedH - 1, 0) * ahead + 0.3 * Math.Max(Math.Abs(wRel) - 0.5, 0) * around);
+        contact.Foam = (float)(0.08 * Math.Max(speedH - 1, 0) * ahead + 0.3 * Math.Max(Math.Abs(wRise) - HullSplash, 0) * around);
     }
 
     /// <summary>0 for a face along the motion (below 0.2 of its normal forward or back), 1 from 0.5 up.</summary>

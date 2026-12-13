@@ -212,8 +212,8 @@ def advect(a, ux, uy, dx):
     return (a[j0, i0] * (1 - tx) + a[j0, i1] * tx) * (1 - ty) + (a[j1, i0] * (1 - tx) + a[j1, i1] * tx) * ty
 
 
-def foam_rate(speed_h, w_rel, ahead=1.0, around=1.0):
+def foam_rate(speed_h, w_rel, ahead=1.0, around=1.0, splash=0.5):
     """WaterContacts.AddBody's foam per second. A hull piece (M8 step F0, FD15) scales the speed term by `ahead`, its
     open faces' sum of max(n_h . u, 0) + SideFoam |n_h x u|, and the vertical term by `around`, their sum of |n_h|;
-    bodies keep 1, 1."""
-    return 0.08 * max(speed_h - 1, 0) * ahead + 0.3 * max(abs(w_rel) - 0.5, 0) * around
+    bodies keep 1, 1. splash: where the vertical term starts (hull pieces: scenes.HULL_SPLASH)."""
+    return 0.08 * max(speed_h - 1, 0) * ahead + 0.3 * max(abs(w_rel) - splash, 0) * around

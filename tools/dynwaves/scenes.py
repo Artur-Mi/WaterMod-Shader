@@ -39,6 +39,8 @@ STERN_FOAM = 2.0        # 'flow': a stern corner, on top of its side wall
 WAKE_ANGLE = 0.4        # 'flow': the wake's half-angle a is WAKE_ANGLE / Froude (rad), at most Kelvin's 19.5 degrees
 THROW = 1.0             # 'flow': the throw, x v tan(a)
 FOAM_WIDTH = 0.4        # 'flow': rf, the foam's and the throw's radius, x the cell size
+HULL_SPLASH = 1.0       # WaterContacts.HullSplash: a hull piece's vertical foam over this |w| (m/s), w against the
+                        # swell's rise only (M8 step F0 fix; on this flat sea w is the piece's own vertical speed)
 
 
 def damping(cascade, legacy):
@@ -139,7 +141,7 @@ class Hull:
                             seg = (ox / on * throw, oy / on * throw, c / 2, FOAM_WIDTH * c)
                 for fx, fy in open_faces:
                     around += np.hypot(fx * ch - fy * sh, fx * sh + fy * ch)
-                foam = foam_rate(speed_h, w, ahead, around)
+                foam = foam_rate(speed_h, w, ahead, around, HULL_SPLASH)
             elif faces:
                 # face normals in the world (horizontal: the hull is level here), u the direction of motion
                 ahead = around = fwd = across = 0.0
@@ -155,7 +157,7 @@ class Hull:
                     around += np.hypot(nx_, ny_)
                 if FOAM_MODEL == 'shoulder':
                     ahead = across * (side + SHOULDER * fwd)
-                foam = foam_rate(speed_h, w, ahead, around)
+                foam = foam_rate(speed_h, w, ahead, around, HULL_SPLASH)
             else:
                 foam = foam_rate(speed_h, w)
             if legacy:
