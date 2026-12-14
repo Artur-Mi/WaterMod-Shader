@@ -140,7 +140,7 @@ namespace FluidBox
                               $"{parts / Math.Max(cells, 1):0.00}");
         }
 
-        internal static void Measure(Snapshot s)
+        internal static float[] Measure(Snapshot s, bool print = true)
         {
             var S = s.S;
             var hull = s.Hull;
@@ -164,6 +164,8 @@ namespace FluidBox
                 }
             float sprayTop = 0;
             foreach (var p in s.Spray) sprayTop = Math.Max(sprayTop, p.Y - s.Rest);
+            var result = new[] { bow, side, sternMin, sternMax, s.Spray.Count };
+            if (!print) return result;
             Console.WriteLine($"  bow wave {bow:+0.00;-0.00} m, side wash {side:+0.00;-0.00} m, stern {sternMin:+0.00;-0.00} / " +
                               $"{sternMax:+0.00;-0.00} m, spray {s.Spray.Count} particles up to {sprayTop:0.0} m; " +
                               $"thin cells under the surface {100 * s.ThinFraction:0.0} %");
@@ -185,6 +187,7 @@ namespace FluidBox
             Console.WriteLine($"  white dots: {onHull} on or next to the hull; of the other {free}: rising {rising}, " +
                               $"falling {falling}, neither {still}; over the surface <1 m {low}, 1-2 m {mid}, >2 m {high}; " +
                               $"nearly still and low (<0.5 m/s, <1.5 m) {stillLow}; mean speed {(free > 0 ? speedSum / free : 0):0.0} m/s");
+            return result;
         }
     }
 }

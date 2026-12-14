@@ -127,7 +127,7 @@ namespace FluidBox
             var count = fluid.Count.Read<int>();
             var flag = fluid.Flag.Read<int>();
             var snap = new Snapshot { S = s, Hull = hull, Rest = rest, T = t };
-            snap.Particles = fluid.Particles.Read<Particle>();
+            snap.Particles = fluid.ReadParticles();
             // The surface: per column, the highest particle of the unbroken run of water cells (Fluid.Flag: cells with
             // particles, and gaps mostly surrounded by water) that starts at the floor. Particles above a gap are spray. (Two earlier measures read low: summing min(count / PPC, 1) by
             // about 8 % of the depth once the water moves, and "the highest particle in a half-full cell" by up to a
@@ -151,8 +151,9 @@ namespace FluidBox
                     runTop[i + s.Nx * k] = j - 1;
                     float tp = j > 0 ? top[i + s.Nx * (j - 1 + s.Ny * k)] : 0;
                     h[i + s.Nx * k] = tp > 0 ? tp : (j - 0.5f) * s.Dx;   // a filled gap at the top: its middle
-                    // Thinly filled cells at least two cells under the surface (the surface cells are partly full).
-                    for (int jj = 0; jj < j - 2; jj++)
+                    // Thinly filled cells at least two cells under the surface (the surface cells are partly full),
+                    // in the narrow band only when there is one (P6: the cells under it hold no particles).
+                    for (int jj = fluid.BandBottom; jj < j - 2; jj++)
                     {
                         if (hull.Sdf((i + 0.5f) * s.Dx, (jj + 0.5f) * s.Dx, (k + 0.5f) * s.Dx) < s.Dx) continue;
                         wet++;

@@ -66,6 +66,14 @@ namespace FluidBox
             return b;
         }
 
+        /// <summary>A structured buffer of `stride`-byte elements, from any array of the same total size.</summary>
+        public GpuBuffer StructuredStride(int stride, int count, Array init)
+        {
+            var b = new GpuBuffer(this, stride, count, init);
+            owned.Add(b);
+            return b;
+        }
+
         public Buffer Constants<T>() where T : struct
         {
             int size = (Marshal.SizeOf<T>() + 15) & ~15;

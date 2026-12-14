@@ -45,6 +45,7 @@ namespace FluidBox
                         case "hull": HullScene.Run(gpu, opt, outDir); break;
                         case "follow": FollowScene.Run(gpu, opt, outDir); break;
                         case "disasm": Disasm(gpu, args[1], args.Length > 2 ? args[2] : null); break;
+                        case "ptest": PressureTest(gpu, opt); break;
                         default: Console.WriteLine("unknown command " + cmd); return 1;
                     }
                 }
@@ -125,7 +126,7 @@ namespace FluidBox
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        struct TestConstants { public int Nx, Ny, Nz, NumParticles; public int P0, P1, P2, P3; public float F0, F1, F2, F3, F4, F5, F6, F7; public int Q0, Q1, Q2, Q3; public int R0, R1, R2, R3; }
+        struct TestConstants { public int Nx, Ny, Nz, NumParticles; public int P0, P1, P2, P3; public float F0, F1, F2, F3, F4, F5, F6, F7; public int Q0, Q1, Q2, Q3; public int R0, R1, R2, R3; public int S0, S1, S2, S3; public float T0, T1, T2, T3; }
 
         //------------------------------------------------------------------------------------------------------------
         // P2: still water and a released hump.
@@ -147,6 +148,14 @@ namespace FluidBox
             s.DensityFix = F(o, "densityfix", 0);
             s.P2G = o.TryGetValue("p2g", out var pm) && pm == "atomic" ? P2GMode.Atomic : P2GMode.Tile;
             s.SortEvery = (int)F(o, "sortevery", 8);
+            // P6 cost cuts.
+            s.ParticleBytes = (int)F(o, "pbytes", 80);
+            s.BandCells = (int)F(o, "band", 0);
+            s.OpenSortEvery = (int)F(o, "opensort", 1);
+            s.Apron = (int)F(o, "apron", 0);
+            s.CullAbove = (int)F(o, "cull", 0);
+            s.FuseMove = F(o, "fusemove", 1) > 0;
+            s.PackedPressure = F(o, "packedp", s.Solver == Solver.Sor ? 1 : 0) > 0;
             return s;
         }
 
@@ -222,7 +231,7 @@ namespace FluidBox
                 if (measure || picture)
                 {
                     var count = fluid.Count.Read<int>();
-                    var p = fluid.Particles.Read<Particle>();
+                    var p = fluid.ReadParticles();
                     if (step == 0)
                     {
                         // Count is filled by the first step's P2G; before it, count on the CPU.
@@ -286,6 +295,38 @@ namespace FluidBox
             }
             timer.Dispose();
             return r;
+        }
+
+        /// <summary>P6: the packed pressure solve against the plain one, from the same state: the hump, both run
+        /// side by side; after each of the first steps the largest pressure difference, and after N steps the largest
+        /// particle position difference.</summary>
+        static void PressureTest(Gpu gpu, Dictionary<string, string> o)
+        {
+            var s1 = Settings(o); s1.PackedPressure = false;
+            var s2 = Settings(o); s2.PackedPressure = true;
+            Func<float, float, float> top = (x, z) =>
+            {
+                float dx = x - 15, dz = z - BoxZ / 2;
+                return Depth + 1.5f * (float)Math.Exp(-(dx * dx + dz * dz) / (2 * 2.0 * 2.0));
+            };
+            var a = new Fluid(gpu, s1, Seed(s1, top));
+            var b = new Fluid(gpu, s2, Seed(s2, top));
+            int steps = (int)F(o, "steps", 60);
+            for (int i = 1; i <= steps; i++)
+            {
+                a.Step(); b.Step();
+                if (i <= 3 || i == steps)
+                {
+                    var pa = a.P.Read<float>(); var pb = b.P.Read<float>();
+                    double d = 0, m = 0;
+                    for (int c = 0; c < pa.Length; c++) { d = Math.Max(d, Math.Abs(pa[c] - pb[c])); m = Math.Max(m, Math.Abs(pa[c])); }
+                    var xa = a.ReadParticles(); var xb = b.ReadParticles();
+                    double dp = 0;
+                    for (int c = 0; c < xa.Length; c++)
+                        dp = Math.Max(dp, Math.Abs(xa[c].X - xb[c].X) + Math.Abs(xa[c].Y - xb[c].Y) + Math.Abs(xa[c].Z - xb[c].Z));
+                    Console.WriteLine($"step {i}: pressure max {m:E3}, largest difference {d:E3}; particles' largest position difference {dp:E3} cells");
+                }
+            }
         }
 
         static int[] CountOnCpu(FluidSettings s, Particle[] p)

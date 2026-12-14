@@ -19,7 +19,13 @@ after a counting sort every 8 steps (P-I). P3 is built (2026-12-14): the 20 m bo
 closed 100 × 36 m box with 6 m of water, at 5, 10 and 13 m/s, with a sloped bow and a flat box bow; pictures in the
 progress log; the user asked about the rise ahead of the hull and the white dots (answered in the log) and went on to
 P4. P4 is built (2026-12-14): the box follows and turns with the hull, its sides are open sea, and the floor is open
-(settled against a solid 6 m and 12 m floor). Waiting for the user's look check. Next: P5, spray, foam and bubbles.
+(settled against a solid 6 m and 12 m floor). The user judged the look good enough to go on and moved the cost part of
+P6 ahead of P5. P6's cost cuts are built (2026-12-14, progress log): the boat-10 box went from 15.6 ms to 4.4 ms per
+60 Hz step with the P4 box and the same look (measured offline, game closed), to 2.45 ms in a 55 × 31.5 m box and
+1.75 ms in a 48 × 25.5 m box; the smaller boxes change the bow wave, badly so while turning, because of the open
+sides' damping band. 1.5 ms per frame is reached only by stepping at 30 Hz (the 55 × 31.5 m box: 2.45 ms per step,
+1.2 ms per frame on average), whose bow looks different. Waiting for the user's look check of the cut pictures and
+their go or no-go on the cost. Then P5 (spray, foam and bubbles) and the rest of P6 (rest, swell, frigate).
 
 ## 1. Why a volume, after the first attempt
 
@@ -323,5 +329,110 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
   - **Still open:** turning packs the water at the back to 9.3–9.4 particles per cell, and refill rule (2) packs
     the band to 8.4–8.9 (raft-5: 8.5–8.9 everywhere): more particles than the water needs, and some volume lost. A
     cull of particles in over-full cells is for P6.
-  - Cost (game closed): raft box 9.6 ms per step, boat box 15.7 ms, jetski 22.9 ms per frame (4 steps): these
-    boxes are not the budget scene (P6).
+  - Cost (game closed): raft box 9.6 ms per step, boat box 15.7 ms, jetski 22.9 ms per step (four steps per frame,
+    so about 92 ms per frame; first written here as "per frame": the timer averages per step, corrected in P6):
+    these boxes are not the budget scene (P6).
+- 2026-12-14, P6 cost cuts built (moved ahead of P5 by the user, after the P4 cost). Every cut is an option of
+  `FluidBox.exe follow` ([README](../../tools/fluidbox/README.md)); all costs are GPU time on the GTX 1050 Ti with
+  the game closed, measured offline, averaged over steps 61 to the end.
+  - **Measuring the look.** The heights at one instant are noisy: a change of rounding alone (the packed pressure
+    below) moved the boat's bow wave at 12 s from +1.56 to +1.88 m and the side wash from +0.86 to +1.57 m. `follow`
+    now also prints the mean over the last 4 s, 4 samples a second; two runs that differ only in rounding give
+    bow +1.74 / +1.67 m, side +1.04 / +0.92 m, stern −1.57 / −1.55 and +0.34 / +0.36 m: differences under about
+    0.1 m are noise. The table uses these means.
+  - **Exact cuts, now always on** (the same water up to rounding): the box move is applied by the sort's scatter or
+    by grid to particles, not in a pass of its own (bit-identical); the hull's faces are computed only when the hull
+    moves in the box, and the solid's velocity where it is needed (bit-identical); the last tile's range ends at the
+    sort's living particles instead of running over the pool's dead tail (bit-identical; this was a hidden 0.5 ms);
+    grid to particles reads only the position (16 bytes), since the velocity and affine part come from the grid;
+    the pressure is solved from per-cell packed coefficients (six open parts of 5 bits, right-hand side, 1 / sum),
+    red-black on half the threads (`K_SORP`): the pressure after a step differs from the plain solve by 1e-6 of its
+    size (`FluidBox.exe ptest`). Regression: with `--packedp 0`, still water (1.2 mm, −0.03 %), the hump (−0.17 %)
+    and the P3 boat at 10 m/s (+2.57 / +1.39 / −1.93 / +0.39 m, 358 spray) give the logged numbers exactly; with the
+    packed solve, still water is unchanged, the hump −0.16 %, the P3 boat +2.58 / +1.56 / −1.94 / +0.42 m.
+  - **The narrow band (P-D)** (`--band CELLS`): particles live only down to that many cells under the calm level;
+    every cell under the band is water with no particles. Its velocity is the grid's own, carried from the last step
+    semi-Lagrangian through the box move (`K_DEEPADVECT`; calm sea beyond an open side, damped in the sponge band
+    like the particles); faces at the band's bottom blend the particles' sums with it, weighted by what the
+    particles leave missing of a full face. Particles that sink under the band die; water that comes up into the
+    band's bottom row is seeded like the new sea at the sides: one random point per sub-cell, kept if tracing it back
+    along the grid's velocity puts it under the band, with the grid's velocity. At 3 m (6 cells) the boat box holds
+    557 000 particles instead of 1.2 million, the level and the look hold, and the packing improves (the back third
+    of the turning box 9.39 → 8.36 particles per cell, the open issue left by P4: the cull is not needed). At 2 m the
+    stern trough is clipped (−1.13 m against −1.55 m): the surface cannot go below the band.
+  - **48-byte particles** (`--pbytes 48`): position and alive flag, velocity, the APIC matrix in half floats. Same
+    look within the noise.
+  - **Sorting less often** (`--opensort N --apron 1`): between sorts each tile's window follows the tile's centre
+    through the box's moves since the sort, one cell wider in x and z for the particles' own drift; particles
+    refilled since the sort go to the grid by atomics (`K_P2G LOOSE`). The water is bit-identical to sorting every
+    step (fixed-point sums do not depend on order). Every 4 steps is the cheapest; at 30 Hz every 4 still beats
+    every 2 (the windows spill more, the sort costs more).
+  - **Pressure**: 10 sweeps instead of 20 hold the look and the level (−96 mm against −105 mm away from the hull).
+  - **The cull** (`--cull N`, at most N particles per cell, applied by the sort): small gain (0.3 ms at 12) and it
+    halves the white dots (spray 274 → 202): the dense spots it thins are where water is thrown. Left off.
+  - **Less air** (`--air 3`, `--air 2`): 0.5–0.9 ms on the P4 box, 0.07 ms on a small one; 2 m makes more spray
+    hit the top. Left at 4 m.
+  - **The box around the hull** (ahead / behind / sides, m; the P4 box is 15 / 35 / 18 for the 20 m boat): straight
+    runs keep their bow wave, side trough and stern down to 8 / 20 / 9, though the V wake's arms leave through the
+    sides sooner, and the bow wave grows 0.1–0.2 m as it nears the front band; at 6 / 15 / 7 the bow wave piles into
+    the front band as a noisy red block (spoiled). **While turning, the small boxes spoil the bow wave**: it swings
+    to the outer side into the damping band, which holds the water back: bow +2.77 m at 8 / 20 / 9 and +2.01 m at
+    10 / 25 / 12 against +1.67 m. With a weaker sponge (rate 1/s or none) the turning bow wave is right again
+    (+1.84 / +1.67 m) but water piles up in the box (level +167 / +243 mm) and the stern changes: the small box needs
+    a better open side (damping the height towards the calm sea as well as the velocity, or a far-field height
+    field), not a tuned sponge. For the milestone.
+  - **30 Hz** (`--hz 30`): a step costs about what a 60 Hz step costs, so the cost per 60 Hz frame halves (on average:
+    the frame that steps pays it all unless the step is split over two frames). The look changes at the bow: a
+    choppier bow wave with bigger bursts of white dots, and the stern trough is shallower (−1.35 m against
+    −1.59 m). Left switchable for the user's look check.
+  - **Coarser cells** (P-H, one point, `--dx 0.75 --band 4`, the P4 box): 1.38 ms, but the bow wave is a smooth
+    mound with almost no spray (19 particles), the side wash 0.66 m: the blobby look this work is meant to replace.
+
+  Boat at 10 m/s; "cuts" = `--band 6 --pbytes 48 --opensort 4 --apron 1 --iters 10`; heights are means over the last
+  4 s (bow / side / stern low, high); ms per 60 Hz step, and per 60 Hz frame on average:
+
+  | Run | Box (m) | Particles | Bow / side / stern | ms per step | ms per frame | Look | Picture |
+  |---|---|---|---|---|---|---|---|
+  | P4 as committed | 70 × 43.5 | 1.20 M | +1.74 / +1.04 / −1.57, +0.34 | 15.6 | 15.6 | reference | [P4](img/proto-p4-boat-10-open.png) |
+  | Exact cuts only | 70 × 43.5 | 1.20 M | +1.67 / +0.92 / −1.55, +0.36 | 10.3 | 10.3 | same | |
+  | + band 3 m | 70 × 43.5 | 557 k | +1.82 / +1.14 / −1.50, +0.38 | 7.09 | 7.09 | same | |
+  | + band 2 m | 70 × 43.5 | 360 k | +1.73 / +1.05 / −1.13, +0.24 | 5.99 | 5.99 | stern clipped | |
+  | + 48-byte particles | 70 × 43.5 | 1.20 M | +1.57 / +0.89 / −1.63, +0.33 | 8.74 | 8.74 | same | |
+  | + sort every 4 | 70 × 43.5 | 1.20 M | identical water | 7.60 | 7.60 | same | |
+  | + 10 sweeps | 70 × 43.5 | 1.20 M | +1.57 / +0.94 / −1.63, +0.37 | 9.12 | 9.12 | same | |
+  | + 30 Hz | 70 × 43.5 | 1.18 M | +1.58 / +1.03 / −1.43, +0.37 | 10.2 | 5.09 | bow changes | |
+  | **cuts** | 70 × 43.5 | 557 k | +1.64 / +0.99 / −1.59, +0.38 | **4.36** | 4.36 | same | [cuts](img/proto-p6-boat-10-cuts.png) |
+  | cuts, turning 0.25 rad/s | 70 × 43.5 | 584 k | +1.65 / +0.99 / −1.57, +0.76 (P4: +1.67 / +0.96 / −1.57, +0.70) | 4.34 | 4.34 | same | [turn](img/proto-p6-boat-10-turn-cuts.png) |
+  | cuts, 30 Hz (sort every 2) | 70 × 43.5 | 556 k | +1.56 / +1.03 / −1.37, +0.37 | 5.11 | 2.55 | bow changes | |
+  | cuts, box 10 / 25 / 12 | 55 × 31.5 | 311 k | +1.64 / +0.94 / −1.59, +0.46 | **2.45** | 2.45 | wake arms cut sooner | [10/25/12](img/proto-p6-boat-10-box10.png) |
+  | the same, turning | 55 × 31.5 | 330 k | +2.01 / +1.20 / −1.57, +0.77 | 2.48 | 2.48 | bow wave +20 % | |
+  | the same, 30 Hz | 55 × 31.5 | 307 k | +1.66 / +0.98 / −1.35, +0.42 | 2.45 | **1.23** | bow changes | [30 Hz](img/proto-p6-boat-10-box10-30hz.png) |
+  | the same, 30 Hz, turning (sort every 2) | 55 × 31.5 | 318 k | +1.53 / +1.04 / −1.58, +0.77 | 2.63 | 1.31 | bow changes | |
+  | cuts, box 8 / 20 / 9 | 48 × 25.5 | 216 k | +1.80 / +1.17 / −1.55, +0.44 | **1.75** | 1.75 | bow +0.15 m, arms cut | [8/20/9](img/proto-p6-boat-10-box8.png) |
+  | the same, turning | 48 × 25.5 | 230 k | +2.77 / +1.78 / −1.57, +0.82 | 1.77 | 1.77 | **spoiled** | [turn 8/20/9](img/proto-p6-boat-10-turn-box8.png) |
+  | the same, 3 m of air | 48 × 25.5 | 215 k | +1.75 / +1.06 / −1.49, +0.46 | 1.67 | 1.67 | as 8 / 20 / 9 | |
+  | the same, 30 Hz | 48 × 25.5 | 213 k | +2.00 / +1.19 / −1.34, +0.45 | 2.05 | 1.02 | bow changes | |
+  | cuts, 0.75 m cells (band 4 cells, 3 m) | 70 × 43.5 | 170 k | +1.55 / +0.66 / −1.67, +0.28 | 1.38 | 1.38 | **blobby**, no spray | [0.75 m](img/proto-p6-boat-10-dx075.png) |
+
+  Where the time goes, ms per step: P4: move box 2.71, solid 0.24, sort 4.05, particles to grid 2.26, grid and
+  divergence 0.27, pressure 3.07, gradient and extrapolation 0.45, grid to particles 2.43, refill 0.09. Cuts on the
+  P4 box: sort 0.31, deep grid 0.20, particles to grid 1.09, grid and divergence 0.28, pressure 1.11, gradient and
+  extrapolation 0.43, grid to particles 0.84, refill 0.10. Cuts in the 48 × 25.5 m box: 0.12, 0.08, 0.43, 0.12, 0.48,
+  0.18, 0.30, 0.05. The grid passes (pressure and the face passes) are now half the cost and scale with the box's
+  cells, not its particles.
+
+  Other scenes with the cuts (P4 box sizes): raft-13 6.22 → 2.57 ms per step (bow +1.71 → +1.44 m, side +1.13 →
+  +1.07 m, stern −1.47 / −1.54 m); the raft in a 30 × 23.5 m box costs 0.97 ms, but its level away from the hull
+  falls to −646 mm (the troughs fill the small box). Jetski-30 (0.25 m cells, four steps per frame; band 2 m, sort
+  every 2): 15.3 → 6.9 ms per step, the same heights (+0.41 / +0.62 / −0.88, +0.76 m against +0.38 / +0.59 / −0.90,
+  +0.75 m), but 28 ms per frame: the jetski's cells and steps are for the resolution sweep (P-H).
+
+  **What it says (the agent's reading; the user's look check is pending):** with the P4 box the cuts keep the look
+  and bring the boat from 15.6 to 4.4 ms per step, about three times the 1.5 ms proposed. The rest has to come from
+  the box's size or the step rate. A 55 × 31.5 m box gives 2.45 ms with the straight look but a 20 % higher bow wave
+  in turns; at 30 Hz it is 1.2 ms per frame on average, within the budget, if the 30 Hz bow is acceptable. A 48 ×
+  25.5 m box gives 1.75 ms at 60 Hz but spoils turns until the open sides are better. So about 1.5 ms per frame
+  looks reachable with 30 Hz steps (or a better open side for the small box at 60 Hz), not with the P4 box at 60 Hz.
+  Pictures to look at: [cuts](img/proto-p6-boat-10-cuts.png) against [P4](img/proto-p4-boat-10-open.png) (should
+  look the same), [10/25/12](img/proto-p6-boat-10-box10.png), [10/25/12 at 30 Hz](img/proto-p6-boat-10-box10-30hz.png),
+  [8/20/9](img/proto-p6-boat-10-box8.png) and [8/20/9 turning](img/proto-p6-boat-10-turn-box8.png) (spoiled).

@@ -48,11 +48,12 @@ namespace FluidBox
             float depth = Program.F(o, "depth", depthDefault), air = Program.F(o, "air", 4);
             if (!o.ContainsKey("dx")) o = new Dictionary<string, string>(o) { ["dx"] = dxDefault.ToString(System.Globalization.CultureInfo.InvariantCulture) };
             int substeps = (int)Program.F(o, "substeps", substepsDefault);
+            float rate = Program.F(o, "hz", 60);   // P6: frames (steps of `substeps` substeps) per second
 
             float L = hull.Length, B = hull.Beam;
             float boxX = behind + L + ahead, boxZ = 2 * side + B;
             var s = Program.Settings(o, boxX, boxZ, depth, air);
-            s.Dt = 1f / (60 * substeps);
+            s.Dt = 1f / (rate * substeps);
             s.Boundary = 1 | (openFloor ? 2 : 0);
             s.RestLevel = depth;
             s.SpongeCells = (int)Program.F(o, "sponge", Math.Max(4, (int)Math.Round(2.5f / s.Dx)));
@@ -68,20 +69,27 @@ namespace FluidBox
             double cornerX = wx - (Math.Cos(boxYaw) * hx - Math.Sin(boxYaw) * hz);
             double cornerZ = wz - (Math.Sin(boxYaw) * hx + Math.Cos(boxYaw) * hz);
 
-            var parts = Seed(s, depth, hull);
+            int bandBottom = s.BandCells > 0 ? Math.Max(0, (int)Math.Round(depth / s.Dx) - s.BandCells) : 0;
+            var parts = Seed(s, depth, hull, bandBottom);
             var fluid = new Fluid(gpu, s, parts, hull);
             string name = $"p4-{boat}{(bow ? "" : "-box")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
-                          $"-{(openFloor ? "openfloor" : "floor")}{depth:0.#}-dx{s.Dx:0.##}";
+                          $"-{(openFloor ? "openfloor" : "floor")}{depth:0.#}-dx{s.Dx:0.##}" +
+                          (o.TryGetValue("tag", out var tag) ? "-" + tag : "");
             Console.WriteLine($"{name}: {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m ({boxX} x {depth + air} x {boxZ} m, " +
                               $"{depth} m of water, {(openFloor ? "open" : "solid")} floor), {parts.Length} particles " +
                               $"(pool {fluid.NumParticles}); hull {L} x {B} m, draft {hull.Draft} m; {substeps} substep(s)");
 
             const float ramp = 1.5f, turnStart = 3, turnRamp = 1;
-            int frames = (int)Math.Round(seconds * 60);
+            int frames = (int)Math.Round(seconds * rate);
             var timer = new StageTimer(gpu);
             var rows = new List<List<Image>>();
             int[] snapAt = { frames / 4, frames / 2, 3 * frames / 4, frames };
             Snapshot last = null;
+            // P6: the heights are noisy from one instant to the next (and from one run to the next: a change of
+            // rounding alone moves a crest), so they are also averaged over the last 4 s, 4 times a second.
+            var avg = new float[5];
+            int avgN = 0;
+            int avgEvery = Math.Max(1, (int)rate / 4), avgFrom = frames - (int)(4 * rate);
             for (int frame = 1; frame <= frames; frame++)
             {
                 for (int sub = 0; sub < substeps; sub++)
@@ -110,26 +118,37 @@ namespace FluidBox
 
                     // In the box the hull keeps still; its velocity is its world velocity in the box's axes.
                     hull.Vx = v; hull.Vz = 0; hull.YawRate = yawRate;
-                    fluid.Step(frame > 60 ? timer : null);
+                    fluid.Step(frame > rate ? timer : null);
                 }
-                if (frame % 60 == 0 && o.ContainsKey("trace"))
+                if (frame % (int)rate == 0 && o.ContainsKey("trace"))
                 {
-                    // Counter: [0] living after this step's sort, [1] refilled this step, [2] / [3] died so far when
-                    // the box moved / leaving through a side.
+                    // Counter: [0] living after the last sort, [1] refilled since it, [2] / [3] died so far when the
+                    // box moved / leaving through a side, [4] died under the narrow band, [5] born from under it.
                     var cnt = fluid.Counter.Read<int>();
-                    Console.WriteLine($"  t={frame / 60,3} s  living {cnt[0]}  refilled this step {cnt[1]}  died: box move {cnt[2]}, " +
-                                      $"leaving {cnt[3]}");
+                    Console.WriteLine($"  t={frame / (int)rate,3} s  living {cnt[0]}  refilled since the sort {cnt[1]}  died: box move {cnt[2]}, " +
+                                      $"leaving {cnt[3]}, under the band {cnt[4]}; born from under the band {cnt[5]}");
                 }
-                if (Array.IndexOf(snapAt, frame) >= 0)
+                bool pic = Array.IndexOf(snapAt, frame) >= 0;
+                bool sample = frame > avgFrom && (frames - frame) % avgEvery == 0;
+                if (pic || sample)
                 {
-                    var snap = Snapshot.Take(fluid, hull, depth, frame / 60f);
-                    rows.Add(HullScene.Panels(snap, name, speed));
+                    var snap = Snapshot.Take(fluid, hull, depth, frame / rate);
+                    if (pic) rows.Add(HullScene.Panels(snap, name, speed));
+                    if (sample)
+                    {
+                        var m = HullScene.Measure(snap, false);
+                        for (int q = 0; q < 5; q++) avg[q] += m[q];
+                        avgN++;
+                    }
                     last = snap;
                 }
             }
             HullScene.Measure(last);
+            if (avgN > 0)
+                Console.WriteLine($"  mean of {avgN} over the last 4 s: bow wave {avg[0] / avgN:+0.00;-0.00} m, side wash {avg[1] / avgN:+0.00;-0.00} m, " +
+                                  $"stern {avg[2] / avgN:+0.00;-0.00} / {avg[3] / avgN:+0.00;-0.00} m, spray {avg[4] / avgN:0} particles");
             Report(last, fluid);
-            Console.WriteLine("GPU time per frame of " + substeps + " step(s) (" + gpu.AdapterName + "):");
+            Console.WriteLine($"GPU time per step ({substeps} step(s) per frame, {rate} frames per second; {gpu.AdapterName}):");
             Console.WriteLine(timer.Report());
             timer.Dispose();
             Views.Grid(rows).Save(Path.Combine(outDir, name + ".png"));
@@ -178,7 +197,7 @@ namespace FluidBox
                     lvl[r] += s.Height[i + S.Nx * k] - s.Rest;
                     cols[r]++;
                     int top = (int)(s.Height[i + S.Nx * k] / S.Dx) - 2;
-                    for (int j = 0; j < top && j < S.Ny; j++)
+                    for (int j = fluid.BandBottom; j < top && j < S.Ny; j++)
                     {
                         cells[r]++;
                         parts[r] += count[i + S.Nx * (j + S.Ny * k)];
@@ -189,7 +208,7 @@ namespace FluidBox
                                   $"level {(cols[r] > 0 ? 1000 * lvl[r] / cols[r] : 0):+0;-0} mm");
         }
 
-        static Particle[] Seed(FluidSettings s, float depth, Hull hull)
+        static Particle[] Seed(FluidSettings s, float depth, Hull hull, int bandBottom)
         {
             var rng = new Random(1);
             var list = new List<Particle>();
@@ -205,6 +224,7 @@ namespace FluidBox
                             float z = k + ((sub >> 2) + (float)rng.NextDouble()) * 0.5f;
                             if (y * s.Dx >= depth) continue;
                             if (hull.Sdf(x * s.Dx, y * s.Dx, z * s.Dx) < 0.1f * s.Dx) continue;
+                            if (j < bandBottom) continue;   // P6: under the narrow band, the grid alone
                             list.Add(new Particle { X = x, Y = y, Z = z, PadP = 1 });
                         }
                 }
