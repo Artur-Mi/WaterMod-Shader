@@ -1,0 +1,446 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace FluidBox
+{
+    /// <summary>
+    /// Interaction-volume prototype (docs/milestones/interaction-volumes-prototype.md).
+    ///   dotnet run --project tools/fluidbox -c Release -- info
+    ///   dotnet run --project tools/fluidbox -c Release -- still [options]
+    ///   dotnet run --project tools/fluidbox -c Release -- hump [options]
+    ///   dotnet run --project tools/fluidbox -c Release -- sweep
+    /// Options: --solver sor|jacobi  --iters N  --omega W  --dx M  --seconds S  --densityfix K  --p2g tile|atomic
+    ///          --sortevery N  --shuffle 1
+    /// </summary>
+    static class Program
+    {
+        static string projectDir, outDir;
+
+        static int Main(string[] args)
+        {
+            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            projectDir = FindProjectDir();
+            outDir = Path.Combine(projectDir, "out");
+            Directory.CreateDirectory(outDir);
+            string cmd = args.Length > 0 ? args[0] : "info";
+            var opt = Options(args);
+            try
+            {
+                using (var gpu = new Gpu(Path.Combine(projectDir, "Shaders")))
+                {
+                    Console.WriteLine($"GPU: {gpu.AdapterName}");
+                    switch (cmd)
+                    {
+                        case "info": Info(gpu); break;
+                        case "still": RunScene(gpu, "still", opt, true); break;
+                        case "hump": RunScene(gpu, "hump", opt, true); break;
+                        case "sweep": Sweep(gpu, opt); break;
+                        case "disasm": Disasm(gpu, args[1], args.Length > 2 ? args[2] : null); break;
+                        default: Console.WriteLine("unknown command " + cmd); return 1;
+                    }
+                }
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine(e);
+                return 1;
+            }
+        }
+
+        static string FindProjectDir()
+        {
+            var d = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+            while (d != null && !File.Exists(Path.Combine(d.FullName, "FluidBox.csproj"))) d = d.Parent;
+            if (d == null) throw new Exception("FluidBox.csproj not found above " + AppDomain.CurrentDomain.BaseDirectory);
+            return d.FullName;
+        }
+
+        static Dictionary<string, string> Options(string[] args)
+        {
+            var o = new Dictionary<string, string>();
+            for (int i = 1; i + 1 < args.Length; i += 2) o[args[i].TrimStart('-')] = args[i + 1];
+            return o;
+        }
+
+        static float F(Dictionary<string, string> o, string k, float d) =>
+            o.TryGetValue(k, out var v) ? float.Parse(v, CultureInfo.InvariantCulture) : d;
+
+        //------------------------------------------------------------------------------------------------------------
+        // P1: the harness itself.
+
+        static void Info(Gpu gpu)
+        {
+            var sw = Stopwatch.StartNew();
+            string[] kernels = { "K_TEST", "K_P2G", "K_NORMALIZE", "K_DIVERGENCE", "K_JACOBI", "K_GRADIENT", "K_EXTRAP", "K_G2P" };
+            foreach (var kname in kernels) gpu.Compile("Fluid.hlsl", kname);
+            gpu.Compile("Fluid.hlsl", "K_SOR", ("PARITY", "0"));
+            gpu.Compile("Fluid.hlsl", "K_DIVERGENCE", ("RESIDUAL", "1"));
+            Console.WriteLine($"Compiled {kernels.Length + 2} kernels as cs_5_0 in {sw.ElapsedMilliseconds} ms");
+
+            const int n = 1 << 20;
+            var test = gpu.Compile("Fluid.hlsl", "K_TEST");
+            var buf = gpu.Structured<int>(n);
+            var k = new TestConstants { NumParticles = n };
+            var cb = gpu.Constants<TestConstants>();
+            gpu.SetConstants(cb, ref k);
+            var timer = new StageTimer(gpu);
+            for (int i = 0; i < 20; i++)
+            {
+                timer.Begin();
+                gpu.Run(test, cb, (n + 255) / 256, new GpuBuffer[0], new[] { buf });
+                timer.Mark("test 1M");
+                timer.End();
+            }
+            var data = buf.Read<int>();
+            int bad = 0;
+            for (int i = 0; i < n; i++) if (data[i] != i * 2 + 1) bad++;
+            Console.WriteLine($"Test dispatch over {n} ints: {bad} wrong values");
+            Console.WriteLine(timer.Report());
+            timer.Dispose();
+
+            var img = new Image(256, 64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 256; x++) img.Set(x, y, Ramp(x / 255f));
+            img.Save(Path.Combine(outDir, "p1-test.png"));
+            Console.WriteLine("Wrote out/p1-test.png");
+        }
+
+        static void Disasm(Gpu gpu, string kernel, string define)
+        {
+            var extra = define == null ? new (string, string)[0] : new[] { (define.Split('=')[0], define.Split('=')[1]) };
+            string text = gpu.Disassemble("Fluid.hlsl", kernel, extra);
+            string file = Path.Combine(outDir, kernel + ".asm");
+            File.WriteAllText(file, text);
+            Console.WriteLine($"Wrote out/{kernel}.asm");
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct TestConstants { public int Nx, Ny, Nz, NumParticles; public int P0, P1, P2, P3; public float F0, F1, F2, F3, F4, F5, F6, F7; public int Q0, Q1, Q2, Q3; }
+
+        //------------------------------------------------------------------------------------------------------------
+        // P2: still water and a released hump.
+
+        const float BoxX = 60, BoxZ = 28, Depth = 4, Air = 3;
+
+        static FluidSettings Settings(Dictionary<string, string> o)
+        {
+            var s = new FluidSettings();
+            s.Dx = F(o, "dx", 0.5f);
+            s.Nx = (int)Math.Round(BoxX / s.Dx);
+            s.Nz = (int)Math.Round(BoxZ / s.Dx);
+            s.Ny = (int)Math.Round((Depth + Air) / s.Dx);
+            s.Solver = o.TryGetValue("solver", out var sv) && sv == "jacobi" ? Solver.Jacobi : Solver.Sor;
+            s.Iterations = (int)F(o, "iters", 20);
+            s.Omega = F(o, "omega", 1.7f);
+            s.DensityFix = F(o, "densityfix", 0);
+            s.P2G = o.TryGetValue("p2g", out var pm) && pm == "atomic" ? P2GMode.Atomic : P2GMode.Tile;
+            s.SortEvery = (int)F(o, "sortevery", 8);
+            return s;
+        }
+
+        static Particle[] Seed(FluidSettings s, Func<float, float, float> top)
+        {
+            var rng = new Random(1);
+            var list = new List<Particle>();
+            for (int k = 0; k < s.Nz; k++)
+                for (int j = 0; j < s.Ny; j++)
+                    for (int i = 0; i < s.Nx; i++)
+                        for (int sub = 0; sub < 8; sub++)
+                        {
+                            float x = i + ((sub & 1) + (float)rng.NextDouble()) * 0.5f;
+                            float y = j + (((sub >> 1) & 1) + (float)rng.NextDouble()) * 0.5f;
+                            float z = k + ((sub >> 2) + (float)rng.NextDouble()) * 0.5f;
+                            if (y * s.Dx < top(x * s.Dx, z * s.Dx)) list.Add(new Particle { X = x, Y = y, Z = z });
+                        }
+            return list.ToArray();
+        }
+
+        sealed class Result
+        {
+            public string Name;
+            public double MsPerStep;
+            public string Stages;
+            public double WorstSurfaceMm, FinalVolumePct, WorstVolumePct, MaxSpeed, ResidualPct;
+        }
+
+        static Result RunScene(Gpu gpu, string scene, Dictionary<string, string> o, bool verbose)
+        {
+            var s = Settings(o);
+            float seconds = F(o, "seconds", scene == "still" ? 60 : 8);
+            Func<float, float, float> top = scene == "still"
+                ? (x, z) => Depth
+                : (Func<float, float, float>)((x, z) =>
+                {
+                    float dx = x - 15, dz = z - BoxZ / 2;
+                    return Depth + 1.5f * (float)Math.Exp(-(dx * dx + dz * dz) / (2 * 2.0 * 2.0));
+                });
+            var parts = Seed(s, top);
+            if (F(o, "shuffle", 0) > 0)
+            {
+                // Particle order in memory: seeded cell by cell, so a GPU warp holds whole cells whose particles all hit
+                // the same faces (atomic contention). Shuffled: neighbours in memory are far apart in space.
+                var rng = new Random(2);
+                for (int i = parts.Length - 1; i > 0; i--)
+                {
+                    int j = rng.Next(i + 1);
+                    (parts[i], parts[j]) = (parts[j], parts[i]);
+                }
+            }
+            var fluid = new Fluid(gpu, s, parts);
+            string name = $"{scene}-{(s.Solver == Solver.Sor ? "sor" : "jacobi")}{s.Iterations}-dx{s.Dx:0.##}" +
+                          (s.DensityFix > 0 ? $"-fix{s.DensityFix:0.##}" : "");
+            if (verbose)
+                Console.WriteLine($"{name}: {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m, {fluid.NumParticles} particles, " +
+                                  $"{fluid.NumFaces} faces, {seconds} s");
+
+            var timer = new StageTimer(gpu);
+            var r = new Result { Name = name };
+            double[] h0 = null;
+            double v0 = 0, packed0 = 0;
+            int wet0 = 0;
+            var frames = new List<Image>();
+            float[] snapTimes = { 0, 0.5f, 1, 2, 4, 8 };
+            int snap = 0;
+            int steps = (int)Math.Round(seconds / s.Dt);
+            for (int step = 0; step <= steps; step++)
+            {
+                float t = step * s.Dt;
+                bool measure = step % 60 == 0 || step == steps;
+                bool picture = snap < snapTimes.Length && t >= snapTimes[snap] - 1e-4f;
+                if (measure || picture)
+                {
+                    var count = fluid.Count.Read<int>();
+                    var p = fluid.Particles.Read<Particle>();
+                    if (step == 0)
+                    {
+                        // Count is filled by the first step's P2G; before it, count on the CPU.
+                        count = CountOnCpu(s, p);
+                    }
+                    Columns(s, count, out double packed);
+                    var h = TopHeights(s, p);
+                    double level = 0;
+                    foreach (var y in h) level += y;
+                    level /= h.Length;
+                    int wet = 0;
+                    foreach (var n in count) if (n > 0) wet++;
+                    if (h0 == null) { h0 = h; v0 = level; packed0 = packed; wet0 = wet; }
+                    double worst = 0;
+                    for (int c = 0; c < h.Length; c++) worst = Math.Max(worst, Math.Abs(h[c] - h0[c]));
+                    double maxSpeed = 0;
+                    foreach (var q in p) maxSpeed = Math.Max(maxSpeed, Math.Sqrt(q.Vx * q.Vx + q.Vy * q.Vy + q.Vz * q.Vz));
+                    // Volume: the mean water level (highest particle per column) against the start, in % of the depth.
+                    double volPct = 100 * (level - v0) / Depth;
+                    double packedPct = 100 * (packed / packed0 - 1);
+                    double wetPct = 100 * (wet / (double)wet0 - 1);
+                    double resPct = 0;
+                    if (step > 0)
+                    {
+                        var res = fluid.Residual();
+                        double sum = 0; int n = 0;
+                        for (int c = 0; c < res.Length; c++)
+                            if (count[c] > 0) { sum += res[c] * res[c]; n++; }
+                        resPct = 100 * Math.Sqrt(sum / Math.Max(n, 1)) * s.Dt;
+                    }
+                    if (step > 0)
+                    {
+                        if (scene == "still") r.WorstSurfaceMm = Math.Max(r.WorstSurfaceMm, worst * 1000);
+                        r.WorstVolumePct = Math.Abs(volPct) > Math.Abs(r.WorstVolumePct) ? volPct : r.WorstVolumePct;
+                        r.MaxSpeed = Math.Max(r.MaxSpeed, maxSpeed);
+                        r.ResidualPct = Math.Max(r.ResidualPct, resPct);
+                    }
+                    r.FinalVolumePct = volPct;
+                    if (verbose && measure)
+                        Console.WriteLine($"  t={t,5:F1} s  surface {worst * 1000,7:F1} mm  volume {volPct,6:F2} %  " +
+                                          $"wet cells {wetPct,6:F2} %  even packing {packedPct,6:F2} %  " +
+                                          $"max speed {maxSpeed,6:F3} m/s  residual {resPct,6:F3} %/step");
+                    if (picture)
+                    {
+                        frames.Add(SideSlice(s, p, t, scene == "still" ? 0.05f : 2f));
+                        snap++;
+                    }
+                }
+                if (step < steps) fluid.Step(step >= 60 ? timer : null);
+            }
+            r.MsPerStep = 0;
+            foreach (var n in timer.Order) r.MsPerStep += timer.TotalMs[n] / timer.Frames;
+            r.Stages = timer.Report();
+            if (verbose)
+            {
+                Console.WriteLine("GPU time per step (" + gpu.AdapterName + "):");
+                Console.WriteLine(r.Stages);
+                string file = Path.Combine(outDir, name + ".png");
+                Image.Stack(frames).Save(file);
+                Console.WriteLine("Wrote out/" + name + ".png");
+            }
+            timer.Dispose();
+            return r;
+        }
+
+        static int[] CountOnCpu(FluidSettings s, Particle[] p)
+        {
+            var c = new int[s.Nx * s.Ny * s.Nz];
+            foreach (var q in p)
+            {
+                int i = Math.Min((int)q.X, s.Nx - 1), j = Math.Min((int)q.Y, s.Ny - 1), k = Math.Min((int)q.Z, s.Nz - 1);
+                c[i + s.Nx * (j + s.Ny * k)]++;
+            }
+            return c;
+        }
+
+        /// <summary>Water column height per (x, z) column in metres, as the sum of min(particles / PPC, 1) cells; and
+        /// the water volume in cells.</summary>
+        static double[] Columns(FluidSettings s, int[] count, out double volume)
+        {
+            var h = new double[s.Nx * s.Nz];
+            volume = 0;
+            for (int k = 0; k < s.Nz; k++)
+                for (int i = 0; i < s.Nx; i++)
+                {
+                    double sum = 0;
+                    for (int j = 0; j < s.Ny; j++)
+                        sum += Math.Min(count[i + s.Nx * (j + s.Ny * k)] / (double)s.PPC, 1.0);
+                    h[i + s.Nx * k] = sum * s.Dx;
+                    volume += sum;
+                }
+            return h;
+        }
+
+        /// <summary>The highest particle of each (x, z) column, in metres: the surface as the particles show it.</summary>
+        static double[] TopHeights(FluidSettings s, Particle[] p)
+        {
+            var h = new double[s.Nx * s.Nz];
+            foreach (var q in p)
+            {
+                int i = Math.Min((int)q.X, s.Nx - 1), k = Math.Min((int)q.Z, s.Nz - 1);
+                h[i + s.Nx * k] = Math.Max(h[i + s.Nx * k], q.Y * s.Dx);
+            }
+            return h;
+        }
+
+        static void Sweep(Gpu gpu, Dictionary<string, string> baseOpt)
+        {
+            var runs = new List<(string scene, string solver, int iters, float fix)>
+            {
+                ("still", "jacobi", 40, 0), ("still", "jacobi", 100, 0), ("still", "sor", 20, 0), ("still", "sor", 40, 0),
+                ("hump", "jacobi", 40, 0), ("hump", "jacobi", 100, 0), ("hump", "sor", 10, 0), ("hump", "sor", 20, 0),
+                ("hump", "sor", 40, 0), ("hump", "sor", 20, 0.5f), ("hump", "sor", 40, 0.5f),
+            };
+            var results = new List<Result>();
+            foreach (var (scene, solver, iters, fix) in runs)
+            {
+                var o = new Dictionary<string, string>(baseOpt)
+                {
+                    ["solver"] = solver, ["iters"] = iters.ToString(), ["densityfix"] = fix.ToString(CultureInfo.InvariantCulture),
+                };
+                if (!o.ContainsKey("seconds")) o["seconds"] = scene == "still" ? "10" : "8";
+                var r = RunScene(gpu, scene, o, false);
+                results.Add(r);
+                Console.WriteLine($"{r.Name,-28} {r.MsPerStep,6:F3} ms/step  surface {r.WorstSurfaceMm,6:F1} mm  " +
+                                  $"volume worst {r.WorstVolumePct,6:F2} % end {r.FinalVolumePct,6:F2} %  " +
+                                  $"residual {r.ResidualPct,6:F3} %/step  max speed {r.MaxSpeed,6:F3} m/s");
+            }
+        }
+
+        //------------------------------------------------------------------------------------------------------------
+        // Pictures.
+
+        /// <summary>Side view of the particles in the middle slab (one cell thick), coloured by speed (0..vmax), with
+        /// the starting water line in grey and the time written in the corner.</summary>
+        static Image SideSlice(FluidSettings s, Particle[] p, float t, float vmax)
+        {
+            const int px = 8;
+            var img = new Image(s.Nx * px, s.Ny * px);
+            img.Fill(0xFF101418);
+            int line = s.Ny * px - 1 - (int)(Depth / s.Dx * px);
+            for (int x = 0; x < img.W; x += 2) img.Set(x, line, 0xFF505050);
+            float zc = s.Nz * 0.5f;
+            foreach (var q in p)
+            {
+                if (Math.Abs(q.Z - zc) > 0.5f) continue;
+                float speed = (float)Math.Sqrt(q.Vx * q.Vx + q.Vy * q.Vy + q.Vz * q.Vz);
+                uint c = Ramp(Math.Min(speed / vmax, 1));
+                int x = (int)(q.X * px), y = s.Ny * px - 1 - (int)(q.Y * px);
+                img.Set(x, y, c);
+                img.Set(x + 1, y, c);
+                img.Set(x, y + 1, c);
+                img.Set(x + 1, y + 1, c);
+            }
+            img.Text($"t={t:0.0}s  0..{vmax:0.##} m/s");
+            return img;
+        }
+
+        /// <summary>Dark blue (0) through cyan and white to red (1).</summary>
+        static uint Ramp(float v)
+        {
+            v = Math.Max(0, Math.Min(1, v));
+            float r, g, b;
+            if (v < 0.33f) { float a = v / 0.33f; r = 0.1f; g = 0.3f + 0.5f * a; b = 0.8f + 0.2f * a; }
+            else if (v < 0.66f) { float a = (v - 0.33f) / 0.33f; r = 0.1f + 0.9f * a; g = 0.8f + 0.2f * a; b = 1; }
+            else { float a = (v - 0.66f) / 0.34f; r = 1; g = 1 - 0.8f * a; b = 1 - 0.9f * a; }
+            return 0xFF000000u | ((uint)(r * 255) << 16) | ((uint)(g * 255) << 8) | (uint)(b * 255);
+        }
+    }
+
+    /// <summary>A plain ARGB picture saved as PNG.</summary>
+    sealed class Image
+    {
+        public readonly int W, H;
+        public readonly uint[] Px;
+        string label;
+
+        public Image(int w, int h) { W = w; H = h; Px = new uint[w * h]; }
+
+        public void Set(int x, int y, uint c) { if (x >= 0 && y >= 0 && x < W && y < H) Px[x + W * y] = c; }
+        public void Fill(uint c) { for (int i = 0; i < Px.Length; i++) Px[i] = c; }
+        public void Text(string s) => label = s;
+
+        public static Image Stack(List<Image> list)
+        {
+            int w = 0, h = 0;
+            foreach (var i in list) { w = Math.Max(w, i.W); h += i.H + 4; }
+            var o = new Image(w, Math.Max(1, h));
+            o.Fill(0xFF000000);
+            int y0 = 0;
+            var labels = new List<(int, string)>();
+            foreach (var i in list)
+            {
+                for (int y = 0; y < i.H; y++) Array.Copy(i.Px, y * i.W, o.Px, (y0 + y) * w, i.W);
+                labels.Add((y0, i.label));
+                y0 += i.H + 4;
+            }
+            o.stackLabels = labels;
+            return o;
+        }
+
+        List<(int, string)> stackLabels;
+
+        public void Save(string file)
+        {
+            using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+            {
+                var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                var ints = new int[Px.Length];
+                Buffer.BlockCopy(Px, 0, ints, 0, Px.Length * 4);
+                Marshal.Copy(ints, 0, data.Scan0, ints.Length);
+                bmp.UnlockBits(data);
+                using (var g = Graphics.FromImage(bmp))
+                using (var font = new Font("Consolas", 9))
+                {
+                    if (label != null) g.DrawString(label, font, Brushes.White, 2, 2);
+                    if (stackLabels != null)
+                        foreach (var (y, s) in stackLabels)
+                            if (s != null) g.DrawString(s, font, Brushes.White, 2, y + 2);
+                }
+                bmp.Save(file, ImageFormat.Png);
+            }
+        }
+    }
+}

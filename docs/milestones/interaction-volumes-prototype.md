@@ -10,8 +10,12 @@ measured cost of one volume is within the budget the user sets (section 2, propo
 
 ## Where it stands
 
-Planned 2026-12-13 on branch `volumetric-interaction`, made from `main` at the end of M7. Nothing built yet. The first
-interaction attempt (height-field waves, M8 on branch `dev`) was scrapped by the user on 2026-12-13.
+Planned 2026-12-13 on branch `volumetric-interaction`, made from `main` at the end of M7. The first interaction
+attempt (height-field waves, M8 on branch `dev`) was scrapped by the user on 2026-12-13. P1 and P2 are built and
+measured (2026-12-13): still water stays still, a released hump keeps its volume, and the water step costs 2.6–2.9 ms
+on the GTX 1050 Ti for the boat-10 box with particles at full depth: about twice the proposed budget, before the
+narrow band and smaller particles (P6). Settled: red-black SOR, 20 sweeps (P-E); tiles summed in group-shared memory
+after a counting sort every 8 steps (P-I). Next: P3, the hull.
 
 ## 1. Why a volume, after the first attempt
 
@@ -151,3 +155,45 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
 ## Progress log
 
 - 2026-12-13: planned. The user chose the hull at speed as the first case.
+- 2026-12-13, P1 built (`tools/fluidbox`, [README](../../tools/fluidbox/README.md)): a .NET 4.8 console program on
+  the game's SharpDX 4.2.1, its own D3D11 device, kernels compiled from `Shaders/Fluid.hlsl` as `cs_5_0` with entry
+  `__compute_shader` and one define per kernel, timestamp timers, PNG output. On the GTX 1050 Ti: all kernels compile;
+  a 1M-int test dispatch is correct and takes 0.046 ms (about 90 GB/s).
+  **Measuring with the game running is useless:** Space Engineers (Pulsar's `Interim.exe`) was open and held the GPU
+  at 100 %; the first water step measured about 300 ms. Every cost below was taken with the game closed.
+- 2026-12-13, P2 built: APIC on a MAC grid in a closed box (walls and floor solid, top open). Per step: particles to
+  grid (fixed-point integer atomics, as cs_5_0 has no float atomics), velocity = momentum / weight, gravity, walls;
+  divergence; pressure (`q = p dt / rho`, warm-started from the last step); gradient on faces next to water; two
+  layers of velocity extrapolation; grid to particles with the APIC affine part; walls stop the particles. Box: boat-10
+  at 0.5 m, 120 × 14 × 56 cells (60 × 7 × 28 m, 4 m of water), 8 particles per cell, 430 080 particles at full depth,
+  291 424 faces.
+  Measured (still water 60 s, a 1.5 m Gaussian hump of σ 2 m released and run 8 s; volume = the mean water level
+  from the highest particle of each column, in % of the 4 m depth):
+
+  | Run | Still: surface moved | Still: volume | Hump: volume after 8 s | Pressure | Step |
+  |---|---|---|---|---|---|
+  | Jacobi 40 | 12.9 mm | −0.31 % | −0.50 % | | 4.0–4.3 ms |
+  | Jacobi 100 | 4.3 mm | −0.10 % | −0.31 % | | 5.0 ms |
+  | SOR 10 sweeps | | | −0.29 % | ≈ 0.35 ms | 3.7 ms |
+  | SOR 20 sweeps | 1.2 mm | −0.03 % | −0.23 % | 0.70–0.82 ms | 4.0 ms |
+  | SOR 40 sweeps | 0.2 mm | 0.00 % | −0.21 % | 1.3–1.4 ms | 4.4–4.7 ms |
+
+  (Step times in this table are with the first, atomic particles-to-grid.) **P-E settled: red-black SOR with
+  over-relaxation 1.7, 20 sweeps**; Jacobi is worse at every cost; multigrid not needed at this box size (it may be for
+  bigger or finer boxes). The hump collapses into a trough and spreads as rings that reflect off the walls; flat again
+  by 8 s ([picture](img/proto-p2-hump.png), side view of the middle slab, colour = speed 0–2 m/s). A first volume
+  measure, cells counted as min(particles / 8, 1), showed −7.9 % for the hump: that measures uneven spacing of the
+  particles, not lost water (the mean level moved −0.23 %). The density fix (over-full cells pushed apart, 0.5) is
+  broken: +47 % volume, the water inflates; left off, not needed so far.
+  **Particles to grid (P-I):** one global atomic per particle and face took 2.1–2.75 ms. Shuffling the particles'
+  order in memory made it 12.2 ms (and grid to particles 0.86 → 1.89 ms): memory locality matters far more than
+  atomic contention, so particles must stay sorted in space. **Settled: a counting sort by tile of 4 × 4 × 4 cells
+  (count, three-pass scan, scatter), then one group per tile sums its particles in group-shared memory and adds the
+  sums to the grid** (a particle that drifted out of its tile since the sort adds the overflow straight to the grid):
+  0.64 ms. The sort costs 1.23 ms (it copies the 80-byte particles); every 8 steps it averages 0.15 ms. The results are
+  bit-identical whichever way and however often it sorts (fixed-point sums do not depend on order).
+  Cost with the defaults now (SOR 20, tiles, sort every 8), GTX 1050 Ti, game closed: particles to grid 0.65, grid and
+  divergence 0.07, pressure 0.70–0.82, gradient and extrapolation 0.18, grid to particles 0.85–1.01, sort 0.15–0.16:
+  **2.6–2.9 ms per step**, against the proposed 1.5 ms. Not tried yet (P6): particles only near the surface (P-D,
+  about a third of them for this box), 48-byte particles (the affine part in half floats; grid to particles and the sort
+  are bound by the particles' size), pressure on water cells only, 10 sweeps.
