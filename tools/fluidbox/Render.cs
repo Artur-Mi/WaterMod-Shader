@@ -114,6 +114,9 @@ namespace FluidBox
         public bool[] UnderHull;      // column centre inside the hull at the rest waterline
         public Particle[] Particles;
         public List<Vec3> Spray = new List<Vec3>();
+        public List<Vec3> SprayVel = new List<Vec3>();       // per spray particle: velocity (m/s)
+        public List<float> SprayAbove = new List<float>();   // per spray particle: height over its column's surface (m)
+        public List<bool> SprayOnHull = new List<bool>();    // per spray particle: within a cell of the hull
         public Hull Hull;
         public float Rest, T;
         public float ThinFraction;    // of the cells under the surface, the share holding under half their particles
@@ -166,7 +169,12 @@ namespace FluidBox
             {
                 int i = Math.Min((int)q.X, s.Nx - 1), j = Math.Min((int)q.Y, s.Ny - 1), k = Math.Min((int)q.Z, s.Nz - 1);
                 if (j > runTop[i + s.Nx * k] + 1)
+                {
                     snap.Spray.Add(new Vec3(q.X * s.Dx, q.Y * s.Dx, q.Z * s.Dx));
+                    snap.SprayVel.Add(new Vec3(q.Vx, q.Vy, q.Vz));
+                    snap.SprayAbove.Add(q.Y * s.Dx - snap.Height[i + s.Nx * k]);
+                    snap.SprayOnHull.Add(hull.Sdf(q.X * s.Dx, q.Y * s.Dx, q.Z * s.Dx) < s.Dx);
+                }
             }
             return snap;
         }

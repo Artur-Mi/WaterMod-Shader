@@ -243,3 +243,20 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
   surface faceted; the fine speckle over calm water is the surface measure (one particle per column), not waves;
   spray is drawn as square dots; there is no foam yet (P5).
   Cost of this larger box (1.37 million particles, not the budget scene): about 9 ms per step (hull faces 0.26 ms).
+- 2026-12-14, the user asked why the water rises ahead of the hull and what the white dots are. Checked with a
+  breakdown of the white-dot particles (`HullScene` prints it) and the 10 m/s run in 20 m of water
+  ([picture](img/proto-p3-boat-bow-10-deep20.png)):
+  - **The white dots are spray, not particles stuck on the water.** None lies still: their mean speed is about the
+    hull's (9.8 m/s at 10 m/s, 14.6 m/s at 13 m/s); at 10 m/s most are under 1 m over the water and rising (water
+    thrown off the bow wave), at 13 m/s more fall than rise, up to over 2 m high; at 13 m/s 2132 of the 3322 are on or
+    next to the hull (water running up the bow and onto the deck). They look like floating dust because the renderer
+    draws each particle as a square of one size, and because each particle is a lot of water: at 0.5 m cells and 8 per
+    cell, about 16 litres. Real spray is many small drops; that is P5 (spray particles of their own, seeded where
+    these leave the water) and the game's drawing, not this simulation's particles.
+  - **The rise ahead of the hull has four parts.** (1) The real bow wave: a blunt, blocky bow pushes water up and
+    forward. (2) Shallow water makes it bigger and reach further ahead: in 20 m of water the bow wave at 10 m/s is
+    +1.89 m instead of +2.57 m, and at 60 % of the run the crest hugs the bow. (3) The closed box: by the end the
+    bow is 10 m from the far wall and the water it pushes piles against it (the red up to the wall in the last row,
+    at both depths); the start, when the hull speeds up, also sends a surge ahead that reflects off that wall. (4) The
+    hull is held at its height: a real hull at speed rises and trims bow-up, which pushes less. P4 removes (2) and
+    (3): the box follows the hull with open sides, and the floor is settled.

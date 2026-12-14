@@ -36,7 +36,7 @@ namespace FluidBox
 
             var parts = Seed(s, depth, hull);
             var fluid = new Fluid(gpu, s, parts, hull);
-            string name = $"p3-{boat}{(bow ? "-bow" : "-box")}-{speed:0.#}-dx{s.Dx:0.##}";
+            string name = $"p3-{boat}{(bow ? "-bow" : "-box")}-{speed:0.#}-dx{s.Dx:0.##}" + (depth != 6 ? $"-depth{depth:0.#}" : "");
             Console.WriteLine($"{name}: {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m ({boxX} x {depth + air} x {boxZ} m, " +
                               $"{depth} m of water), {fluid.NumParticles} particles; hull {L} x {B} m, draft {hull.Draft} m");
 
@@ -139,6 +139,24 @@ namespace FluidBox
             Console.WriteLine($"  bow wave {bow:+0.00;-0.00} m, side wash {side:+0.00;-0.00} m, stern {sternMin:+0.00;-0.00} / " +
                               $"{sternMax:+0.00;-0.00} m, spray {s.Spray.Count} particles up to {sprayTop:0.0} m; " +
                               $"thin cells under the surface {100 * s.ThinFraction:0.0} %");
+            // What the white dots are: flying (rising or falling faster than 0.5 m/s), or lying still over the water
+            // with a gap under them; and how high over the surface.
+            int rising = 0, falling = 0, still = 0, onHull = 0, low = 0, mid = 0, high = 0, stillLow = 0;
+            double speedSum = 0;
+            for (int n = 0; n < s.Spray.Count; n++)
+            {
+                var v = s.SprayVel[n];
+                float above = s.SprayAbove[n];
+                if (s.SprayOnHull[n]) { onHull++; continue; }
+                if (v.Y > 0.5f) rising++; else if (v.Y < -0.5f) falling++; else still++;
+                if (above < 1) low++; else if (above < 2) mid++; else high++;
+                if (v.Length < 0.5f && above < 1.5f) stillLow++;
+                speedSum += v.Length;
+            }
+            int free = s.Spray.Count - onHull;
+            Console.WriteLine($"  white dots: {onHull} on or next to the hull; of the other {free}: rising {rising}, " +
+                              $"falling {falling}, neither {still}; over the surface <1 m {low}, 1-2 m {mid}, >2 m {high}; " +
+                              $"nearly still and low (<0.5 m/s, <1.5 m) {stillLow}; mean speed {(free > 0 ? speedSum / free : 0):0.0} m/s");
         }
     }
 }
