@@ -46,6 +46,11 @@ progress log.
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).
 
+Interaction (wakes, splashes, spray): a first attempt with height-field waves (M8 on branch `dev`) was dropped on
+2026-12-13. The new approach, a small 3D fluid simulation that follows each hull, is being tested first as a prototype
+on branch `volumetric-interaction`: [interaction-volumes-prototype.md](docs/milestones/interaction-volumes-prototype.md).
+It becomes M8 (and release M9) only if the prototype passes.
+
 Other track: support for Nascente, a friend's second water mod with rivers and lakes, is planned and partly built on
 branch `nascente-plan` (its plan is `PLAN-NASCENTE.md` on that branch). It is not merged into `main`.
 

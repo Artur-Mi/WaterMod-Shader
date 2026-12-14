@@ -1,0 +1,153 @@
+# Interaction volumes: the hull prototype
+
+Status: planned 2026-12-13. Not a milestone yet: the milestone plan is written only if this prototype passes.
+
+**Question it answers:** can a small 3D fluid simulation that follows a hull ("an interaction volume") make a bow wave,
+spray, side wash and stern white water that look real, at a cost the GTX 1050 Ti can pay?
+
+**Passes when:** the user, looking at the prototype's pictures, says the hull scenes look real (section 2), and the
+measured cost of one volume is within the budget the user sets (section 2, proposed 1.5 ms per 60 Hz step).
+
+## Where it stands
+
+Planned 2026-12-13 on branch `volumetric-interaction`, made from `main` at the end of M7. Nothing built yet. The first
+interaction attempt (height-field waves, M8 on branch `dev`) was scrapped by the user on 2026-12-13.
+
+## 1. Why a volume, after the first attempt
+
+The first attempt simulated a 2D height field (iWave with a fitted kernel) pushed by hull pieces. Its log
+(`dev:docs/milestones/m8-water-interaction.md`) shows the fixes going round the limits of a linear height field
+rather than tuning: the kernel acts like water about 3 texels deep and caps the wave speed, so hulls near that speed
+resonate (band guard); a fast hull sat under a mound of the water it displaced (pressure head, `ShownWaves` clamp,
+displaced water scaled by `v / sqrt(g L)`); a splash has no crown and no spray; foam had to be painted by rules (open
+faces, bow and stern terms) instead of coming from water that breaks. A height field cannot overturn, throw a sheet or
+carry air under. A volume can, and the foam and bubbles then come from where the simulation says water breaks or traps
+air.
+
+Lessons from the first attempt the prototype keeps:
+
+- A hull at rest, or riding the swell, must make nothing.
+- Wave speed must follow deep water; a shallow simulation floor makes the wrong wake.
+- Fast hulls must push water aside, not wear it.
+- Look first, then cut cost (the user's choice for M8's foam).
+
+## 2. The scenes and what "passes" means
+
+The hulls of the first attempt's offline scenes (`dev:tools/dynwaves/scenes.py`), blocky large-grid hulls with
+2.5 m blocks, so the pictures can be set next to M8's:
+
+| Scene | Hull | Speed | Looked for |
+|---|---|---|---|
+| raft-5 | 10 × 7.5 m, 1.25 m draft | 5 m/s | a low bow wave, wash along the sides, a calm V |
+| raft-13 | same | 13 m/s | water thrown aside at the bow, a white stern wash, no mound over the hull |
+| boat-10 | 20 × 7.5 m, 1.5 m draft | 10 m/s | the main scene: bow wave curling off the bow into spray, side wash, stern white water |
+| boat-turn | same, 0.25 rad/s | 10 m/s | the wash curves with the track; no jump when the volume turns |
+| jetski-30 | 4 × 2 m, 0.5 m draft | 30 m/s | a rooster tail of spray, a narrow white track |
+| rest | boat, 0 m/s, then swell | 0 | flat, still water around the hull; no flicker, no pulsing |
+| frigate-12 | 80 × 20 m, 5 m draft | 12 m/s | a volume on the bow only; how coarse the cells may get |
+
+Passes when:
+
+1. **Look (the user, from the pictures and short frame sequences):** boat-10 and raft-13 look like a real hull at speed;
+   rest is calm.
+2. **Cost (measured here on the GTX 1050 Ti):** one volume's step, simulation and surface extraction included, within
+   the budget the user sets. Proposed: 1.5 ms per 60 Hz step for boat-10, so that two volumes fit on High.
+3. **Stable** at 5–30 m/s and while turning: no blow-up, water volume kept within 2 % over a minute.
+
+If the look only comes at a cost far over budget, the prototype has failed and that is written down in
+[decisions.md](../decisions.md) as tried and dropped.
+
+## 3. Method, and what the prototype must settle
+
+The method is a standard one for real-time liquids: FLIP/APIC particles on a small staggered (MAC) grid, with the
+spray and white water classified from the particles. The choices below are where the prototype tries alternatives
+and measures them; each becomes a design decision of the milestone.
+
+- **P-A. Frame.** The volume is a box in world space that follows the hull and turns with it. The grid is rebuilt
+  from the particles every step, so the box can move and yaw freely, with no resampling of the particles. Calm water is
+  seeded where the box's leading faces move into new water; particles that leave the box are dropped (or handed on as
+  spray, P-F).
+- **P-B. Swell.** The box simulates only the disturbance on a flat sea: each hull piece is placed by its height over
+  the swell below it (as in the first attempt), and the shown surface is swell + simulated height. Tried in scene
+  rest with a sinusoidal swell, to check a hull riding it makes nothing.
+- **P-C. Depth.** The box holds only a few metres of water. Try: a solid floor, an open floor (zero dynamic pressure
+  at the bottom face), and tall cells below the surface band. Pick the one whose waves leaving the box move at deep
+  water speed.
+- **P-D. Particles only near the surface** (narrow-band FLIP): particles within a few cells of the surface, grid only
+  below. Cuts the particle count by a few times. Measure the look against full-depth particles.
+- **P-E. Pressure solve.** Jacobi, red-black Gauss–Seidel with over-relaxation, and a geometric multigrid V-cycle;
+  measure the cost to keep volume error under 2 % and the look (too few iterations look bouncy and lose water).
+- **P-F. Spray, foam and bubbles.** Particles are classified each step from what they do: detached and above the
+  surface → spray (ballistic, air drag); at the surface after breaking → foam; carried under with trapped air →
+  bubbles. Their sources are trapped air (velocity difference with neighbours), crests (surface curvature) and
+  kinetic energy, after Ihmsen et al. 2012.
+- **P-G. The hull as a solid.** The hull is the union of its blocks' boxes, turned into a signed distance on the grid
+  each step with fractional open areas on cell faces (Batty et al. 2007), so a hull moving by part of a cell does not
+  pulse. Compare with plain voxel occupancy. The hull pushes the water; the water does not push the hull (buoyancy
+  stays the mod's).
+- **P-H. Resolution.** Try 0.5, 0.33 and 0.25 m cells for boat-10 (a 60 × 28 × 7 m box is about 94 000 cells at
+  0.5 m and 750 000 at 0.25 m), and 1–2 m on the frigate's bow. This sets the cost and is the main risk: a coarse
+  simulation looks thick and blobby, which is the cheap look this replaces.
+- **P-I. GPU limits.** Everything is `cs_5_0`, as the game compiles it: no float atomics, so particles go to the grid
+  either by integer fixed-point `InterlockedAdd` or by sorting the particles by cell and gathering. Try both; keep the
+  faster that is exact enough.
+- **P-J. What goes to the game.** Three outputs: a height and foam patch for the top of the water, blended into the
+  sea's surface so the M3–M7 lighting, refraction and Snell's window still apply; spray drawn as lit particles; bubbles
+  under the surface. The prototype makes the patch and the spray; how they are drawn in game is for the milestone.
+  Waves leaving the box need somewhere to go (a cheap height field far from the hull, or just a foam trail): also for
+  the milestone, once the box's own look is known.
+
+## 4. The prototype
+
+A small console program, `tools/fluidbox/`, outside `WaterModShader.sln` so the plugin's build does not change.
+
+- .NET Framework 4.8 like the plugin, referencing the game's SharpDX DLLs through `$(Bin64Dir)` from
+  `Directory.Build.props.user`. Creates its own D3D11 device; no window.
+- Compiles its compute shaders from `tools/fluidbox/Shaders/` with `d3dcompiler_47` as `cs_5_0`, the profile the
+  game's `MyComputeShaders.Create` uses, so the shaders can later move into `ClientPlugin/Shaders`.
+- Times each stage with D3D11 timestamp queries, as `GpuTimer` does in game, and prints the cost per stage.
+- Renders frames to PNG with a plain look (sky, sun, Fresnel, white foam, spray dots): enough to judge shapes and
+  motion, not the final look. The frames go to `tools/fluidbox/out/` (ignored by git); the pictures picked for the
+  user go to `docs/milestones/img/`.
+- Runs with `dotnet run --project tools/fluidbox -c Release -- <scene>`.
+
+## 5. Steps
+
+The agent builds and runs each step on this machine and shows the user the pictures and numbers. The user's verdict on
+each step's look goes into the progress log before the next step.
+
+1. **P1. The harness.** Device, shader compiling, timestamp queries, PNG output; one test shader. Shows: the GPU's
+   name and a timed empty dispatch.
+2. **P2. Still water.** A box of water at rest: particles to grid, pressure, grid to particles, 3600 steps. Passes
+   when the surface stays within 1 cm and the volume within 1 %. Settles P-E and P-I; cost per stage.
+3. **P3. The hull.** The boat's hull as a moving solid (P-G) in a fixed box, at 5, 10 and 13 m/s. Pictures of the
+   bow, the sides and the stern; the bow height and the side wash height. First look check by the user.
+4. **P4. The box follows the hull** (P-A, P-C), with the boat turning; the scenes raft-5, raft-13, boat-10,
+   boat-turn, jetski-30. Frame sequences. Look check by the user.
+5. **P5. Spray, foam and bubbles** (P-F). The same scenes with the classified particles drawn. Look check by the user.
+6. **P6. Rest, swell and cost.** Scene rest with a swell (P-B); the narrow band (P-D); the resolution sweep (P-H)
+   and frigate-12. A table of look against cost; the user decides go or no-go.
+
+After a go: the milestone plan (renumbering release to M9), written from what the prototype settled.
+
+## 6. References
+
+- Zhu and Bridson 2005, *Animating sand as a fluid* (FLIP for graphics); Jiang et al. 2015, *The affine
+  particle-in-cell method* (APIC).
+- Batty, Bertails and Bridson 2007, *A fast variational framework for accurate solid-fluid coupling* (fractional
+  face areas).
+- Chentanez and Müller 2011, *Real-time Eulerian water simulation using a restricted tall cell grid*; Chentanez,
+  Müller and Kim 2014, *Coupling 3D Eulerian, heightfield and particle methods for interactive simulation of large
+  scale liquid phenomena* (the hybrid this follows: 3D near the action, a height field elsewhere, particles for
+  spray).
+- Ferstl et al. 2016, *Narrow band FLIP for liquid simulations*.
+- Ihmsen et al. 2012, *Unified spray, foam and air bubbles for particle-based fluids*.
+- The first attempt: branch `dev`, `docs/milestones/m8-water-interaction.md` and `m8-foam-bubbles.md`,
+  `tools/dynwaves/` (its scenes and numbers).
+
+Naming: the mod has its own `Volumetric` water setting (planets the plugin leaves to the mod). This work is called
+"interaction volumes" so the two are not confused.
+
+## Progress log
+
+- 2026-12-13: planned. The user chose the hull at speed as the first case.
