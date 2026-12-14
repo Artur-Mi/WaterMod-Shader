@@ -42,6 +42,7 @@ namespace FluidBox
                         case "still": RunScene(gpu, "still", opt, true); break;
                         case "hump": RunScene(gpu, "hump", opt, true); break;
                         case "sweep": Sweep(gpu, opt); break;
+                        case "hull": HullScene.Run(gpu, opt, outDir); break;
                         case "disasm": Disasm(gpu, args[1], args.Length > 2 ? args[2] : null); break;
                         default: Console.WriteLine("unknown command " + cmd); return 1;
                     }
@@ -70,7 +71,7 @@ namespace FluidBox
             return o;
         }
 
-        static float F(Dictionary<string, string> o, string k, float d) =>
+        public static float F(Dictionary<string, string> o, string k, float d) =>
             o.TryGetValue(k, out var v) ? float.Parse(v, CultureInfo.InvariantCulture) : d;
 
         //------------------------------------------------------------------------------------------------------------
@@ -130,13 +131,15 @@ namespace FluidBox
 
         const float BoxX = 60, BoxZ = 28, Depth = 4, Air = 3;
 
-        static FluidSettings Settings(Dictionary<string, string> o)
+        static FluidSettings Settings(Dictionary<string, string> o) => Settings(o, BoxX, BoxZ, Depth, Air);
+
+        public static FluidSettings Settings(Dictionary<string, string> o, float boxX, float boxZ, float depth, float air)
         {
             var s = new FluidSettings();
             s.Dx = F(o, "dx", 0.5f);
-            s.Nx = (int)Math.Round(BoxX / s.Dx);
-            s.Nz = (int)Math.Round(BoxZ / s.Dx);
-            s.Ny = (int)Math.Round((Depth + Air) / s.Dx);
+            s.Nx = (int)Math.Round(boxX / s.Dx);
+            s.Nz = (int)Math.Round(boxZ / s.Dx);
+            s.Ny = (int)Math.Round((depth + air) / s.Dx);
             s.Solver = o.TryGetValue("solver", out var sv) && sv == "jacobi" ? Solver.Jacobi : Solver.Sor;
             s.Iterations = (int)F(o, "iters", 20);
             s.Omega = F(o, "omega", 1.7f);
@@ -386,61 +389,6 @@ namespace FluidBox
             else if (v < 0.66f) { float a = (v - 0.33f) / 0.33f; r = 0.1f + 0.9f * a; g = 0.8f + 0.2f * a; b = 1; }
             else { float a = (v - 0.66f) / 0.34f; r = 1; g = 1 - 0.8f * a; b = 1 - 0.9f * a; }
             return 0xFF000000u | ((uint)(r * 255) << 16) | ((uint)(g * 255) << 8) | (uint)(b * 255);
-        }
-    }
-
-    /// <summary>A plain ARGB picture saved as PNG.</summary>
-    sealed class Image
-    {
-        public readonly int W, H;
-        public readonly uint[] Px;
-        string label;
-
-        public Image(int w, int h) { W = w; H = h; Px = new uint[w * h]; }
-
-        public void Set(int x, int y, uint c) { if (x >= 0 && y >= 0 && x < W && y < H) Px[x + W * y] = c; }
-        public void Fill(uint c) { for (int i = 0; i < Px.Length; i++) Px[i] = c; }
-        public void Text(string s) => label = s;
-
-        public static Image Stack(List<Image> list)
-        {
-            int w = 0, h = 0;
-            foreach (var i in list) { w = Math.Max(w, i.W); h += i.H + 4; }
-            var o = new Image(w, Math.Max(1, h));
-            o.Fill(0xFF000000);
-            int y0 = 0;
-            var labels = new List<(int, string)>();
-            foreach (var i in list)
-            {
-                for (int y = 0; y < i.H; y++) Array.Copy(i.Px, y * i.W, o.Px, (y0 + y) * w, i.W);
-                labels.Add((y0, i.label));
-                y0 += i.H + 4;
-            }
-            o.stackLabels = labels;
-            return o;
-        }
-
-        List<(int, string)> stackLabels;
-
-        public void Save(string file)
-        {
-            using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
-            {
-                var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-                var ints = new int[Px.Length];
-                Buffer.BlockCopy(Px, 0, ints, 0, Px.Length * 4);
-                Marshal.Copy(ints, 0, data.Scan0, ints.Length);
-                bmp.UnlockBits(data);
-                using (var g = Graphics.FromImage(bmp))
-                using (var font = new Font("Consolas", 9))
-                {
-                    if (label != null) g.DrawString(label, font, Brushes.White, 2, 2);
-                    if (stackLabels != null)
-                        foreach (var (y, s) in stackLabels)
-                            if (s != null) g.DrawString(s, font, Brushes.White, 2, y + 2);
-                }
-                bmp.Save(file, ImageFormat.Png);
-            }
         }
     }
 }

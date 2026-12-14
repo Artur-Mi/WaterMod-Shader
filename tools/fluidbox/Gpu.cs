@@ -77,12 +77,21 @@ namespace FluidBox
 
         public void SetConstants<T>(Buffer cb, ref T data) where T : struct => Ctx.UpdateSubresource(ref data, cb);
 
+        public Buffer ConstantsBytes(int size)
+        {
+            var b = new Buffer(Device, (size + 15) & ~15, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None,
+                ResourceOptionFlags.None, 0);
+            owned.Add(b);
+            return b;
+        }
+
         /// <summary>Binds the shader, constants, SRVs (t0..) and UAVs (u0..), dispatches, then unbinds everything.</summary>
-        public void Run(ComputeShader cs, Buffer cb, int groups, GpuBuffer[] srvs, GpuBuffer[] uavs)
+        public void Run(ComputeShader cs, Buffer cb, int groups, GpuBuffer[] srvs, GpuBuffer[] uavs, Buffer cb1 = null)
         {
             var c = Ctx.ComputeShader;
             c.Set(cs);
             c.SetConstantBuffer(0, cb);
+            c.SetConstantBuffer(1, cb1);
             for (int i = 0; i < srvs.Length; i++) c.SetShaderResource(i, srvs[i].Srv);
             for (int i = 0; i < uavs.Length; i++) c.SetUnorderedAccessView(i, uavs[i].Uav);
             Ctx.Dispatch(Math.Max(1, groups), 1, 1);

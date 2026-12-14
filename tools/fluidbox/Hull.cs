@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+
+namespace FluidBox
+{
+    /// <summary>A hull as a union of boxes and wedges in its own frame (x forward, y up, z to starboard, metres; y = 0
+    /// is the rest waterline), placed in the box and moved by the caller each step. Same shape as HullSdf in
+    /// Fluid.hlsl: a wedge is a box with its bottom-front half cut off along the diagonal (an armour slope at the bow).
+    /// </summary>
+    public sealed class Hull
+    {
+        public struct Prim
+        {
+            public float Cx, Cy, Cz, Hx, Hy, Hz;
+            public bool Wedge;
+        }
+
+        public const int MaxPrims = 16;
+        public const int ConstantFloats = 4 * (3 + 2 * MaxPrims);
+
+        public readonly List<Prim> Prims = new List<Prim>();
+        public string Name = "none";
+        public float Length, Beam, Draft;
+
+        // State, in box metres: position of the hull frame's origin, heading (yaw), velocity.
+        public float X, Y, Z, Yaw, Vx, Vy, Vz, YawRate;
+
+        public void Add(float x0, float x1, float y0, float y1, float z0, float z1, bool wedge = false) =>
+            Prims.Add(new Prim
+            {
+                Cx = (x0 + x1) / 2, Cy = (y0 + y1) / 2, Cz = (z0 + z1) / 2,
+                Hx = (x1 - x0) / 2, Hy = (y1 - y0) / 2, Hz = (z1 - z0) / 2, Wedge = wedge,
+            });
+
+        /// <summary>A blocky large-grid hull of 2.5 m blocks: length x beam, 5 m tall, draft below the waterline.
+        /// bow: the lowest block row at the bow is an armour slope (the bottom rises over the last 2.5 m).</summary>
+        public static Hull Blocky(string name, float length, float beam, float draft, bool bow)
+        {
+            var h = new Hull { Name = name, Length = length, Beam = beam, Draft = draft };
+            float x0 = -length / 2, x1 = length / 2, y0 = -draft, y1 = 5 - draft, z0 = -beam / 2, z1 = beam / 2;
+            if (!bow)
+            {
+                h.Add(x0, x1, y0, y1, z0, z1);
+                return h;
+            }
+            const float b = 2.5f;
+            h.Add(x0, x1 - b, y0, y1, z0, z1);                 // all but the bow row
+            h.Add(x1 - b, x1, y0 + b, y1, z0, z1);             // bow row, upper block
+            h.Add(x1 - b, x1, y0, y0 + b, z0, z1, true);       // bow row, lower block: the slope
+            return h;
+        }
+
+        public float Sdf(float px, float py, float pz)
+        {
+            if (Prims.Count == 0) return 1e9f;
+            float dx = px - X, dy = py - Y, dz = pz - Z;
+            float cs = (float)Math.Cos(Yaw), sn = (float)Math.Sin(Yaw);
+            float lx = cs * dx + sn * dz, ly = dy, lz = -sn * dx + cs * dz;
+            float s = 1e9f;
+            foreach (var p in Prims)
+            {
+                float qx = lx - p.Cx, qy = ly - p.Cy, qz = lz - p.Cz;
+                float ax = Math.Abs(qx) - p.Hx, ay = Math.Abs(qy) - p.Hy, az = Math.Abs(qz) - p.Hz;
+                float ox = Math.Max(ax, 0), oy = Math.Max(ay, 0), oz = Math.Max(az, 0);
+                float sd = (float)Math.Sqrt(ox * ox + oy * oy + oz * oz) + Math.Min(Math.Max(ax, Math.Max(ay, az)), 0);
+                if (p.Wedge)
+                {
+                    float nl = (float)Math.Sqrt(p.Hy * p.Hy + p.Hx * p.Hx);
+                    sd = Math.Max(sd, (qx * p.Hy - qy * p.Hx) / nl);
+                }
+                s = Math.Min(s, sd);
+            }
+            return s;
+        }
+
+        /// <summary>The Hull constant buffer (b1) of Fluid.hlsl.</summary>
+        public float[] Constants()
+        {
+            if (Prims.Count > MaxPrims) throw new Exception("too many hull primitives");
+            var c = new float[ConstantFloats];
+            c[0] = X; c[1] = Y; c[2] = Z; c[3] = Yaw;
+            c[4] = Vx; c[5] = Vy; c[6] = Vz; c[7] = YawRate;
+            c[8] = BitConverter.ToSingle(BitConverter.GetBytes(Prims.Count), 0);
+            for (int i = 0; i < Prims.Count; i++)
+            {
+                var p = Prims[i];
+                int a = 12 + 4 * i, b = 12 + 4 * MaxPrims + 4 * i;
+                c[a] = p.Cx; c[a + 1] = p.Cy; c[a + 2] = p.Cz; c[a + 3] = p.Wedge ? 1 : 0;
+                c[b] = p.Hx; c[b + 1] = p.Hy; c[b + 2] = p.Hz;
+            }
+            return c;
+        }
+
+        /// <summary>The hull's corners for drawing: 8 per box; a wedge's two cut corners moved onto the slope.</summary>
+        public IEnumerable<(Prim prim, Vec3[] corners)> WorldBoxes()
+        {
+            float cs = (float)Math.Cos(Yaw), sn = (float)Math.Sin(Yaw);
+            foreach (var p in Prims)
+            {
+                var v = new Vec3[8];
+                for (int i = 0; i < 8; i++)
+                {
+                    float sx = (i & 1) != 0 ? 1 : -1, sy = (i & 2) != 0 ? 1 : -1, sz = (i & 4) != 0 ? 1 : -1;
+                    // A wedge's slope runs from the bottom-back edge to the top-front edge: its bottom-front corners
+                    // move up onto the top-front edge.
+                    if (p.Wedge && sx > 0 && sy < 0) sy = 1;
+                    float lx = p.Cx + sx * p.Hx, ly = p.Cy + sy * p.Hy, lz = p.Cz + sz * p.Hz;
+                    v[i] = new Vec3(X + cs * lx - sn * lz, Y + ly, Z + sn * lx + cs * lz);
+                }
+                yield return (p, v);
+            }
+        }
+    }
+
+    public struct Vec3
+    {
+        public float X, Y, Z;
+        public Vec3(float x, float y, float z) { X = x; Y = y; Z = z; }
+        public static Vec3 operator +(Vec3 a, Vec3 b) => new Vec3(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+        public static Vec3 operator -(Vec3 a, Vec3 b) => new Vec3(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+        public static Vec3 operator *(Vec3 a, float s) => new Vec3(a.X * s, a.Y * s, a.Z * s);
+        public static float Dot(Vec3 a, Vec3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+        public static Vec3 Cross(Vec3 a, Vec3 b) => new Vec3(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+        public float Length => (float)Math.Sqrt(X * X + Y * Y + Z * Z);
+        public Vec3 Normalized => this * (1 / Math.Max(Length, 1e-9f));
+    }
+}

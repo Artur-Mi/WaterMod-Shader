@@ -15,7 +15,9 @@ attempt (height-field waves, M8 on branch `dev`) was scrapped by the user on 202
 measured (2026-12-13): still water stays still, a released hump keeps its volume, and the water step costs 2.6–2.9 ms
 on the GTX 1050 Ti for the boat-10 box with particles at full depth: about twice the proposed budget, before the
 narrow band and smaller particles (P6). Settled: red-black SOR, 20 sweeps (P-E); tiles summed in group-shared memory
-after a counting sort every 8 steps (P-I). Next: P3, the hull.
+after a counting sort every 8 steps (P-I). P3 is built (2026-12-14): the 20 m boat as a moving solid in a fixed,
+closed 100 × 36 m box with 6 m of water, at 5, 10 and 13 m/s, with a sloped bow and a flat box bow; pictures in the
+progress log, waiting for the user's look check. Next: P4, the box following the hull, open sides and the depth.
 
 ## 1. Why a volume, after the first attempt
 
@@ -197,3 +199,47 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
   **2.6–2.9 ms per step**, against the proposed 1.5 ms. Not tried yet (P6): particles only near the surface (P-D,
   about a third of them for this box), 48-byte particles (the affine part in half floats; grid to particles and the sort
   are bound by the particles' size), pressure on water cells only, 10 sweeps.
+- 2026-12-14, P3 built (`FluidBox.exe hull`, `HullScene.cs`, `Hull.cs`, `Render.cs`):
+  - **The hull (P-G).** A union of boxes and wedges (a wedge is an armour slope at the bow), as a signed distance in the
+    shaders (`HullSdf`) and in C# for seeding. A new pass each step (`K_SOLID`) gives every face its open part from
+    4 × 4 samples of the distance (Batty et al. 2007) and the hull's velocity across it; the walls are faces with
+    open part 0. Divergence counts the hull's velocity through a face's closed part; pressure weighs each face by its
+    open part; closed faces take the hull's velocity. Grid to particles pushes particles out of the hull to a tenth of
+    a cell and stops their motion into it. The water never pushes the hull. Not tried: plain voxel occupancy.
+  - **Water cells (new, `K_FLUIDMARK`).** After a few seconds of motion, cells deep in the water end up with no
+    particle; treated as air (pressure 0) they acted as bubbles the water rushed into, and the surface came out
+    cratered (5 m/s run). Now an empty cell with at least 5 of its 6 sides water or closed, and at least 3 water,
+    counts as water. Still water and the hump unchanged (hump volume −0.23 → −0.17 %). Under the surface 0.6 % of
+    cells hold fewer than half their particles (1.3 % for the flat bow at 10 m/s).
+  - **The density fix is removed** from the divergence (it inflated the water, P2).
+  - **The scene.** Boat: 20 × 7.5 m, 5 m tall, 1.5 m draft, 2.5 m blocks; "bow": the lowest block row at the bow is a
+    slope; "box": a flat bow. Box: 100 × 10 × 36 m (6 m of water, 4 m of air), 0.5 m cells, 200 × 20 × 72,
+    1.37 million particles, walls and floor closed. The hull starts near the back wall, speeds up over 1 s, and runs
+    until its bow is 10 m from the far wall. The hull is held at its height: no squat or trim (the mod's physics would
+    move it).
+  - **The pictures** (a software renderer: the surface is the highest particle of the unbroken run of water cells in
+    each column, smoothed; spray is particles above a gap; plain sky and sun). Each row: a chase view, the bow, a
+    height map (red up, blue down, full at 1 m), and the particles in a slab 1 m off the port side coloured by speed.
+    Rows at 60 % of the run and at the end. Two earlier surface measures were wrong and are written down so they are
+    not used again: summing min(particles / 8, 1) per column reads about 8 % of the depth low once the water moves,
+    and "the highest particle in a half-full cell" drops a cell where the particles thin out.
+
+  | Run | Bow wave | Side wash | Stern (low / high) | Spray at the end | Picture |
+  |---|---|---|---|---|---|
+  | Sloped bow, 5 m/s | +0.34 m | +0.14 m | −0.78 / +0.04 m | 10 particles | [5 m/s](img/proto-p3-boat-bow-5.png) |
+  | Sloped bow, 10 m/s | +2.57 m | +1.39 m | −1.93 / +0.39 m | 358, up to 2.4 m | [10 m/s](img/proto-p3-boat-bow-10.png) |
+  | Sloped bow, 13 m/s | +4.00 m | +2.76 m | −1.79 / −0.05 m | 3322, up to 4.0 m | [13 m/s](img/proto-p3-boat-bow-13.png) |
+  | Flat bow, 10 m/s | +3.62 m | +2.84 m | −1.79 / +0.49 m | 2191, up to 3.6 m | [flat 10 m/s](img/proto-p3-boat-box-10.png) |
+
+  What the pictures show (the agent's reading; the user's look check is pending): at 5 m/s the hull sits in its own
+  drawdown with a small bow crest and a wide V of low ridges behind. At 10 m/s the bow wave climbs the bow and sheds
+  spray, with a deep trough along the sides and a V wake. At 13 m/s, and with the flat bow at 10 m/s, the bow plows a
+  wall of water to deck height; the side slices show a crest curling over and a jet thrown off at about the hull's
+  speed (a plunging breaker), and with the flat bow water washes onto the deck. None of this was possible with the
+  height field.
+  Limits of these pictures: the box is closed, so by the end the bow wave reaches the far wall and the side waves
+  reflect; 6 m of water on a solid floor is shallow for these speeds (the shallow-water wave speed is 7.7 m/s), so
+  the wake arms are straight and the 10 and 13 m/s runs are above it (P4 settles the floor); 0.5 m cells make the
+  surface faceted; the fine speckle over calm water is the surface measure (one particle per column), not waves;
+  spray is drawn as square dots; there is no foam yet (P5).
+  Cost of this larger box (1.37 million particles, not the budget scene): about 9 ms per step (hull faces 0.26 ms).

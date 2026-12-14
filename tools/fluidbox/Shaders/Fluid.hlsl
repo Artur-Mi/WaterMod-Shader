@@ -22,7 +22,7 @@ cbuffer Sim : register(b0)
     float Gravity;      // m/s^2, along -y
     float Omega;        // SOR over-relaxation
     float PPC;          // particles per full cell
-    float DensityFix;   // 0..1: pushes over-full cells apart (volume drift); 0 = off
+    float DensityFix;   // unused (the density fix inflated the water; removed in P3)
     int NumKeys;        // sort keys: NumTiles x 64 (tiles of 4 x 4 x 4 cells)
     int NumTiles;
     int3 Tiles;         // tiles along x, y, z: ceil(N / 4)
@@ -75,14 +75,58 @@ void DecodeFace(int f, out int a, out int3 c)
     c.z = r / d.y;
 }
 
-// Open part of a face for the water: 0 on the box's walls (the four sides and the floor), 1 elsewhere.
-// The top of the box is open air.
-float FaceOpen(int a, int3 c)
+// The box's walls: the four sides and the floor are closed, the top is open air.
+bool OnWall(int a, int3 c)
 {
     int along = c[a];
-    if (along == 0) return 0;
-    if (along == N[a] && a != 1) return 0;
-    return 1;
+    return along == 0 || (along == N[a] && a != 1);
+}
+
+// The hull (P3): a union of boxes and wedges in the hull's frame (x forward, y up, z to starboard), placed at HullPos
+// (m, box coordinates) and turned by HullYaw about y (forward = (cos, 0, sin)). A wedge is a box with its
+// bottom-front half cut off along the diagonal: a bow slope. The water never pushes the hull.
+#define MAX_PRIMS 16
+cbuffer Hull : register(b1)
+{
+    float3 HullPos;
+    float HullYaw;
+    float3 HullVel;     // m/s
+    float HullYawRate;  // rad/s
+    int NumPrims;
+    int3 HullPad;
+    float4 PrimA[MAX_PRIMS];   // xyz: centre in the hull frame (m); w: 0 box, 1 wedge
+    float4 PrimB[MAX_PRIMS];   // xyz: half size (m)
+};
+
+float SdBox(float3 p, float3 h)
+{
+    float3 q = abs(p) - h;
+    return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0);
+}
+
+// Signed distance to the hull (m), negative inside; pm in metres, box coordinates.
+float HullSdf(float3 pm)
+{
+    float3 d = pm - HullPos;
+    float cs = cos(HullYaw), sn = sin(HullYaw);
+    float3 l = float3(cs * d.x + sn * d.z, d.y, -sn * d.x + cs * d.z);
+    float s = 1e9;
+    for (int i = 0; i < NumPrims; i++)
+    {
+        float3 q = l - PrimA[i].xyz;
+        float3 h = PrimB[i].xyz;
+        float sd = SdBox(q, h);
+        if (PrimA[i].w > 0.5) sd = max(sd, dot(q, normalize(float3(h.y, -h.x, 0))));
+        s = min(s, sd);
+    }
+    return s;
+}
+
+// The hull's velocity at a point (m/s).
+float3 HullVelAt(float3 pm)
+{
+    float3 r = pm - HullPos;
+    return HullVel + HullYawRate * float3(-r.z, 0, r.x);
 }
 
 // The trilinear stencil of a point s (in the face grid of one axis): corner o of 8.
@@ -140,10 +184,44 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
 
 //--------------------------------------------------------------------------------------------------------------------
+#if defined(K_FLUIDMARK)
+// Which cells are water (P3). A cell with particles is water; so is an empty cell whose neighbours are mostly water
+// (at least 5 of its 6 sides water or closed, at least 3 of them water). Particles drift apart as the water moves and
+// leave empty cells deep in the water; treated as air (pressure 0) they act as bubbles the water rushes into.
+// The kernels after this one read this flag where they read "Count", so the name stays.
+StructuredBuffer<int> Count : register(t0);
+StructuredBuffer<float> Open : register(t1);
+RWStructuredBuffer<int> Fluid : register(u0);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int i = id.x;
+    if (i >= NumCells()) return;
+    if (Count[i] > 0) { Fluid[i] = 1; return; }
+    int3 c = DecodeCell(i);
+    int water = 0, closed = 0;
+    [unroll] for (int a = 0; a < 3; a++)
+    {
+        [unroll] for (int side = 0; side < 2; side++)
+        {
+            if (Open[FaceIndex(a, c + side * E[a])] <= 0) { closed++; continue; }
+            int3 nb = side ? c + E[a] : c - E[a];
+            if (CellInside(nb) && Count[CellIndex(clamp(nb, 0, N - 1))] > 0) water++;
+        }
+    }
+    Fluid[i] = (water + closed >= 5 && water >= 3) ? 1 : 0;
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
 #if defined(K_NORMALIZE)
-// Face velocity = momentum / weight; gravity; walls. Valid = the face got particles (or is a wall).
+// Face velocity = momentum / weight; gravity; closed faces (walls, the hull) take the solid's velocity.
+// Valid = the face got particles (or is closed).
 StructuredBuffer<int> Mom : register(t0);
 StructuredBuffer<int> Wt : register(t1);
+StructuredBuffer<float> Open : register(t2);
+StructuredBuffer<float> SolidVel : register(t3);
 RWStructuredBuffer<float> Vel : register(u0);
 RWStructuredBuffer<int> Valid : register(u1);
 
@@ -163,7 +241,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         ok = 1;
         if (a == 1) v -= Gravity * Dt;
     }
-    if (FaceOpen(a, c) == 0) { v = 0; ok = 1; }
+    if (Open[f] <= 0) { v = SolidVel[f]; ok = 1; }
     Vel[f] = v;
     Valid[f] = ok;
 }
@@ -175,6 +253,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 // to 0 (water cells keep last step's pressure as the solver's start). RESIDUAL: the divergence left after the solve.
 StructuredBuffer<float> Vel : register(t0);
 StructuredBuffer<int> Count : register(t1);
+StructuredBuffer<float> Open : register(t2);
+StructuredBuffer<float> SolidVel : register(t3);
 RWStructuredBuffer<float> Div : register(u0);
 #if !defined(RESIDUAL)
 RWStructuredBuffer<float> P : register(u1);
@@ -196,12 +276,17 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     }
     int3 c = DecodeCell(i);
     float d = 0;
+    float sumA = 0;
     [unroll] for (int a = 0; a < 3; a++)
-        d += FaceOpen(a, c + E[a]) * Vel[FaceIndex(a, c + E[a])] - FaceOpen(a, c) * Vel[FaceIndex(a, c)];
+    {
+        // Each face carries water through its open part and the solid's velocity through its closed part.
+        int hi = FaceIndex(a, c + E[a]), lo = FaceIndex(a, c);
+        float ah = Open[hi], al = Open[lo];
+        d += ah * Vel[hi] + (1 - ah) * SolidVel[hi] - al * Vel[lo] - (1 - al) * SolidVel[lo];
+        sumA += ah + al;
+    }
     d /= Dx;
-#if !defined(RESIDUAL)
-    if (DensityFix > 0) d -= DensityFix * max(0, n / PPC - 1) / Dt;
-#endif
+    if (sumA <= 0) d = 0;
     Div[i] = d;
 }
 #endif
@@ -211,8 +296,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 // One pressure iteration. Jacobi: Pin -> Pout. SOR: red-black Gauss-Seidel in place, cells of parity PARITY only.
 StructuredBuffer<float> Div : register(t0);
 StructuredBuffer<int> Count : register(t1);
+StructuredBuffer<float> Open : register(t2);
 #if defined(K_JACOBI)
-StructuredBuffer<float> Pin : register(t2);
+StructuredBuffer<float> Pin : register(t3);
 RWStructuredBuffer<float> Pout : register(u0);
 #define PREAD(j) Pin[j]
 #else
@@ -236,7 +322,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         [unroll] for (int side = 0; side < 2; side++)
         {
             int3 fc = c + side * E[a];
-            float A = FaceOpen(a, fc);
+            float A = Open[FaceIndex(a, fc)];
             if (A <= 0) continue;
             sumA += A;
             int3 nb = side ? c + E[a] : c - E[a];
@@ -245,7 +331,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             if (Count[j] > 0) sumP += A * PREAD(j);
         }
     }
-    float q = (sumP - Dx * Dx * Div[i]) / max(sumA, 1e-6);
+    if (sumA <= 0) { Pout[i] = 0; return; }   // a cell closed on every side (inside the hull)
+    float q = (sumP - Dx * Dx * Div[i]) / sumA;
 #if defined(K_SOR)
     q = lerp(Pout[i], q, Omega);
 #endif
@@ -255,9 +342,12 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 //--------------------------------------------------------------------------------------------------------------------
 #if defined(K_GRADIENT)
-// Subtract the pressure gradient on every face next to water; faces between two air cells become invalid.
+// Subtract the pressure gradient on every face next to water; faces between two air cells become invalid; closed
+// faces take the solid's velocity.
 StructuredBuffer<float> P : register(t0);
 StructuredBuffer<int> Count : register(t1);
+StructuredBuffer<float> Open : register(t2);
+StructuredBuffer<float> SolidVel : register(t3);
 RWStructuredBuffer<float> Vel : register(u0);
 RWStructuredBuffer<int> Valid : register(u1);
 
@@ -270,7 +360,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (f >= NumFaces) return;
     int a; int3 c;
     DecodeFace(f, a, c);
-    if (FaceOpen(a, c) == 0) { Vel[f] = 0; Valid[f] = 1; return; }
+    if (Open[f] <= 0) { Vel[f] = SolidVel[f]; Valid[f] = 1; return; }
     int3 lo = c - E[a];
     bool lf = CountAt(lo) > 0;
     bool hf = CountAt(c) > 0;
@@ -319,6 +409,39 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
 
 //--------------------------------------------------------------------------------------------------------------------
+#if defined(K_SOLID)
+// Each face's open part (outside the walls and the hull, from 4 x 4 samples of the hull's distance over the face) and
+// the solid's velocity across it (Batty et al. 2007: fractional face areas, so a hull moving by part of a cell
+// changes the faces smoothly instead of switching whole cells).
+RWStructuredBuffer<float> Open : register(u0);
+RWStructuredBuffer<float> SolidVel : register(u1);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int f = id.x;
+    if (f >= NumFaces) return;
+    int a; int3 c;
+    DecodeFace(f, a, c);
+    if (OnWall(a, c)) { Open[f] = 0; SolidVel[f] = 0; return; }
+    float3 ea = (float3)E[a];
+    float3 centre = ((float3)c + 0.5 * (1 - ea)) * Dx;
+    float open = 1;
+    if (NumPrims > 0 && HullSdf(centre) < Dx)
+    {
+        float3 t1 = (float3)E[(a + 1) % 3], t2 = (float3)E[(a + 2) % 3];
+        int outside = 0;
+        [unroll] for (int i = 0; i < 4; i++)
+            [unroll] for (int j = 0; j < 4; j++)
+                if (HullSdf(centre + (((i + 0.5) / 4 - 0.5) * t1 + ((j + 0.5) / 4 - 0.5) * t2) * Dx) > 0) outside++;
+        open = outside / 16.0;
+    }
+    Open[f] = open;
+    SolidVel[f] = open < 1 ? dot(HullVelAt(centre), ea) : 0;
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
 #if defined(K_G2P)
 // Grid to particles (APIC): velocity and affine rows from the faces, then move the particle; the walls stop it.
 StructuredBuffer<float> Vel : register(t0);
@@ -353,6 +476,24 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         C[a] = ca / Dx;
     }
     x += v * Dt / Dx;
+    if (NumPrims > 0)
+    {
+        // Out of the hull: to a tenth of a cell outside it, and no velocity into it relative to the hull.
+        float3 pm = x * Dx;
+        float margin = 0.1 * Dx;
+        float phi = HullSdf(pm);
+        if (phi < margin)
+        {
+            float e = 0.05 * Dx;
+            float3 g = float3(HullSdf(pm + float3(e, 0, 0)) - HullSdf(pm - float3(e, 0, 0)),
+                              HullSdf(pm + float3(0, e, 0)) - HullSdf(pm - float3(0, e, 0)),
+                              HullSdf(pm + float3(0, 0, e)) - HullSdf(pm - float3(0, 0, e)));
+            float3 n = g / max(length(g), 1e-6);
+            x += n * (margin - phi) / Dx;
+            float vn = dot(v - HullVelAt(pm), n);
+            if (vn < 0) v -= vn * n;
+        }
+    }
     const float eps = 1e-3;
     float3 lo = eps, hi = (float3)N - eps;
     if (x.x < lo.x) { x.x = lo.x; v.x = max(v.x, 0); }

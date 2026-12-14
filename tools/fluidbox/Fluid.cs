@@ -47,7 +47,7 @@ namespace FluidBox
         public int SortEvery = 8;        // Tile: sort the particles every N steps
     }
 
-    /// <summary>APIC water in a closed box (P2). One Step = one 60 Hz simulation step on the GPU.</summary>
+    /// <summary>APIC water in a closed box (P2), with a moving hull (P3). One Step = one 60 Hz simulation step on the GPU.</summary>
     public sealed class Fluid
     {
         public readonly FluidSettings S;
@@ -61,14 +61,17 @@ namespace FluidBox
         public readonly GpuBuffer KeyCount, KeyStart, BlockSum, BlockStart, Cursor;
         public readonly int NumKeys, NumTiles;
         int stepCount;
-        public readonly GpuBuffer Mom, Wt, Count, Vel, Valid, Vel2, Valid2, Div, P, P2;
+        public readonly GpuBuffer Mom, Wt, Count, Vel, Valid, Vel2, Valid2, Div, P, P2, Open, SolidVel, Flag;
+        public readonly Hull Hull;
+        readonly Buffer hullCb;
         readonly ComputeShader csP2G, csNormalize, csDivergence, csResidual, csJacobi, csSorRed, csSorBlack, csGradient,
-            csExtrap, csG2P, csSortCount, csScan1, csScan2, csScan3, csScatter, csP2GTile;
+            csExtrap, csG2P, csSortCount, csScan1, csScan2, csScan3, csScatter, csP2GTile, csSolid, csMark;
 
-        public Fluid(Gpu gpu, FluidSettings s, Particle[] particles)
+        public Fluid(Gpu gpu, FluidSettings s, Particle[] particles, Hull hull = null)
         {
             this.gpu = gpu;
             S = s;
+            Hull = hull ?? new Hull();
             NumCells = s.Nx * s.Ny * s.Nz;
             offV = (s.Nx + 1) * s.Ny * s.Nz;
             offW = offV + s.Nx * (s.Ny + 1) * s.Nz;
@@ -95,6 +98,9 @@ namespace FluidBox
             Div = gpu.Structured<float>(NumCells);
             P = gpu.Structured<float>(NumCells);
             P2 = gpu.Structured<float>(NumCells);
+            Open = gpu.Structured<float>(NumFaces);
+            SolidVel = gpu.Structured<float>(NumFaces);
+            Flag = gpu.Structured<int>(NumCells);
 
             const string f = "Fluid.hlsl";
             csP2G = gpu.Compile(f, "K_P2G");
@@ -113,6 +119,9 @@ namespace FluidBox
             csScan3 = gpu.Compile(f, "K_SCAN3");
             csScatter = gpu.Compile(f, "K_SCATTER");
             csP2GTile = gpu.Compile(f, "K_P2G_TILE");
+            csSolid = gpu.Compile(f, "K_SOLID");
+            csMark = gpu.Compile(f, "K_FLUIDMARK");
+            hullCb = gpu.ConstantsBytes(Hull.ConstantFloats * 4);
 
             cb = gpu.Constants<SimConstants>();
             k = new SimConstants
@@ -128,20 +137,26 @@ namespace FluidBox
 
         static int Groups(int n) => (n + 255) / 256;
 
+        void Run(ComputeShader cs, int groups, GpuBuffer[] srvs, GpuBuffer[] uavs) => gpu.Run(cs, cb, groups, srvs, uavs, hullCb);
+
+        /// <summary>One step. The hull's state (position, velocity) is what it is at the end of the step: the caller
+        /// moves it first.</summary>
         public void Step(StageTimer t = null)
         {
-            var none = new GpuBuffer[0];
             t?.Begin();
+            gpu.Ctx.UpdateSubresource(Hull.Constants(), hullCb);
+            Run(csSolid, Groups(NumFaces), new GpuBuffer[0], new[] { Open, SolidVel });
+            t?.Mark("solid");
 
             if (S.P2G == P2GMode.Tile && stepCount % Math.Max(1, S.SortEvery) == 0)
             {
                 KeyCount.Clear();
                 Cursor.Clear();
-                gpu.Run(csSortCount, cb, Groups(NumParticles), new[] { Particles }, new[] { KeyCount });
-                gpu.Run(csScan1, cb, (NumKeys + 1023) / 1024, new[] { KeyCount }, new[] { KeyStart, BlockSum });
-                gpu.Run(csScan2, cb, 1, new[] { BlockSum }, new[] { BlockStart });
-                gpu.Run(csScan3, cb, Groups(NumKeys), new[] { BlockStart }, new[] { KeyStart });
-                gpu.Run(csScatter, cb, Groups(NumParticles), new[] { Particles, KeyStart }, new[] { Cursor, Sorted });
+                Run(csSortCount, Groups(NumParticles), new[] { Particles }, new[] { KeyCount });
+                Run(csScan1, (NumKeys + 1023) / 1024, new[] { KeyCount }, new[] { KeyStart, BlockSum });
+                Run(csScan2, 1, new[] { BlockSum }, new[] { BlockStart });
+                Run(csScan3, Groups(NumKeys), new[] { BlockStart }, new[] { KeyStart });
+                Run(csScatter, Groups(NumParticles), new[] { Particles, KeyStart }, new[] { Cursor, Sorted });
                 (Particles, Sorted) = (Sorted, Particles);
                 t?.Mark("sort");
             }
@@ -151,13 +166,14 @@ namespace FluidBox
             Wt.Clear();
             Count.Clear();
             if (S.P2G == P2GMode.Tile)
-                gpu.Run(csP2GTile, cb, NumTiles, new[] { Particles, KeyStart }, new[] { Mom, Wt, Count });
+                Run(csP2GTile, NumTiles, new[] { Particles, KeyStart }, new[] { Mom, Wt, Count });
             else
-                gpu.Run(csP2G, cb, Groups(NumParticles), new[] { Particles }, new[] { Mom, Wt, Count });
+                Run(csP2G, Groups(NumParticles), new[] { Particles }, new[] { Mom, Wt, Count });
+            Run(csMark, Groups(NumCells), new[] { Count, Open }, new[] { Flag });
             t?.Mark("p2g");
 
-            gpu.Run(csNormalize, cb, Groups(NumFaces), new[] { Mom, Wt }, new[] { Vel, Valid });
-            gpu.Run(csDivergence, cb, Groups(NumCells), new[] { Vel, Count }, new[] { Div, P });
+            Run(csNormalize, Groups(NumFaces), new[] { Mom, Wt, Open, SolidVel }, new[] { Vel, Valid });
+            Run(csDivergence, Groups(NumCells), new[] { Vel, Flag, Open, SolidVel }, new[] { Div, P });
             t?.Mark("grid+div");
 
             var p = P;
@@ -166,7 +182,7 @@ namespace FluidBox
                 var q = P2;
                 for (int i = 0; i < S.Iterations; i++)
                 {
-                    gpu.Run(csJacobi, cb, Groups(NumCells), new[] { Div, Count, p }, new[] { q });
+                    Run(csJacobi, Groups(NumCells), new[] { Div, Flag, Open, p }, new[] { q });
                     (p, q) = (q, p);
                 }
             }
@@ -174,18 +190,18 @@ namespace FluidBox
             {
                 for (int i = 0; i < S.Iterations; i++)
                 {
-                    gpu.Run(csSorRed, cb, Groups(NumCells), new[] { Div, Count }, new[] { P });
-                    gpu.Run(csSorBlack, cb, Groups(NumCells), new[] { Div, Count }, new[] { P });
+                    Run(csSorRed, Groups(NumCells), new[] { Div, Flag, Open }, new[] { P });
+                    Run(csSorBlack, Groups(NumCells), new[] { Div, Flag, Open }, new[] { P });
                 }
             }
             t?.Mark("pressure");
 
-            gpu.Run(csGradient, cb, Groups(NumFaces), new[] { p, Count }, new[] { Vel, Valid });
-            gpu.Run(csExtrap, cb, Groups(NumFaces), new[] { Vel, Valid }, new[] { Vel2, Valid2 });
-            gpu.Run(csExtrap, cb, Groups(NumFaces), new[] { Vel2, Valid2 }, new[] { Vel, Valid });
+            Run(csGradient, Groups(NumFaces), new[] { p, Flag, Open, SolidVel }, new[] { Vel, Valid });
+            Run(csExtrap, Groups(NumFaces), new[] { Vel, Valid }, new[] { Vel2, Valid2 });
+            Run(csExtrap, Groups(NumFaces), new[] { Vel2, Valid2 }, new[] { Vel, Valid });
             t?.Mark("grad+extrap");
 
-            gpu.Run(csG2P, cb, Groups(NumParticles), new[] { Vel }, new[] { Particles });
+            Run(csG2P, Groups(NumParticles), new[] { Vel }, new[] { Particles });
             t?.Mark("g2p");
             t?.End();
 
@@ -197,7 +213,7 @@ namespace FluidBox
         /// <summary>Divergence left after the last step's solve, per cell (1/s); air cells 0.</summary>
         public float[] Residual()
         {
-            gpu.Run(csResidual, cb, Groups(NumCells), new[] { Vel, Count }, new[] { Div });
+            Run(csResidual, Groups(NumCells), new[] { Vel, Flag, Open, SolidVel }, new[] { Div });
             return Div.Read<float>();
         }
 
