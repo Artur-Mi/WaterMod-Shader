@@ -21,6 +21,7 @@ namespace FluidBox
             float speed = Program.F(o, "speed", 10);
             float depth = Program.F(o, "depth", 6), air = Program.F(o, "air", 4);
             float boxX = Program.F(o, "boxx", 100), boxZ = Program.F(o, "boxz", 36);
+            o = Program.WhiteDefaults(o);
             var s = Program.Settings(o, boxX, boxZ, depth, air);
 
             Hull hull;
@@ -55,6 +56,7 @@ namespace FluidBox
                 float v = speed * a * a * (3 - 2 * a);
                 hull.X += v * s.Dt;
                 hull.Vx = v;
+                fluid.WantPot = step == steps;
                 fluid.Step(step > 60 ? timer : null);
                 if (step == snapMid || step == steps)
                 {
@@ -66,6 +68,8 @@ namespace FluidBox
             Console.WriteLine($"run {tEnd:F1} s, {steps} steps");
             Measure(last);
             WholeBox(last);
+            WhiteReport(last, tEnd);
+            PotentialReport(fluid);
             Console.WriteLine("GPU time per step (" + gpu.AdapterName + "):");
             Console.WriteLine(timer.Report());
             timer.Dispose();
@@ -104,11 +108,15 @@ namespace FluidBox
             string head = $"{name} t={s.T:0.0}s";
             var chase = Views.Lit(s, new Vec3(-L / 2 - 22, 13, -B / 2 - 22), new Vec3(2, 0, 0), 50, head + " chase", w, h);
             var bowView = Views.Lit(s, new Vec3(L / 2 + 9, 2.2f, -B / 2 - 9), new Vec3(L / 2 - 3, 0, 0), 55, "bow", w, h);
-            var map = Views.HeightMap(s, 1.0f, "height, red up / blue down at 1 m", w, (int)(w * (float)s.S.Nz / s.S.Nx));
+            int mh = (int)(w * (float)s.S.Nz / s.S.Nx);
+            var map = Views.HeightMap(s, 1.0f, "height, red up / blue down at 1 m", w, mh);
             float zSlice = hull.Z - (B / 2 + 1);
             var slice = Views.Slice(s, zSlice, hull.X - L / 2 - 25, hull.X + L / 2 + 10, speed,
-                $"1 m off port side, speed 0..{speed:0.#} m/s", w, 200);
-            return new List<Image> { chase, bowView, map, slice };
+                s.White ? "1 m off port side: water dim, bubbles white, foam yellow, spray orange"
+                        : $"1 m off port side, speed 0..{speed:0.#} m/s", w, 200);
+            if (!s.White) return new List<Image> { chase, bowView, map, slice };
+            var white = Views.WhiteMap(s, $"white water: foam white, bubbles cyan, spray yellow", w, mh);
+            return new List<Image> { chase, bowView, map, white, slice };
         }
 
         /// <summary>Wave heights against the rest level, in the hull's frame: the bow wave (up to 6 m ahead), the side
@@ -138,6 +146,68 @@ namespace FluidBox
                 }
             Console.WriteLine($"  whole box: mean level {1000 * lvl / cols:+0;-0} mm, particles per cell under the surface " +
                               $"{parts / Math.Max(cells, 1):0.00}");
+        }
+
+        /// <summary>P5: the secondary particles by kind, how many were made, and the foam by region in the hull's frame:
+        /// along the hull (bow to stern, out to 6 m from the sides), the trail behind (5 m bins, within the half-beam
+        /// + 4 m widening at the Kelvin angle), and the calm water: over 6 m ahead of the bow, or 6 m outside the Kelvin
+        /// wedge (19.5 degrees) from the bow (should stay clear; the wake's arms are inside the wedge). Cover = mean foam
+        /// cover drawn into the surface (0..1).</summary>
+        internal static void WhiteReport(Snapshot s, float seconds)
+        {
+            if (!s.White) return;
+            var S = s.S;
+            var hull = s.Hull;
+            float L = hull.Length, B = hull.Beam;
+            float cs = (float)Math.Cos(hull.Yaw), sn = (float)Math.Sin(hull.Yaw);
+            var cov = new double[8]; var n = new int[8];
+            int band = S.Boundary != 0 ? S.SpongeCells : 0;
+            for (int k = band; k < S.Nz - band; k++)
+                for (int i = band; i < S.Nx - band; i++)
+                {
+                    int c = i + S.Nx * k;
+                    if (s.UnderHull[c]) continue;
+                    float dx = (i + 0.5f) * S.Dx - hull.X, dz = (k + 0.5f) * S.Dx - hull.Z;
+                    float lx = cs * dx + sn * dz, lz = Math.Abs(-sn * dx + cs * dz);
+                    int r;
+                    float behind = -L / 2 - lx;
+                    if (lx >= -L / 2 && lx <= L / 2 + 6 && lz <= B / 2 + 6) r = 0;
+                    else if (behind > 0 && lz <= B / 2 + 4 + 0.36f * behind) r = behind < 25 ? 1 + (int)(behind / 5) : 7;
+                    else if (lx > L / 2 + 6 || lz > B / 2 + 6 + 0.36f * Math.Max(0, L / 2 - lx)) r = 6;   // outside the Kelvin wedge from the bow
+                    else continue;
+                    cov[r] += s.FoamCover[c];
+                    n[r]++;
+                }
+            string M(int r) => n[r] > 0 ? (cov[r] / n[r]).ToString("0.00") : "-";
+            Console.WriteLine($"  white water: {s.KindCount[0]} spray, {s.KindCount[1]} foam, {s.KindCount[2]} bubbles living " +
+                              $"(pool {S.WhitePool}); {s.Emitted} made in {seconds:0.#} s");
+            Console.WriteLine($"    foam cover: along the hull {M(0)}; behind the stern 0-5 m {M(1)}, 5-10 {M(2)}, 10-15 {M(3)}, " +
+                              $"15-20 {M(4)}, 20-25 {M(5)}; calm water away from the hull and wake {M(6)}");
+        }
+
+        /// <summary>P5: Ihmsen's potentials over the water cells that passed the kinetic-energy or detached test on
+        /// the last step: percentiles of trapped air, crest curvature and kinetic energy (J/kg), to set the clamps.</summary>
+        internal static void PotentialReport(Fluid fluid)
+        {
+            if (!fluid.S.White) return;
+            var p = fluid.Pot.Read<float>();
+            var lists = new[] { new List<float>(), new List<float>(), new List<float>() };
+            double made = 0;
+            for (int c = 0; c < p.Length / 4; c++)
+            {
+                if (p[c * 4 + 2] <= 0 && p[c * 4] <= 0) continue;
+                for (int q = 0; q < 3; q++) if (p[c * 4 + q] > 0) lists[q].Add(p[c * 4 + q]);
+                made += p[c * 4 + 3];
+            }
+            string[] names = { "trapped air", "crest", "kinetic J/kg" };
+            for (int q = 0; q < 3; q++)
+            {
+                var l = lists[q];
+                l.Sort();
+                string P(double f) => l.Count > 0 ? l[Math.Min(l.Count - 1, (int)(f * l.Count))].ToString("0.00") : "-";
+                Console.WriteLine($"    {names[q],-13} {l.Count,6} cells: 50 % {P(0.5)}, 90 % {P(0.9)}, 99 % {P(0.99)}, 99.9 % {P(0.999)}");
+            }
+            Console.WriteLine($"    new secondary particles on the last step: {made:0}");
         }
 
         internal static float[] Measure(Snapshot s, bool print = true)

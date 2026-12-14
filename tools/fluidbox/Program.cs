@@ -156,7 +156,31 @@ namespace FluidBox
             s.CullAbove = (int)F(o, "cull", 0);
             s.FuseMove = F(o, "fusemove", 1) > 0;
             s.PackedPressure = F(o, "packedp", s.Solver == Solver.Sor ? 1 : 0) > 0;
+            // P5: white water (the scenes with a hull switch it on by default).
+            s.White = F(o, "white", 0) > 0;
+            s.WhitePool = (int)F(o, "whitepool", s.WhitePool);
+            s.KTa = F(o, "kta", s.KTa); s.KWc = F(o, "kwc", s.KWc); s.KDet = F(o, "kdet", s.KDet);
+            s.Spread = F(o, "spread", s.Spread);
+            s.TaMin = F(o, "tamin", s.TaMin); s.TaMax = F(o, "tamax", s.TaMax);
+            s.WcMin = F(o, "wcmin", s.WcMin); s.WcMax = F(o, "wcmax", s.WcMax);
+            s.KMin = F(o, "kmin", s.KMin); s.KMax = F(o, "kmax", s.KMax);
+            s.LifeMin = F(o, "lifemin", s.LifeMin); s.LifeMax = F(o, "lifemax", s.LifeMax);
+            s.SprayVt = F(o, "sprayvt", s.SprayVt); s.BubbleRise = F(o, "rise", s.BubbleRise);
+            s.BubbleDrag = F(o, "bubbledrag", s.BubbleDrag); s.Ageing = F(o, "ageing", s.Ageing);
+            s.PhiSpray = F(o, "phispray", s.PhiSpray); s.PhiBubble = F(o, "phibubble", s.PhiBubble);
             return s;
+        }
+
+        /// <summary>P5: the scenes with a hull draw white water unless --white 0; the drawing options.</summary>
+        public static Dictionary<string, string> WhiteDefaults(Dictionary<string, string> o)
+        {
+            o = new Dictionary<string, string>(o);
+            if (!o.ContainsKey("white")) o["white"] = "1";
+            Snapshot.FoamArea = F(o, "foamarea", Snapshot.FoamArea);
+            Snapshot.FoamFade = F(o, "foamfade", Snapshot.FoamFade);
+            Views.SprayRadius = F(o, "sprayradius", Views.SprayRadius);
+            Views.SprayAlpha = F(o, "sprayalpha", Views.SprayAlpha);
+            return o;
         }
 
         static Particle[] Seed(FluidSettings s, Func<float, float, float> top)

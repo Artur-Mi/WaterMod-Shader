@@ -25,8 +25,10 @@ P6 ahead of P5. P6's cost cuts are built (2026-12-14, progress log): the boat-10
 1.75 ms in a 48 × 25.5 m box; the smaller boxes change the bow wave, badly so while turning, because of the open
 sides' damping band. 1.5 ms per frame is reached only by stepping at 30 Hz (the 55 × 31.5 m box: 2.45 ms per step,
 1.2 ms per frame on average), whose bow looks different. The user chose (2026-12-14) the cuts with the 55 × 31.5 m
-box at 30 Hz for the next steps; they are now the defaults of `FluidBox.exe follow` (`--p4 1` gives P4's). Next: P5
-(spray, foam and bubbles), then the rest of P6 (rest, swell, frigate).
+box at 30 Hz for the next steps; they are now the defaults of `FluidBox.exe follow` (`--p4 1` gives P4's). P5 is
+built (2026-12-14): spray, foam and bubbles as secondary particles classified after Ihmsen et al. 2012, about
+0.45 ms per boat step (0.22 ms per 60 Hz frame), measured offline; the user's look check is pending. Next: the rest
+of P6 (rest, swell, frigate).
 
 ## 1. Why a volume, after the first attempt
 
@@ -446,3 +448,84 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
   before (repeat runs spread by about 8 %), 1.3 ms per 60 Hz frame on average. Known costs of this choice, from the
   table: the bow wave is choppier with bigger bursts of white dots and the stern trough shallower than at 60 Hz,
   and the V wake's arms leave the box sooner.
+- 2026-12-14, **P5 planned: spray, foam and bubbles (P-F)**, after Ihmsen et al. 2012, on the grid instead of SPH
+  neighbours, in the step after grid to particles (`--white 1`, the default; `--white 0` gives the water of P6
+  unchanged and the old white squares):
+  - **Where white water starts (two passes over the cells).** (1) Per cell: the water fraction (particles / 8, a
+    water cell with no particles 1, air 0), the cell-centre velocity, and for a surface cell (water with an air
+    neighbour) the normal from the fraction's gradient. (2) Per water cell with particles, three potentials, each
+    clamped between two thresholds to 0..1 (Ihmsen's Φ): **trapped air**, the velocity differences with the 26
+    neighbour cells, weighted up where they close in (Ihmsen's ‖v_ij‖ (1 − v̂_ij·x̂_ij) W); **crest**, on surface
+    cells moving out of the surface (v̂·n̂ ≥ 0.6), the curvature Σ (1 − n̂_i·n̂_j) W over convex neighbours;
+    **kinetic energy** ½ v², which scales both. New secondary particles per cell and step:
+    particles × Φ_k (k_ta Φ_ta + k_wc Φ_wc) Δt, the fraction drawn at random. (3) **Detached water**: a cell with
+    particles but air under it or at most two water neighbours (the white squares so far) sheds spray at k_det per
+    particle per second, with its velocity. New particles start at random points in the cell with the grid's velocity
+    and a small random spread.
+  - **The secondary particles** (32 bytes: position, life, velocity, kind), many more and much smaller than the water
+    particles; the water does not feel them. A ring pool (`--whitepool`, 256 k): new ones overwrite the oldest slots,
+    so the pool needs no packing; they also die when they leave the box or enter the hull. Each step they move with
+    the box like the water, then are classified by the water fraction where they are: **spray** in air (ballistic,
+    gravity and air drag), **foam** at the surface (carried by the water's velocity, fading over its life),
+    **bubbles** under it (pulled along by the water, rising at about 0.3 m/s). Foam ages at full rate, spray and
+    bubbles at a quarter.
+  - **Drawing (`Render.cs`).** Spray as small soft white dots blended over the picture; foam as white in the surface
+    colour from a per-column foam amount (with a little from bubbles just under the surface); a new top-down panel
+    of white water (foam white, bubbles cyan, spray yellow); the side slice shows the water particles dimmed and the
+    secondary particles in the slab (bubbles white, foam yellow, spray orange). The water particles are no longer
+    drawn as squares.
+  - **Scenes:** `follow` defaults for the boat at 10 m/s straight and turning (`--turn 0.25`), the raft at 13 m/s, the
+    jetski at 30 m/s; and the closed-box `hull` scene with the flat bow at 13 m/s, where a crest curls over. Cost of
+    the three passes measured with the game closed.
+  - **What the user should look for:** white water at the bow and along the sides, a foam trail behind that fades,
+    spray thrown from the bow wave, no foam on calm water away from the hull and its wake, nothing at rest.
+- 2026-12-14, **P5 built** (`K_WHITEPHI`, `K_WHITENORMAL`, `K_DIFFUSE`, `K_WHITEEMIT` in `Fluid.hlsl`; drawing in
+  `Render.cs`; every setting an option of `hull` and `follow`, [README](../../tools/fluidbox/README.md)). The water is
+  unchanged: every scene gives the P6 heights to the centimetre with white water on or off (the water never reads the
+  secondary particles).
+  - **Setting the sources.** Each run prints the potentials' percentiles over the moving water cells. On the boat at
+    10 m/s: trapped air median 11, 99 % 30; kinetic energy median 17 J/kg (5.8 m/s), 99 % 97 J/kg; crests are few
+    (58 cells, the 0.5 m cells smooth them), median 0.3, 99 % 1.8. Ihmsen's clamps were set from those: trapped air
+    10..30, crest 0.2..1, kinetic energy 5..30 J/kg (water slower than about 3 m/s makes nothing); 10 secondary
+    particles per water particle and second from trapped air, 20 from crests, 10 from detached water; foam lives
+    0.5..5 s. The first guesses (clamps from the paper's ranges, 20 per second) made 190 000 a second, whitened the
+    whole wake and overflowed the pool. Now the boat makes about 15 000 a second and keeps about 60 000 alive.
+  - **Fixes found while setting it up**, so they are not made again:
+    1. The detached-water source fired on calm water: a lone particle poking into the cell above a calm surface is
+       "detached". Every source is now scaled by the kinetic-energy factor (as in Ihmsen's formula); calm water makes
+       nothing.
+    2. New particles born at a random point of a surface cell often start in its air part and fall as spray: white
+       dots lying on the water. Trapped air and crests now place them in the cell's water part (as Ihmsen seeds
+       around the water particles); detached water anywhere in its cell.
+    3. Velocities read from the grid near the hull mixed in the faces the hull closes, which carry the hull's speed
+       (30 m/s for the jetski). The water's velocity is now read through the faces' open parts.
+    4. Linear air drag (0.6/s) let the jetski's spray fly 30 m ahead and rain foam over the whole box. Spray now has
+       quadratic drag with a terminal speed of 8 m/s (spray clumps; single drops are slower).
+  - **Results** (game closed; ms per step, 30 Hz for the boat and the raft, 60 Hz with four substeps for the jetski;
+    foam cover is the mean foam drawn into the surface, 0..1, along the hull, then behind the stern by 5 m bins to
+    25 m, then calm water outside the Kelvin wedge from the bow):
+
+    | Scene | Without | With | Made per s | Living (spray / foam / bubbles) | Foam cover: hull; behind 0-5 … 20-25 m; calm | Picture |
+    |---|---|---|---|---|---|---|
+    | boat-10 | 2.42 | 2.84–2.96 | 15 k | 3.3 k / 47 k / 11 k | 0.29; 0.42, 0.24, 0.12, 0.06, 0.04; 0.06 | [boat-10](img/proto-p5-boat-10.png) |
+    | boat-turn | 2.43 | 2.87 | 16 k | 2.7 k / 39 k / 11 k | 0.23; 0.23, 0.19, 0.17, 0.14, 0.09; 0.16 (the curved wake leaves the wedge) | [turn](img/proto-p5-boat-10-turn.png) |
+    | raft-13 | 2.62 | 3.07–3.11 | 20 k | 6.2 k / 41 k / 7.6 k | 0.38; 0.34, 0.28, 0.28, 0.16, 0.10; 0.05 | [raft-13](img/proto-p5-raft-13.png) |
+    | jetski-30 | 6.87 | 7.71–7.78 | 52 k | 18 k / 33 k / 17 k | 0.08; 0.35, 0.35, 0.37, 0.40, 0.41; 0.04 | [jetski](img/proto-p5-jetski-30.png) |
+    | hull, flat bow, 13 m/s (P3 closed box) | 7.65 | 8.33 | 35 k | 6.5 k / 66 k / 28 k | 0.38; 0.25, 0.26, 0.16, 0.10, 0.06; 0.11 | [flat bow 13](img/proto-p5-boat-box-13.png) |
+    | boat at rest, 8 s | | | 0 | 0 | 0 everywhere | |
+
+    Where the white water's time goes on the boat: the cell passes 0.13 ms, moving the 256 k pool 0.16–0.20 ms,
+    sources 0.10 ms: about 0.45 ms per 30 Hz step, 0.22 ms per 60 Hz frame on average. A 128 k pool gives the same
+    picture and saves 0.04 ms (the jetski needs 70 k living, so 256 k stays). The jetski pays it on all four
+    substeps; once per frame would do (not tried).
+  - **What the pictures show** (the agent's reading; the user's look check is pending). New panel: a top-down map of
+    the white water (foam white, bubbles near the surface cyan, spray yellow); the side slice now shows the water dim
+    and the secondary particles. Boat-10: white water at the bow and along both sides, spray around the bow wave, a
+    foam trail behind the stern that thins over the 25 m to the box's end, bubbles under the stern; calm water stays
+    clear. The turn: the trail curves with the track, the outer side whiter. Raft-13: a wide white bow, a broken foam
+    trail. Flat bow at 13 m/s: the wall of water at the bow is white, bubbles carried under and along the sides.
+    Jetski: a narrow white track; the spray of the plowing hull (held 0.5 m deep at 30 m/s) lands as a light speckle
+    of foam over much of the box, half of it from the simulation's own thrown water (without that source the calm
+    cover is 0.02). Limits: the foam is a per-column amount drawn into the surface (no thickness, no texture); spray
+    is drawn as soft dots in a plain renderer; crests rarely trigger at 0.5 m cells, so most white comes from trapped air; the foam trail ends where
+    the box ends (25 m behind the boat, 2.5 s at 10 m/s), so how it fades further back is for the milestone.

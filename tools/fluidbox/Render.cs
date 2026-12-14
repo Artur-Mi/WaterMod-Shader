@@ -87,6 +87,30 @@ namespace FluidBox
                 }
         }
 
+        /// <summary>P5: a soft round dot blended over the picture (alpha, falling off from the centre), behind nearer
+        /// surfaces, writing no depth: many overlapping dots build up into white. Dots under a pixel fade by their
+        /// area, so far spray is a haze.</summary>
+        public void Splat(Vec3 p, Vec3 c, float radiusM, float alpha)
+        {
+            if (!Project(p, out float sx, out float sy, out float z)) return;
+            float r = radiusM / z * focal;
+            if (r < 0.7f) { alpha *= r * r / 0.49f; r = 0.7f; }
+            r = Math.Min(r, 3);   // a drop next to the camera stays a small dot
+            int R = (int)Math.Ceiling(r * 1.5f);
+            for (int y = (int)sy - R; y <= (int)sy + R; y++)
+                for (int x = (int)sx - R; x <= (int)sx + R; x++)
+                {
+                    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+                    float ddx = x + 0.5f - sx, ddy = y + 0.5f - sy;
+                    float d2 = (ddx * ddx + ddy * ddy) / (r * r);
+                    if (d2 > 2.25f) continue;
+                    int i = x + W * y;
+                    if (z - 0.05f >= depth[i]) continue;
+                    float a = alpha * (float)Math.Exp(-1.5f * d2);
+                    col[i] = col[i] * (1 - a) + c * a;
+                }
+        }
+
         public void Set(int x, int y, Vec3 c) { if (x >= 0 && y >= 0 && x < W && y < H) col[x + W * y] = c; }
 
         public Image ToImage(string label)
@@ -120,6 +144,18 @@ namespace FluidBox
         public Hull Hull;
         public float Rest, T;
         public float ThinFraction;    // of the cells under the surface, the share holding under half their particles
+        // P5: white water. The living secondary particles (metres, box coordinates) and their kind (0 spray, 1 foam,
+        // 2 bubble); per column the foam particles, the bubbles within BubbleTint m under the surface, and the foam
+        // cover drawn into the surface (0..1).
+        public bool White;
+        public List<Vec3> DPos = new List<Vec3>();
+        public List<byte> DKind = new List<byte>();
+        public int[] KindCount = new int[3];
+        public float[] FoamN, BubbleN, FoamCover;
+        public long Emitted;
+        public static float FoamArea = 0.012f;   // m^2 of surface one foam particle covers (--foamarea)
+        public static float FoamFade = 1;        // s: foam thins over the last this much of its life (--foamfade)
+        public const float BubbleTint = 0.75f, BubbleWeight = 0.3f;
 
         public static Snapshot Take(Fluid fluid, Hull hull, float rest, float t)
         {
@@ -179,7 +215,39 @@ namespace FluidBox
                     snap.SprayOnHull.Add(hull.Sdf(q.X * s.Dx, q.Y * s.Dx, q.Z * s.Dx) < s.Dx);
                 }
             }
+            if (s.White) snap.ReadWhite(fluid);
             return snap;
+        }
+
+        void ReadWhite(Fluid fluid)
+        {
+            var s = S;
+            White = true;
+            var d = fluid.Diffuse.Read<float>();
+            Emitted = (uint)fluid.WCounter.Read<int>()[0];
+            int cols = s.Nx * s.Nz;
+            FoamN = new float[cols];
+            BubbleN = new float[cols];
+            for (int n = 0; n < d.Length / 8; n++)
+            {
+                float life = d[n * 8 + 3];
+                if (life <= 0) continue;
+                var p = new Vec3(d[n * 8] * s.Dx, d[n * 8 + 1] * s.Dx, d[n * 8 + 2] * s.Dx);
+                byte kind = (byte)Math.Round(d[n * 8 + 7]);
+                DPos.Add(p);
+                DKind.Add(kind);
+                KindCount[kind]++;
+                int i = Math.Max(0, Math.Min(s.Nx - 1, (int)(p.X / s.Dx))), k = Math.Max(0, Math.Min(s.Nz - 1, (int)(p.Z / s.Dx)));
+                int c = i + s.Nx * k;
+                if (kind == 1) FoamN[c] += Math.Min(1, life / FoamFade);
+                else if (kind == 2 && Height[c] - p.Y < BubbleTint) BubbleN[c]++;
+            }
+            var none = new bool[cols];
+            var f = Blur(s, FoamN, none);
+            var b = Blur(s, BubbleN, none);
+            FoamCover = new float[cols];
+            float a = FoamArea / (s.Dx * s.Dx);
+            for (int c = 0; c < cols; c++) FoamCover[c] = 1 - (float)Math.Exp(-a * (f[c] + BubbleWeight * b[c]));
         }
 
         static float[] Blur(FluidSettings s, float[] h, bool[] skip)
@@ -246,7 +314,15 @@ namespace FluidBox
                     var n = new Vec3(-hx, 1, -hz).Normalized;
                     var p = new Vec3((i + 0.5f) * dx, s.HeightAt(i, k), (k + 0.5f) * dx);
                     pos[i + S.Nx * k] = p;
-                    colr[i + S.Nx * k] = WaterColour(p, n, cv.Eye);
+                    var wc = WaterColour(p, n, cv.Eye);
+                    if (s.White)
+                    {
+                        // P5: foam is white in the surface colour, lit by the sun.
+                        float cover = s.FoamCover[i + S.Nx * k];
+                        var foam = new Vec3(0.80f, 0.82f, 0.85f) * (0.45f + 0.55f * Math.Max(0, Vec3.Dot(n, Sun)));
+                        wc = wc * (1 - cover) + foam * cover;
+                    }
+                    colr[i + S.Nx * k] = wc;
                 }
             for (int k = 0; k + 1 < S.Nz; k++)
                 for (int i = 0; i + 1 < S.Nx; i++)
@@ -285,10 +361,19 @@ namespace FluidBox
             }
         }
 
+        public static float SprayRadius = 0.025f, SprayAlpha = 0.6f;   // --sprayradius, --sprayalpha
+
         static void DrawSpray(Canvas cv, Snapshot s)
         {
             var white = new Vec3(0.95f, 0.97f, 1f);
-            foreach (var p in s.Spray) cv.Point(p, white, 0.05f);
+            if (!s.White)
+            {
+                foreach (var p in s.Spray) cv.Point(p, white, 0.05f);
+                return;
+            }
+            // P5: the spray secondary particles as soft dots; the water particles are not drawn.
+            for (int n = 0; n < s.DPos.Count; n++)
+                if (s.DKind[n] == 0) cv.Splat(s.DPos[n], white, SprayRadius, SprayAlpha);
         }
 
         public static Image Lit(Snapshot s, Vec3 eyeOffset, Vec3 targetOffset, float fov, string label, int w, int h)
@@ -326,7 +411,41 @@ namespace FluidBox
                     }
                     cv.Set(x, y, c);
                 }
-            foreach (var p in s.Spray) cv.Set((int)(p.X / S.Dx * px), (int)(p.Z / S.Dx * px), new Vec3(1, 1, 1));
+            if (!s.White)
+                foreach (var p in s.Spray) cv.Set((int)(p.X / S.Dx * px), (int)(p.Z / S.Dx * px), new Vec3(1, 1, 1));
+            return cv.ToImage(label);
+        }
+
+        /// <summary>P5: top-down map of the white water: foam cover white, bubbles near the surface cyan, spray yellow,
+        /// the hull grey.</summary>
+        public static Image WhiteMap(Snapshot s, string label, int w, int h)
+        {
+            var S = s.S;
+            var cv = new Canvas(w, h, new Vec3(0, 0, 0));
+            float px = Math.Min((float)w / S.Nx, (float)h / S.Nz);
+            var navy = Linear(new Vec3(0.05f, 0.12f, 0.20f));
+            var cyan = Linear(new Vec3(0.2f, 0.8f, 0.9f));
+            var white = new Vec3(1, 1, 1);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = (int)(x / px), k = (int)(y / px);
+                    if (i >= S.Nx || k >= S.Nz) continue;
+                    int c = i + S.Nx * k;
+                    Vec3 col;
+                    if (s.UnderHull[c]) col = new Vec3(0.35f, 0.35f, 0.35f);
+                    else
+                    {
+                        float b = Math.Min(1, s.BubbleN[c] / 6f);
+                        float foam = 1 - (float)Math.Exp(-Snapshot.FoamArea / (S.Dx * S.Dx) * s.FoamN[c]);
+                        col = navy * (1 - b) + cyan * b;
+                        col = col * (1 - foam) + white * foam;
+                    }
+                    cv.Set(x, y, col);
+                }
+            var yellow = Linear(new Vec3(1, 0.85f, 0.1f));
+            for (int n = 0; n < s.DPos.Count; n++)
+                if (s.DKind[n] == 0) cv.Set((int)(s.DPos[n].X / S.Dx * px), (int)(s.DPos[n].Z / S.Dx * px), yellow);
             return cv.ToImage(label);
         }
 
@@ -354,8 +473,20 @@ namespace FluidBox
                 if (wx < x0 || wx > x1) continue;
                 float speed = (float)Math.Sqrt(q.Vx * q.Vx + q.Vy * q.Vy + q.Vz * q.Vz);
                 var c = Ramp(speed / vmax);
+                if (s.White) c = c * 0.12f;   // P5: dimmed, so the secondary particles show
                 int px = (int)((wx - x0) * scale), py = (int)((yTop - wy) * scale);
                 cv.Set(px, py, c); cv.Set(px + 1, py, c); cv.Set(px, py + 1, c); cv.Set(px + 1, py + 1, c);
+            }
+            if (s.White)
+            {
+                // P5: the secondary particles in the slab: bubbles white, foam yellow, spray orange.
+                var kc = new[] { Linear(new Vec3(1, 0.45f, 0.1f)), Linear(new Vec3(1, 0.9f, 0.2f)), new Vec3(1, 1, 1) };
+                for (int n = 0; n < s.DPos.Count; n++)
+                {
+                    var q = s.DPos[n];
+                    if (Math.Abs(q.Z - zm) > S.Dx / 2 || q.X < x0 || q.X > x1) continue;
+                    cv.Set((int)((q.X - x0) * scale), (int)((yTop - q.Y) * scale), kc[s.DKind[n]]);
+                }
             }
             return cv.ToImage(label);
         }

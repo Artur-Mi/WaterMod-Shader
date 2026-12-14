@@ -36,6 +36,14 @@ cbuffer Sim : register(b0)
     int LooseCount;     // P6: particles refilled since the last sort, taken by the atomic pass (K_P2G LOOSE)
     int SeedLimit;      // P6: the refill appends at most this many particles after the last sort's living ones
     float4 AccMove;     // P6: the box's moves since the last sort, composed (cos, sin, tx, tz): moves the tile windows
+    // P5: white water (secondary particles, K_WHITE*, K_DIFFUSE).
+    int NumDiffuse;     // the secondary particles' ring pool (a power of two)
+    int3 WhitePad;
+    float4 WhiteK;      // new secondary particles per water particle and second: trapped air, crest, detached; spread (x |v|)
+    float4 WhiteTauA;   // Ihmsen's clamps: trapped air min, max; crest min, max
+    float4 WhiteTauB;   // kinetic energy min, max (J/kg); life min, max (s)
+    float4 WhiteMisc;   // spray's terminal speed in air (m/s); bubble rise (m/s); bubble drag (1/s); ageing of spray and bubbles
+    float4 WhitePhi;    // water fraction under which a secondary particle is spray, over which a bubble; unused x2
 };
 
 #define OPEN_SIDES 1
@@ -1213,6 +1221,326 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         v *= 1 / (1 + SpongeRate * Dt * k * k);
     }
     VelDeep[f] = v[a];
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
+// P5: white water, after Ihmsen et al. 2012 ("Unified spray, foam and air bubbles for particle-based fluids"), on the
+// grid instead of SPH neighbours. Runs after grid to particles, on this step's grid (Vel, Count, Flag).
+//   K_WHITEPHI:    per cell, the cell-centre velocity and the water fraction phi (particles / PPC up to 1; a water
+//                  cell with no particles 1; air 0; a cell whose centre is in the hull -1).
+//   K_WHITENORMAL: per surface cell (water with an air neighbour), the outward normal from phi's gradient.
+//   K_DIFFUSE:     the secondary particles: moved with the box, classified by phi where they are (spray, foam,
+//                  bubble), moved by their own rule, aged.
+//   K_WHITEEMIT:   per water cell with particles, the potentials (trapped air, crest, kinetic energy) and the
+//                  detached-water test; new secondary particles into the ring pool.
+// A secondary particle: float4 (position in cells, life in s; dead at <= 0), float4 (velocity m/s, kind).
+#define KIND_SPRAY 0
+#define KIND_FOAM 1
+#define KIND_BUBBLE 2
+struct Diffuse { float4 PosLife; float4 VelKind; };
+
+// The water fraction outside the box: the calm sea behind an open side (water under the calm level), air above the
+// top; a closed wall or the hull: -1 (callers take the centre's value instead).
+float GhostPhi(int3 c)
+{
+    if (c.y >= N.y) return 0;
+    if (c.y < 0) return (Boundary & OPEN_FLOOR) ? 1 : -1;
+    if (Boundary & OPEN_SIDES) return c.y + 0.5 < RestY ? 1 : 0;
+    return -1;
+}
+
+#if defined(K_WHITEPHI)
+StructuredBuffer<int> Count : register(t0);
+StructuredBuffer<int> Flag : register(t1);
+StructuredBuffer<float> Vel : register(t2);
+StructuredBuffer<float> Open : register(t3);
+RWStructuredBuffer<float4> CellV : register(u0);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int i = id.x;
+    if (i >= NumCells()) return;
+    int3 c = DecodeCell(i);
+    float3 v;
+    // The water's velocity: faces weighted by their open part. A face the hull closes carries the hull's velocity
+    // (30 m/s for the jetski), which is not the water's.
+    [unroll] for (int a = 0; a < 3; a++)
+    {
+        int f0 = FaceIndex(a, c), f1 = FaceIndex(a, c + E[a]);
+        float o0 = Open[f0], o1 = Open[f1];
+        v[a] = o0 + o1 > 1e-3 ? (o0 * Vel[f0] + o1 * Vel[f1]) / (o0 + o1) : 0;
+    }
+    float phi;
+    if (NumPrims > 0 && HullSdf(((float3)c + 0.5) * Dx) < 0) phi = -1;
+    else if (Flag[i] == 0) phi = 0;
+    else phi = Count[i] > 0 ? min(Count[i] / PPC, 1) : 1;
+    CellV[i] = float4(v, phi);
+}
+#endif
+
+#if defined(K_WHITENORMAL) || defined(K_WHITEEMIT) || defined(K_DIFFUSE)
+StructuredBuffer<float4> CellV : register(t0);
+
+float PhiAt(int3 c, float centre)
+{
+    float p = CellInside(c) ? CellV[CellIndex(c)].w : GhostPhi(c);
+    return p < 0 ? centre : p;
+}
+#endif
+
+#if defined(K_WHITENORMAL)
+RWStructuredBuffer<float4> CellN : register(u0);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int i = id.x;
+    if (i >= NumCells()) return;
+    int3 c = DecodeCell(i);
+    float phi = CellV[i].w;
+    float4 o = 0;
+    if (phi > 0)
+    {
+        bool surface = false;
+        [unroll] for (int a = 0; a < 3; a++)
+        {
+            int3 lo = c - E[a], hi = c + E[a];
+            if (PhiAt(lo, phi) == 0 || PhiAt(hi, phi) == 0) surface = true;
+        }
+        if (surface)
+        {
+            // Gradient of phi over the 26 neighbours (each offset weighted by 1 / |d|^2): smoother than central
+            // differences, which the particle count's scatter (7..9 per cell) makes noisy.
+            float3 g = 0;
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int3 d = int3(dx, dy, dz);
+                        if (all(d == 0)) continue;
+                        g += (PhiAt(c + d, phi) - phi) * (float3)d / dot((float3)d, (float3)d);
+                    }
+            float len = length(g);
+            if (len > 1e-4) o = float4(-g / len, 1);
+        }
+    }
+    CellN[i] = o;
+}
+#endif
+
+// Ihmsen's clamp of a potential to 0..1 between two thresholds.
+float Clamp01(float v, float lo, float hi) { return (min(v, hi) - min(v, lo)) / (hi - lo); }
+
+#if defined(K_DIFFUSE) || defined(K_WHITEEMIT)
+// The water's velocity at a point (cells): trilinear over the faces, each weighted by its open part (a face the hull
+// closes carries the hull's velocity, not the water's).
+float3 WaterVelocity(StructuredBuffer<float> Vel, StructuredBuffer<float> Open, float3 x)
+{
+    float3 v = 0;
+    [unroll] for (int a = 0; a < 3; a++)
+    {
+        float3 s = x - 0.5 + 0.5 * (float3)E[a];
+        int3 b = (int3)floor(s);
+        float3 f = s - b;
+        float sv = 0, sw = 0;
+        [unroll] for (int o = 0; o < 8; o++)
+        {
+            int3 oc = int3(o & 1, (o >> 1) & 1, o >> 2);
+            float3 w3 = oc != 0 ? f : 1 - f;
+            int3 c = b + oc;
+            if (!FaceInside(a, c)) continue;
+            int fi = FaceIndex(a, c);
+            float w = w3.x * w3.y * w3.z * Open[fi];
+            sv += w * Vel[fi];
+            sw += w;
+        }
+        v[a] = sw > 1e-4 ? sv / sw : 0;
+    }
+    return v;
+}
+
+// The water fraction at a point (cells), trilinear over the cell centres; the hull counts as air.
+float PhiSample(float3 x)
+{
+    float3 s = x - 0.5;
+    int3 b = (int3)floor(s);
+    float3 f = s - b;
+    float r = 0;
+    [unroll] for (int o = 0; o < 8; o++)
+    {
+        int3 oc = int3(o & 1, (o >> 1) & 1, o >> 2);
+        float3 w3 = oc != 0 ? f : 1 - f;
+        int3 c = b + oc;
+        float p = CellInside(c) ? CellV[CellIndex(c)].w : GhostPhi(c);
+        if (p < 0) p = CellInside(c) ? 0 : CellV[CellIndex(clamp(c, 0, N - 1))].w;
+        r += w3.x * w3.y * w3.z * max(p, 0);
+    }
+    return r;
+}
+float KindAt(float3 x)
+{
+    float phi = PhiSample(x);
+    return phi < WhitePhi.x ? KIND_SPRAY : (phi > WhitePhi.y ? KIND_BUBBLE : KIND_FOAM);
+}
+#endif
+
+#if defined(K_DIFFUSE)
+// Secondary particles: Ihmsen's three rules. Spray: ballistic with quadratic air drag (the air is still in the world, and
+// velocities are world velocities). Foam: carried by the water's velocity. Bubbles: pulled towards the water's
+// velocity plus a rise speed. Foam ages at full rate, spray and bubbles slower (WhiteMisc.w); a particle dies when
+// its life runs out, when it leaves the box or goes under the narrow band, or when it enters the hull.
+// Counter: [0] emitted so far (the ring's head), [1] died leaving, [2] died in the hull.
+StructuredBuffer<float> Vel : register(t1);
+StructuredBuffer<float> Open : register(t2);
+RWStructuredBuffer<Diffuse> Parts : register(u0);
+RWStructuredBuffer<uint> WCounter : register(u1);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= NumDiffuse) return;
+    Diffuse d = Parts[id.x];
+    if (d.PosLife.w <= 0) return;
+    // This step's box move (identity in a fixed box): the same re-expression as the water's.
+    float3 x = Turn(d.PosLife.xyz, BoxMove.x, BoxMove.y) + float3(BoxMove.z, 0, BoxMove.w);
+    float3 v = Turn(d.VelKind.xyz, BoxMove.x, BoxMove.y);
+    float life = d.PosLife.w;
+    float kind = KindAt(x);
+    if (kind == KIND_SPRAY)
+    {
+        // Quadratic air drag with terminal speed WhiteMisc.x: dv/dt = -g |v| v / vt^2 (implicit).
+        v.y -= Gravity * Dt;
+        v *= 1 / (1 + Gravity * length(v) * Dt / (WhiteMisc.x * WhiteMisc.x));
+        life -= Dt * WhiteMisc.w;
+    }
+    else
+    {
+        float3 vf = WaterVelocity(Vel, Open, x);
+        if (kind == KIND_FOAM) { v = vf; life -= Dt; }
+        else
+        {
+            float3 target = vf + float3(0, WhiteMisc.y, 0);
+            v += (target - v) * (1 - exp(-WhiteMisc.z * Dt));
+            life -= Dt * WhiteMisc.w;
+        }
+    }
+    x += v * Dt / Dx;
+    bool dead = life <= 0;
+    if (any(x < 0) || any(x >= (float3)N) || x.y < BandY) { dead = true; InterlockedAdd(WCounter[1], 1); }
+    else if (NumPrims > 0 && HullSdf(x * Dx) < 0) { dead = true; InterlockedAdd(WCounter[2], 1); }
+    d.PosLife = float4(x, dead ? 0 : life);
+    d.VelKind = float4(v, kind);
+    Parts[id.x] = d;
+}
+#endif
+
+#if defined(K_WHITEEMIT)
+// Per water cell with particles: Ihmsen's potentials on the grid. Trapped air: sum over the 26 neighbour water cells
+// of |v_ij| (1 - v^_ij . x^_ij) W_ij (velocity differences, more where the water closes in); crest: on a surface cell
+// whose water moves out of the surface (v^ . n^ >= 0.6), sum over the neighbour surface cells below its tangent
+// plane of (1 - n^_i . n^_j) W_ij; kinetic energy 1/2 |v|^2 scales all three. W = 1 - r / 2 cells. Detached water
+// (the prototype's white squares so far): particles with air under them, or with at most two water neighbours: they
+// shed spray. New particles per cell this step: Count Phi_k (k_ta Phi_ta + k_wc Phi_wc + k_det [detached]) Dt, the
+// fraction drawn at random; each at a random point of the cell (in its water part, unless detached) with the grid's
+// velocity there plus a random spread.
+// POT: also writes the potentials per cell (Pot: trapped air, crest, kinetic energy, new particles) for statistics.
+StructuredBuffer<float4> CellN : register(t1);
+StructuredBuffer<float> Vel : register(t2);
+StructuredBuffer<int> Count : register(t3);
+StructuredBuffer<float> Open : register(t4);
+RWStructuredBuffer<Diffuse> Parts : register(u0);
+RWStructuredBuffer<uint> WCounter : register(u1);
+#if defined(POT)
+RWStructuredBuffer<float4> Pot : register(u2);
+#endif
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int i = id.x;
+    if (i >= NumCells()) return;
+    float4 cv = CellV[i];
+    int count = Count[i];
+#if defined(POT)
+    Pot[i] = 0;
+#endif
+    if (count == 0 || cv.w <= 0) return;
+    int3 c = DecodeCell(i);
+    float3 vi = cv.xyz;
+    float ek = 0.5 * dot(vi, vi);
+    float phiK = Clamp01(ek, WhiteTauB.x, WhiteTauB.y);
+
+    // Detached: air under it (inside the box), or at most two of its six neighbours water.
+    int water6 = 0;
+    [unroll] for (int a = 0; a < 3; a++)
+    {
+        if (PhiAt(c - E[a], 0) > 0) water6++;
+        if (PhiAt(c + E[a], 0) > 0) water6++;
+    }
+    bool airUnder = c.y > 0 && CellV[CellIndex(c - E[1])].w == 0;
+    bool detached = airUnder || water6 <= 2;
+    if (phiK <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
+
+    float ita = 0, kappa = 0;
+    float4 ni = CellN[i];
+    bool crest = ni.w > 0 && dot(vi, ni.xyz) >= 0.6 * length(vi);
+    for (int dz = -1; dz <= 1; dz++)
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int3 d = int3(dx, dy, dz);
+                if (all(d == 0)) continue;
+                int3 cj = c + d;
+                if (!CellInside(cj)) continue;
+                int j = CellIndex(cj);
+                float4 vj = CellV[j];
+                if (vj.w <= 0) continue;
+                float r = length((float3)d);
+                float w = 1 - r / 2;
+                float3 vij = vi - vj.xyz;
+                float lv = length(vij);
+                if (lv > 1e-5) ita += lv * (1 - dot(vij / lv, -(float3)d / r)) * w;
+                if (crest)
+                {
+                    float4 nj = CellN[j];
+                    if (nj.w > 0 && dot((float3)d, ni.xyz) < 0) kappa += (1 - dot(ni.xyz, nj.xyz)) * w;
+                }
+            }
+    float phiTa = Clamp01(ita, WhiteTauA.x, WhiteTauA.y);
+    float phiWc = Clamp01(kappa, WhiteTauA.z, WhiteTauA.w);
+    float rate = count * phiK * (WhiteK.x * phiTa + WhiteK.y * phiWc + (detached ? WhiteK.z : 0));
+    uint seed = (uint)i * 7u + (uint)Frame * 2654435761u + 5u;
+    int n = min((int)floor(rate * Dt + Rand(seed)), 32);
+#if defined(POT)
+    Pot[i] = float4(ita, kappa, ek, n);
+#endif
+    if (n <= 0) return;
+    uint first;
+    InterlockedAdd(WCounter[0], (uint)n, first);
+    for (int m = 0; m < n; m++)
+    {
+        uint s = seed * 31u + (uint)m * 97u;
+        float3 x = (float3)c + float3(Rand(s + 1), Rand(s + 2), Rand(s + 3));
+        // Trapped air and crests start in the water part of the cell (Ihmsen seeds around the water particles):
+        // a few tries, then none. Detached water starts anywhere in its cell.
+        if (!detached)
+        {
+            [unroll] for (int t = 0; t < 3; t++)
+                if (KindAt(x) == KIND_SPRAY) x = (float3)c + float3(Rand(s + 11 + 3 * t), Rand(s + 12 + 3 * t), Rand(s + 13 + 3 * t));
+            if (KindAt(x) == KIND_SPRAY) continue;
+        }
+        if (NumPrims > 0 && HullSdf(x * Dx) < 0.05 * Dx) continue;
+        float3 v = WaterVelocity(Vel, Open, x);
+        float3 rnd = float3(Rand(s + 4), Rand(s + 5), Rand(s + 6)) * 2 - 1;
+        v += rnd * WhiteK.w * length(v);
+        float life = lerp(WhiteTauB.z, WhiteTauB.w, Rand(s + 7));
+        Diffuse dd;
+        dd.PosLife = float4(x, life);
+        dd.VelKind = float4(v, KindAt(x));
+        Parts[(first + (uint)m) & (uint)(NumDiffuse - 1)] = dd;
+    }
 }
 #endif
 

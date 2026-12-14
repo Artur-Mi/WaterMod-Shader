@@ -46,6 +46,19 @@ as P4; Jacobi needs it). `follow` defaults to the cuts the user chose after P6: 
 particles, sorting every 4 steps (jetski 2) with a 1-cell apron, 10 sweeps, 30 Hz (jetski 60 Hz), and for the boat a
 box 10 m ahead, 25 m behind and 12 m to the sides; `--p4 1` gives P4's defaults, and any option given overrides.
 
+P5 white water (`hull` and `follow`; on by default, `--white 0` gives the P6 pictures with the water particles over
+the surface as white squares; the water itself is the same either way): secondary particles after Ihmsen et al.
+2012, made where the water traps air, at crests and from detached water, classified each step as spray, foam or
+bubbles. `--whitepool N` (ring pool, a power of two, 262144), `--kta --kwc --kdet` (new secondary particles per water
+particle and second: 10, 20, 10), `--tamin --tamax` (trapped-air clamp, 10..30), `--wcmin --wcmax` (crest, 0.2..1),
+`--kmin --kmax` (kinetic energy J/kg, 5..30), `--lifemin --lifemax` (0.5..5 s), `--spread` (random part of a new
+particle's velocity, 0.1 of its speed), `--sprayvt` (spray's terminal speed, 8 m/s), `--rise` (bubbles, 0.3 m/s),
+`--bubbledrag` (10/s), `--ageing` (spray and bubbles age at this part of the foam's rate, 0.25), `--phispray
+--phibubble` (water fraction that splits spray / foam / bubbles, 0.2 / 0.8). Drawing: `--foamarea` (m² of surface
+one foam particle covers, 0.012), `--foamfade` (s, 1), `--sprayradius` (m, 0.025), `--sprayalpha` (0.6). Pictures
+get a fifth panel (white water from above), and the side slice shows the secondary particles; the run prints the
+white water by kind, the foam cover by region, and the potentials' percentiles on the last step (to set the clamps).
+
 The still and hump box is 60 × 28 m with 4 m of water and 3 m of air (the boat-10 box of the plan). Pictures and assembly go to
 `out/` (ignored by git); each scene writes a side view of the middle slab, particles coloured by speed, at 0, 0.5, 1,
 2, 4 and 8 s.

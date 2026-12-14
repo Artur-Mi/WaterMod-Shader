@@ -28,6 +28,13 @@ namespace FluidBox
         public float SpongeRate, BandY;
         public int MovePending, CullAbove, LooseCount, SeedLimit;
         public float AccCos, AccSin, AccTx, AccTz;
+        // P5: white water.
+        public int NumDiffuse, WPad0, WPad1, WPad2;
+        public float KTa, KWc, KDet, Spread;
+        public float TaMin, TaMax, WcMin, WcMax;
+        public float KMin, KMax, LifeMin, LifeMax;
+        public float SprayDrag, BubbleRise, BubbleDrag, Ageing;
+        public float PhiSpray, PhiBubble, PhiPad0, PhiPad1;
     }
 
     public enum Solver { Jacobi, Sor }
@@ -64,6 +71,16 @@ namespace FluidBox
         public int CullAbove;            // the sort keeps at most this many particles per cell (0: no cull)
         public bool FuseMove = true;     // apply the box move in the sort or grid to particles, not in a pass of its own
         public bool PackedPressure = true;   // pressure from per-cell packed coefficients, red-black on half the threads
+        // P5: white water (secondary particles after Ihmsen et al. 2012). Rates are new secondary particles per water
+        // particle and second; the clamps are Ihmsen's tau_min, tau_max.
+        public bool White;
+        public int WhitePool = 1 << 18;  // the ring pool (a power of two)
+        // Set on the boat at 10 m/s from the potentials' percentiles (P5, progress log).
+        public float KTa = 10, KWc = 20, KDet = 10, Spread = 0.1f;
+        public float TaMin = 10, TaMax = 30, WcMin = 0.2f, WcMax = 1;
+        public float KMin = 5, KMax = 30, LifeMin = 0.5f, LifeMax = 5;
+        public float SprayVt = 8, BubbleRise = 0.3f, BubbleDrag = 10, Ageing = 0.25f;   // spray's terminal speed (m/s)
+        public float PhiSpray = 0.2f, PhiBubble = 0.8f;
     }
 
     /// <summary>APIC water in a closed box (P2), with a moving hull (P3). One Step = one 60 Hz simulation step on the GPU.</summary>
@@ -81,11 +98,17 @@ namespace FluidBox
         public readonly int NumKeys, NumTiles;
         int stepCount;
         public readonly GpuBuffer Mom, Wt, Count, Vel, Valid, Vel2, Valid2, Div, P, P2, Open, Flag, Coef, VelDeep;
+        // P5: white water. CellV: cell velocity and water fraction; CellN: surface normal; Diffuse: the secondary
+        // particles (ring pool, 32 bytes each); WCounter: [0] emitted so far, [1] died leaving, [2] died in the hull;
+        // Pot: the potentials per cell, written when WantPot is set (statistics).
+        public readonly GpuBuffer CellV, CellN, Diffuse, WCounter, Pot;
+        public bool WantPot;
         public readonly Hull Hull;
         readonly Buffer hullCb;
         readonly ComputeShader csP2G, csP2GLoose, csNormalize, csDivergence, csResidual, csJacobi, csSorRed, csSorBlack,
             csSorPRed, csSorPBlack, csGradient, csExtrap, csG2P, csSortCount, csScan1, csScan2, csScan3, csScatter,
-            csP2GTile, csSolid, csMark, csSortTotal, csMarkTail, csTransform, csSeed, csDeepAdvect;
+            csP2GTile, csSolid, csMark, csSortTotal, csMarkTail, csTransform, csSeed, csDeepAdvect,
+            csWhitePhi, csWhiteNormal, csWhiteEmit, csWhiteEmitPot, csDiffuse;
 
         // P6: the hull's pose when K_SOLID last ran (its faces only change when it moves in the box); the box's moves
         // since the last sort, composed (x' = R x + t, cells); refills since the last sort.
@@ -165,6 +188,20 @@ namespace FluidBox
             csSeed = gpu.Compile(f, "K_SEED", pf);
             csDeepAdvect = gpu.Compile(f, "K_DEEPADVECT");
             hullCb = gpu.ConstantsBytes(Hull.ConstantFloats * 4);
+            if (s.White)
+            {
+                if ((s.WhitePool & (s.WhitePool - 1)) != 0) throw new Exception("--whitepool must be a power of two");
+                CellV = gpu.StructuredStride(16, NumCells, null);
+                CellN = gpu.StructuredStride(16, NumCells, null);
+                Pot = gpu.StructuredStride(16, NumCells, null);
+                Diffuse = gpu.StructuredStride(32, s.WhitePool, null);
+                WCounter = gpu.Structured<int>(8);
+                csWhitePhi = gpu.Compile(f, "K_WHITEPHI");
+                csWhiteNormal = gpu.Compile(f, "K_WHITENORMAL");
+                csWhiteEmit = gpu.Compile(f, "K_WHITEEMIT");
+                csWhiteEmitPot = gpu.Compile(f, "K_WHITEEMIT", ("POT", "1"));
+                csDiffuse = gpu.Compile(f, "K_DIFFUSE");
+            }
 
             // Refills per step can be at most about a layer of cells along the sides (the box moves under a cell a
             // step) and a part of the band's bottom row: the atomic pass for them is sized from that, with room.
@@ -182,6 +219,12 @@ namespace FluidBox
                 BandY = BandBottom > 0 ? BandBottom : -1e9f,
                 CullAbove = s.CullAbove, SeedLimit = int.MaxValue,
                 AccCos = 1,
+                NumDiffuse = s.White ? s.WhitePool : 0,
+                KTa = s.KTa, KWc = s.KWc, KDet = s.KDet, Spread = s.Spread,
+                TaMin = s.TaMin, TaMax = s.TaMax, WcMin = s.WcMin, WcMax = s.WcMax,
+                KMin = s.KMin, KMax = s.KMax, LifeMin = s.LifeMin, LifeMax = s.LifeMax,
+                SprayDrag = s.SprayVt, BubbleRise = s.BubbleRise, BubbleDrag = s.BubbleDrag, Ageing = s.Ageing,
+                PhiSpray = s.PhiSpray, PhiBubble = s.PhiBubble,
             };
             gpu.SetConstants(cb, ref k);
         }
@@ -324,6 +367,20 @@ namespace FluidBox
                 Run(csSeed, Groups(NumCells), new[] { Count, Vel }, new[] { Counter, Particles });
                 seedsSinceSort++;
                 t?.Mark("refill");
+            }
+            if (S.White)
+            {
+                // P5: white water on this step's grid. The secondary particles move before the new ones are added.
+                Run(csWhitePhi, Groups(NumCells), new[] { Count, Flag, Vel, Open }, new[] { CellV });
+                Run(csWhiteNormal, Groups(NumCells), new[] { CellV }, new[] { CellN });
+                t?.Mark("white cells");
+                Run(csDiffuse, Groups(S.WhitePool), new[] { CellV, Vel, Open }, new[] { Diffuse, WCounter });
+                t?.Mark("white move");
+                if (WantPot)
+                    Run(csWhiteEmitPot, Groups(NumCells), new[] { CellV, CellN, Vel, Count, Open }, new[] { Diffuse, WCounter, Pot });
+                else
+                    Run(csWhiteEmit, Groups(NumCells), new[] { CellV, CellN, Vel, Count, Open }, new[] { Diffuse, WCounter });
+                t?.Mark("white emit");
             }
             t?.End();
 

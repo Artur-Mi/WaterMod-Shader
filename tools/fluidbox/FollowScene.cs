@@ -66,6 +66,7 @@ namespace FluidBox
                 o = new Dictionary<string, string>(o);
                 foreach (var kv in d) if (!o.ContainsKey(kv.Key)) o[kv.Key] = kv.Value;
             }
+            o = Program.WhiteDefaults(o);
             int substeps = (int)Program.F(o, "substeps", substepsDefault);
             float rate = Program.F(o, "hz", 60);   // P6: frames (steps of `substeps` substeps) per second
 
@@ -137,6 +138,7 @@ namespace FluidBox
 
                     // In the box the hull keeps still; its velocity is its world velocity in the box's axes.
                     hull.Vx = v; hull.Vz = 0; hull.YawRate = yawRate;
+                    fluid.WantPot = frame == frames && sub == substeps - 1;
                     fluid.Step(frame > rate ? timer : null);
                 }
                 if (frame % (int)rate == 0 && o.ContainsKey("trace"))
@@ -167,6 +169,8 @@ namespace FluidBox
                 Console.WriteLine($"  mean of {avgN} over the last 4 s: bow wave {avg[0] / avgN:+0.00;-0.00} m, side wash {avg[1] / avgN:+0.00;-0.00} m, " +
                                   $"stern {avg[2] / avgN:+0.00;-0.00} / {avg[3] / avgN:+0.00;-0.00} m, spray {avg[4] / avgN:0} particles");
             Report(last, fluid);
+            HullScene.WhiteReport(last, seconds);
+            HullScene.PotentialReport(fluid);
             Console.WriteLine($"GPU time per step ({substeps} step(s) per frame, {rate} frames per second; {gpu.AdapterName}):");
             Console.WriteLine(timer.Report());
             timer.Dispose();
