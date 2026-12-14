@@ -43,6 +43,7 @@ namespace FluidBox
                         case "hump": RunScene(gpu, "hump", opt, true); break;
                         case "sweep": Sweep(gpu, opt); break;
                         case "hull": HullScene.Run(gpu, opt, outDir); break;
+                        case "follow": FollowScene.Run(gpu, opt, outDir); break;
                         case "disasm": Disasm(gpu, args[1], args.Length > 2 ? args[2] : null); break;
                         default: Console.WriteLine("unknown command " + cmd); return 1;
                     }
@@ -124,7 +125,7 @@ namespace FluidBox
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        struct TestConstants { public int Nx, Ny, Nz, NumParticles; public int P0, P1, P2, P3; public float F0, F1, F2, F3, F4, F5, F6, F7; public int Q0, Q1, Q2, Q3; }
+        struct TestConstants { public int Nx, Ny, Nz, NumParticles; public int P0, P1, P2, P3; public float F0, F1, F2, F3, F4, F5, F6, F7; public int Q0, Q1, Q2, Q3; public int R0, R1, R2, R3; }
 
         //------------------------------------------------------------------------------------------------------------
         // P2: still water and a released hump.

@@ -12,6 +12,7 @@ tools/fluidbox/bin/Release/net48/FluidBox.exe still [opts]    P2: a box of still
 tools/fluidbox/bin/Release/net48/FluidBox.exe hump [opts]     P2: a 1.5 m hump of water released (default 8 s)
 tools/fluidbox/bin/Release/net48/FluidBox.exe sweep           P2: both scenes over the pressure solvers
 tools/fluidbox/bin/Release/net48/FluidBox.exe hull [opts]     P3: a hull moving through a closed box of water
+tools/fluidbox/bin/Release/net48/FluidBox.exe follow [opts]   P4: the box follows the hull, open sides
 tools/fluidbox/bin/Release/net48/FluidBox.exe disasm K_SOR PARITY=0   a kernel's assembly, to out/
 ```
 
@@ -24,6 +25,13 @@ Hull options: `--boat boat|raft`, `--bow 1|0` (sloped or flat bow), `--speed M/S
 `--air M` (4), `--boxx M` (100), `--boxz M` (36). It writes two rows of pictures (60 % of the run and the end): a chase
 view, the bow, a height map and a side slice; and prints the bow, side and stern heights, the spray and the cost.
 
+Follow options: `--boat boat|raft|jetski`, `--speed M/S`, `--turn RAD/S` (turning starts after 3 s), `--floor
+solid|open`, `--depth M` (6; jetski 4), `--seconds S` (12; jetski 6), `--dx M` (0.5; jetski 0.25), `--substeps N`
+(1; jetski 4), `--bow 1|0`, `--ahead M --behind M --side M` (the box around the hull), `--sponge CELLS`,
+`--spongerate 1/S` (4). Four rows of pictures over the run; prints the heights, the white-dot breakdown, the living
+particles and the calm level away from the hull (about −50 mm at rest: the surface measure takes the highest of a few
+jittered particles).
+
 The still and hump box is 60 × 28 m with 4 m of water and 3 m of air (the boat-10 box of the plan). Pictures and assembly go to
 `out/` (ignored by git); each scene writes a side view of the middle slab, particles coloured by speed, at 0, 0.5, 1,
 2, 4 and 8 s.
@@ -32,5 +40,5 @@ The still and hump box is 60 × 28 m with 4 m of water and 3 m of air (the boat-
 spends on other programs: with Space Engineers running, a step measured about 300 ms instead of a few ms.
 
 Files: `Gpu.cs` (device, compiling, buffers, timestamp timers), `Fluid.cs` (the step), `Hull.cs` (hull shapes),
-`Program.cs` (P1-P2 scenes and measurements), `HullScene.cs` (P3), `Render.cs` (software renderer: views, height map,
+`Program.cs` (P1-P2 scenes and measurements), `HullScene.cs` (P3), `FollowScene.cs` (P4), `Render.cs` (software renderer: views, height map,
 slices), `Image.cs` (PNG output), `Shaders/Fluid.hlsl` (the kernels).

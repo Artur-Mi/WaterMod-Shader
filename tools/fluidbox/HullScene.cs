@@ -65,6 +65,7 @@ namespace FluidBox
             }
             Console.WriteLine($"run {tEnd:F1} s, {steps} steps");
             Measure(last);
+            WholeBox(last);
             Console.WriteLine("GPU time per step (" + gpu.AdapterName + "):");
             Console.WriteLine(timer.Report());
             timer.Dispose();
@@ -95,7 +96,7 @@ namespace FluidBox
             return list.ToArray();
         }
 
-        static List<Image> Panels(Snapshot s, string name, float speed)
+        internal static List<Image> Panels(Snapshot s, string name, float speed)
         {
             var hull = s.Hull;
             float L = hull.Length, B = hull.Beam;
@@ -112,7 +113,34 @@ namespace FluidBox
 
         /// <summary>Wave heights against the rest level, in the hull's frame: the bow wave (up to 6 m ahead), the side
         /// wash (0.5 to 6 m out from the sides), the stern (12 m behind); and the spray.</summary>
-        static void Measure(Snapshot s)
+        /// <summary>Closed box: the mean level over every column not under the hull (the water's volume; about
+        /// -50 mm at rest from the surface measure), and the particles per cell at least two under the surface.</summary>
+        internal static void WholeBox(Snapshot s)
+        {
+            var S = s.S;
+            var count = new int[S.Nx * S.Ny * S.Nz];
+            foreach (var p in s.Particles)
+            {
+                if (p.PadP == 0) continue;
+                int i = Math.Min((int)p.X, S.Nx - 1), j = Math.Min((int)p.Y, S.Ny - 1), k = Math.Min((int)p.Z, S.Nz - 1);
+                count[i + S.Nx * (j + S.Ny * k)]++;
+            }
+            double lvl = 0, cells = 0, parts = 0;
+            int cols = 0;
+            for (int k = 0; k < S.Nz; k++)
+                for (int i = 0; i < S.Nx; i++)
+                {
+                    if (s.UnderHull[i + S.Nx * k]) continue;
+                    lvl += s.Height[i + S.Nx * k] - s.Rest;
+                    cols++;
+                    int top = (int)(s.Height[i + S.Nx * k] / S.Dx) - 2;
+                    for (int j = 0; j < top && j < S.Ny; j++) { cells++; parts += count[i + S.Nx * (j + S.Ny * k)]; }
+                }
+            Console.WriteLine($"  whole box: mean level {1000 * lvl / cols:+0;-0} mm, particles per cell under the surface " +
+                              $"{parts / Math.Max(cells, 1):0.00}");
+        }
+
+        internal static void Measure(Snapshot s)
         {
             var S = s.S;
             var hull = s.Hull;

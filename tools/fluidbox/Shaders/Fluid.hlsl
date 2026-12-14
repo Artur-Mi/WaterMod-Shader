@@ -22,16 +22,25 @@ cbuffer Sim : register(b0)
     float Gravity;      // m/s^2, along -y
     float Omega;        // SOR over-relaxation
     float PPC;          // particles per full cell
-    float DensityFix;   // unused (the density fix inflated the water; removed in P3)
+    float RestY;        // the calm sea's level outside the box (cells), for open sides and floor (P4)
     int NumKeys;        // sort keys: NumTiles x 64 (tiles of 4 x 4 x 4 cells)
     int NumTiles;
     int3 Tiles;         // tiles along x, y, z: ceil(N / 4)
-    int SimPad;
+    int Frame;          // step counter (random seeds)
+    int Boundary;       // bit 1: the four sides are open sea; bit 2: the floor is open (deep water below); else walls
+    int SpongeCells;    // open sides: width of the band that damps velocities and is refilled with calm water
+    float SpongeRate;   // 1/s at the box's edge, falling to 0 across the band
+    float SimPad;
 };
 
+#define OPEN_SIDES 1
+#define OPEN_FLOOR 2
+
+// NumParticles is the pool's size (P4): a particle is alive when Pos.w is 1. Particles that leave the box die; the
+// sort packs the living ones at the front; refilling the open sides revives slots after them.
 struct Particle
 {
-    float4 Pos;   // xyz: cell units
+    float4 Pos;   // xyz: cell units; w: 1 alive, 0 dead
     float4 Vel;   // xyz: m/s
     float4 Cx;    // APIC: gradient of the x velocity (1/s)
     float4 Cy;
@@ -75,12 +84,41 @@ void DecodeFace(int f, out int a, out int3 c)
     c.z = r / d.y;
 }
 
-// The box's walls: the four sides and the floor are closed, the top is open air.
+// The box's walls: the four sides and the floor are closed unless Boundary opens them; the top is open air.
 bool OnWall(int a, int3 c)
 {
     int along = c[a];
-    return along == 0 || (along == N[a] && a != 1);
+    if (a == 1) return along == 0 && (Boundary & OPEN_FLOOR) == 0;
+    return (along == 0 || along == N[a]) && (Boundary & OPEN_SIDES) == 0;
 }
+
+// Pressure (q = p dt / rho) of a cell outside the box behind an open side or floor: the calm sea at rest,
+// hydrostatic below RestY, air above it and above the box's top. Inside the box the pressure is 0 at the centre of
+// the first air cell, half a cell above the top water cell, so a calm column filled to RestY has its pressure measured
+// from RestY + 0.5: the sea outside must use the same, or water drains out until the top layer of cells empties
+// (seen in P4: the level fell by about a cell).
+float GhostQ(int3 c)
+{
+    if (c.y >= N.y) return 0;
+    float depth = RestY - c.y;   // (RestY + 0.5) - (c.y + 0.5)
+    return depth > 0 ? Dt * Gravity * depth * Dx : 0;
+}
+
+// Distance in cells from a point to the nearest open side or open floor (large when everything is closed).
+float OpenDistance(float3 x)
+{
+    float d = 1e9;
+    if (Boundary & OPEN_SIDES) d = min(min(x.x, N.x - x.x), min(x.z, N.z - x.z));
+    if (Boundary & OPEN_FLOOR) d = min(d, x.y);
+    return d;
+}
+
+uint Hash(uint x)
+{
+    x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
+    return x;
+}
+float Rand(uint seed) { return (Hash(seed) & 0xffffff) / 16777216.0; }
 
 // The hull (P3): a union of boxes and wedges in the hull's frame (x forward, y up, z to starboard), placed at HullPos
 // (m, box coordinates) and turned by HullYaw about y (forward = (cos, 0, sin)). A wedge is a box with its
@@ -96,6 +134,7 @@ cbuffer Hull : register(b1)
     int3 HullPad;
     float4 PrimA[MAX_PRIMS];   // xyz: centre in the hull frame (m); w: 0 box, 1 wedge
     float4 PrimB[MAX_PRIMS];   // xyz: half size (m)
+    float4 BoxMove;            // P4, K_TRANSFORM: x' = R x + t in cells; xy = (cos, sin) of R about y, zw = t (x, z)
 };
 
 float SdBox(float3 p, float3 h)
@@ -159,6 +198,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if ((int)id.x >= NumParticles) return;
     Particle p = Particles[id.x];
+    if (p.Pos.w == 0) return;
     float3 x = p.Pos.xyz;
     InterlockedAdd(Count[CellIndex(clamp((int3)floor(x), 0, N - 1))], 1);
     float3 C[3] = { p.Cx.xyz, p.Cy.xyz, p.Cz.xyz };
@@ -207,7 +247,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         {
             if (Open[FaceIndex(a, c + side * E[a])] <= 0) { closed++; continue; }
             int3 nb = side ? c + E[a] : c - E[a];
-            if (CellInside(nb) && Count[CellIndex(clamp(nb, 0, N - 1))] > 0) water++;
+            if (CellInside(nb)) { if (Count[CellIndex(clamp(nb, 0, N - 1))] > 0) water++; }
+            else if (GhostQ(nb) > 0) water++;
         }
     }
     Fluid[i] = (water + closed >= 5 && water >= 3) ? 1 : 0;
@@ -326,7 +367,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             if (A <= 0) continue;
             sumA += A;
             int3 nb = side ? c + E[a] : c - E[a];
-            if (!CellInside(nb)) continue;
+            if (!CellInside(nb)) { sumP += A * GhostQ(nb); continue; }   // 0 above the box; the calm sea elsewhere
             int j = CellIndex(nb);
             if (Count[j] > 0) sumP += A * PREAD(j);
         }
@@ -362,12 +403,14 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     DecodeFace(f, a, c);
     if (Open[f] <= 0) { Vel[f] = SolidVel[f]; Valid[f] = 1; return; }
     int3 lo = c - E[a];
-    bool lf = CountAt(lo) > 0;
-    bool hf = CountAt(c) > 0;
+    // A cell outside the box (behind an open side or floor, or above it) is the calm sea or air: GhostQ.
+    float gl = CellInside(lo) ? 0 : GhostQ(lo), gh = CellInside(c) ? 0 : GhostQ(c);
+    bool lf = CountAt(lo) > 0 || gl > 0;
+    bool hf = CountAt(c) > 0 || gh > 0;
     if (lf || hf)
     {
-        float pl = lf ? P[CellIndex(clamp(lo, 0, N - 1))] : 0;
-        float ph = hf ? P[CellIndex(clamp(c, 0, N - 1))] : 0;
+        float pl = CellInside(lo) ? (lf ? P[CellIndex(clamp(lo, 0, N - 1))] : 0) : gl;
+        float ph = CellInside(c) ? (hf ? P[CellIndex(clamp(c, 0, N - 1))] : 0) : gh;
         Vel[f] -= (ph - pl) / Dx;
         Valid[f] = 1;
     }
@@ -444,14 +487,18 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 //--------------------------------------------------------------------------------------------------------------------
 #if defined(K_G2P)
 // Grid to particles (APIC): velocity and affine rows from the faces, then move the particle; the walls stop it.
+// P4: in the band along open sides (and an open floor) velocities are damped (a sponge, so waves leave instead of
+// coming back); a particle that leaves the box through an open side or floor dies (counted in Counter[3]).
 StructuredBuffer<float> Vel : register(t0);
 RWStructuredBuffer<Particle> Particles : register(u0);
+RWStructuredBuffer<int> Counter : register(u1);
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if ((int)id.x >= NumParticles) return;
     Particle p = Particles[id.x];
+    if (p.Pos.w == 0) return;
     float3 x = p.Pos.xyz;
     float3 v = 0;
     float3 C[3];
@@ -475,6 +522,14 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         v[a] = va;
         C[a] = ca / Dx;
     }
+    float band = OpenDistance(x);
+    if (band < SpongeCells)
+    {
+        float k = 1 - band / SpongeCells;
+        float keep = 1 / (1 + SpongeRate * Dt * k * k);
+        v *= keep;
+        [unroll] for (int a2 = 0; a2 < 3; a2++) C[a2] *= keep;
+    }
     x += v * Dt / Dx;
     if (NumPrims > 0)
     {
@@ -496,6 +551,13 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     }
     const float eps = 1e-3;
     float3 lo = eps, hi = (float3)N - eps;
+    bool sides = (Boundary & OPEN_SIDES) != 0, floorOpen = (Boundary & OPEN_FLOOR) != 0;
+    if ((sides && (x.x < 0 || x.x >= N.x || x.z < 0 || x.z >= N.z)) || (floorOpen && x.y < 0))
+    {
+        Particles[id.x].Pos.w = 0;   // left the box
+        InterlockedAdd(Counter[3], 1);
+        return;
+    }
     if (x.x < lo.x) { x.x = lo.x; v.x = max(v.x, 0); }
     if (x.x > hi.x) { x.x = hi.x; v.x = min(v.x, 0); }
     if (x.y < lo.y) { x.y = lo.y; v.y = max(v.y, 0); }
@@ -522,7 +584,9 @@ RWStructuredBuffer<int> KeyCount : register(u0);
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if ((int)id.x >= NumParticles) return;
-    InterlockedAdd(KeyCount[ParticleKey(Particles[id.x].Pos.xyz)], 1);
+    float4 pos = Particles[id.x].Pos;
+    if (pos.w == 0) return;
+    InterlockedAdd(KeyCount[ParticleKey(pos.xyz)], 1);
 }
 #endif
 
@@ -586,6 +650,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if ((int)id.x >= NumParticles) return;
     Particle p = Particles[id.x];
+    if (p.Pos.w == 0) return;
     int key = ParticleKey(p.Pos.xyz);
     int slot;
     InterlockedAdd(Cursor[key], 1, slot);
@@ -630,6 +695,7 @@ void __compute_shader(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     for (int pi = start + (int)gi; pi < end; pi += GROUP)
     {
         Particle p = Particles[pi];
+        if (p.Pos.w == 0) continue;   // the last tile's range runs to the pool's end, over the dead slots
         float3 x = p.Pos.xyz;
         InterlockedAdd(Count[CellIndex(clamp((int3)floor(x), 0, N - 1))], 1);
         float3 C[3] = { p.Cx.xyz, p.Cy.xyz, p.Cz.xyz };
@@ -681,6 +747,156 @@ void __compute_shader(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         int fi = FaceIndex(a, c);
         InterlockedAdd(Mom[fi], sMom[j]);
         InterlockedAdd(Wt[fi], w);
+    }
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
+// P4: the particle pool. After the scatter, SORTTOTAL writes the number of living particles (Counter[0]) and clears
+// the refill count (Counter[1]); MARKTAIL marks the slots after them dead.
+
+#if defined(K_SORTTOTAL)
+StructuredBuffer<int> KeyStart : register(t0);
+StructuredBuffer<int> KeyCount : register(t1);
+RWStructuredBuffer<int> Counter : register(u0);
+
+[numthreads(1, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    Counter[0] = KeyStart[NumKeys - 1] + KeyCount[NumKeys - 1];
+    Counter[1] = 0;
+}
+#endif
+
+#if defined(K_MARKTAIL)
+RWStructuredBuffer<int> Counter : register(u0);
+RWStructuredBuffer<Particle> Sorted : register(u1);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= NumParticles || (int)id.x < Counter[0]) return;
+    Sorted[id.x].Pos.w = 0;
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
+#if defined(K_TRANSFORM)
+// P4: the box has moved and turned with the hull. Each living particle is re-expressed in the new box: position
+// x' = R x + t (cells, about y), velocity and the APIC matrix turned by R (C' = R C R^T). The water itself does not
+// move: this only changes the frame. Particles now outside an open side die (counted in Counter[2]).
+RWStructuredBuffer<Particle> Particles : register(u0);
+RWStructuredBuffer<int> Counter : register(u1);
+
+float3 Turn(float3 v, float c, float s) { return float3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= NumParticles) return;
+    Particle p = Particles[id.x];
+    if (p.Pos.w == 0) return;
+    float c = BoxMove.x, s = BoxMove.y;
+    float3 x = Turn(p.Pos.xyz, c, s) + float3(BoxMove.z, 0, BoxMove.w);
+    if ((Boundary & OPEN_SIDES) && (x.x < 0 || x.x >= N.x || x.z < 0 || x.z >= N.z))
+    {
+        Particles[id.x].Pos.w = 0;
+        InterlockedAdd(Counter[2], 1);
+        return;
+    }
+    p.Pos.xyz = x;
+    p.Vel.xyz = Turn(p.Vel.xyz, c, s);
+    // C' = R C R^T: turn the rows' combination, then each row.
+    float3 r0 = p.Cx.xyz, r1 = p.Cy.xyz, r2 = p.Cz.xyz;
+    float3 m0 = c * r0 - s * r2, m1 = r1, m2 = s * r0 + c * r2;   // R C
+    p.Cx.xyz = Turn(m0, c, s);                                    // (R C) R^T, row by row
+    p.Cy.xyz = Turn(m1, c, s);
+    p.Cz.xyz = Turn(m2, c, s);
+    Particles[id.x] = p;
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
+#if defined(K_SEED)
+// P4: refill the band along open sides (and an open floor) with calm water at rest, in slots after the living ones.
+// (1) Where the box has just moved into new sea: in each of the cell's 8 sub-cells, one random point; if that point
+//     was outside the box before this step's move (K_TRANSFORM, BoxMove), a particle goes there. That fills the new
+//     volume at exactly PPC per cell whatever the move. Topping up whole cells instead, as first built, spread the
+//     new particles over the part of the cell that still held old ones and packed the water entering the box to
+//     about 9.5 per cell (the water then took less room: the level fell, the pool filled).
+// (2) Elsewhere in the band, a cell below the calm level holding under half its particles (water drawn in through a
+//     side, or a trough reaching the band) is filled up to PPC.
+StructuredBuffer<int> Count : register(t0);
+RWStructuredBuffer<int> Counter : register(u0);
+RWStructuredBuffer<Particle> Particles : register(u1);
+
+bool WasOutside(float3 p)
+{
+    float c = BoxMove.x, s = BoxMove.y;
+    float2 q = p.xz - BoxMove.zw;
+    float2 old = float2(c * q.x + s * q.y, -s * q.x + c * q.y);   // R^-1 (p - t)
+    return old.x < 0 || old.x >= N.x || old.y < 0 || old.y >= N.z;
+}
+
+void Spawn(int slot, float3 pos)
+{
+    Particle p;
+    p.Pos = float4(pos, 1);
+    p.Vel = 0;
+    p.Cx = 0;
+    p.Cy = 0;
+    p.Cz = 0;
+    Particles[slot] = p;
+}
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int i = id.x;
+    if (i >= NumCells()) return;
+    int3 c = DecodeCell(i);
+    float3 centre = (float3)c + 0.5;
+    if (OpenDistance(centre) >= SpongeCells) return;
+    if (c.y >= RestY) return;
+    if (NumPrims > 0 && HullSdf(centre * Dx) < Dx) return;
+
+    // (1) New sea: one candidate point per sub-cell, kept if it was outside the old box and under the calm level.
+    float3 pts[8];
+    int n = 0;
+    bool moved = false;
+    [unroll] for (int k = 0; k < 8; k++)
+    {
+        uint seed = (uint)(i * 8 + k) * 3u + (uint)Frame * 2654435761u;
+        float3 p = (float3)c + 0.5 * float3(k & 1, (k >> 1) & 1, k >> 2) + 0.5 * float3(Rand(seed), Rand(seed + 1), Rand(seed + 2));
+        if (WasOutside((float3)c + 0.25 + 0.5 * float3(k & 1, (k >> 1) & 1, k >> 2))) moved = true;
+        if (WasOutside(p) && p.y < RestY) pts[n++] = p;
+    }
+    if (n > 0)
+    {
+        int first;
+        InterlockedAdd(Counter[1], n, first);
+        for (int m = 0; m < n; m++)
+        {
+            int slot = Counter[0] + first + m;
+            if (slot >= NumParticles) return;
+            Spawn(slot, pts[m]);
+        }
+    }
+    if (moved || n > 0) return;   // a cell the box moved into is (1)'s, not (2)'s
+
+    // (2) Under half full.
+    float below = saturate(RestY - c.y);
+    int target = (int)round(PPC * below);
+    if (Count[i] * 2 >= target) return;
+    int want = target - Count[i];
+    int first2;
+    InterlockedAdd(Counter[1], want, first2);
+    for (int m2 = 0; m2 < want; m2++)
+    {
+        int slot = Counter[0] + first2 + m2;
+        if (slot >= NumParticles) return;
+        uint seed = (uint)(i * 16 + m2) * 3u + (uint)Frame * 2246822519u + 7u;
+        Spawn(slot, float3(c.x + Rand(seed), c.y + Rand(seed + 1) * below, c.z + Rand(seed + 2)));
     }
 }
 #endif

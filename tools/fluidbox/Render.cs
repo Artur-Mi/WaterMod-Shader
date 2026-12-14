@@ -135,6 +135,7 @@ namespace FluidBox
             var top = new float[s.Nx * s.Ny * s.Nz];
             foreach (var q in snap.Particles)
             {
+                if (q.PadP == 0) continue;   // a dead slot of the pool
                 int c = Math.Min((int)q.X, s.Nx - 1) + s.Nx * (Math.Min((int)q.Y, s.Ny - 1) + s.Ny * Math.Min((int)q.Z, s.Nz - 1));
                 top[c] = Math.Max(top[c], q.Y * s.Dx);
             }
@@ -167,6 +168,7 @@ namespace FluidBox
             snap.Height = Blur(s, h, snap.UnderHull);
             foreach (var q in snap.Particles)
             {
+                if (q.PadP == 0) continue;   // a dead slot of the pool
                 int i = Math.Min((int)q.X, s.Nx - 1), j = Math.Min((int)q.Y, s.Ny - 1), k = Math.Min((int)q.Z, s.Nz - 1);
                 if (j > runTop[i + s.Nx * k] + 1)
                 {
@@ -344,6 +346,7 @@ namespace FluidBox
                 }
             foreach (var q in s.Particles)
             {
+                if (q.PadP == 0) continue;
                 float z = q.Z * S.Dx;
                 if (Math.Abs(z - zm) > S.Dx / 2) continue;
                 float wx = q.X * S.Dx, wy = q.Y * S.Dx;

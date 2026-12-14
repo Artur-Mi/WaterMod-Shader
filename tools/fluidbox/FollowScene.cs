@@ -1,0 +1,214 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace FluidBox
+{
+    /// <summary>
+    /// P4: the box follows the hull and turns with it; its sides are open sea (and optionally its floor).
+    ///   FluidBox.exe follow --boat boat|raft|jetski --speed M/S [--turn RAD/S] [--floor solid|open] [--depth M]
+    ///                       [--seconds S] [--dx M] [--substeps N] [--bow 1|0] [--ahead M --behind M --side M]
+    /// The hull sits still in the box (heading along +x); each step the box moves and turns with it, and the particles
+    /// are re-expressed in the new box (K_TRANSFORM). Along the open sides a band damps velocities and is refilled
+    /// with calm water; particles that leave die. Turning starts after 3 s. Four rows of pictures over the run.
+    /// </summary>
+    static class FollowScene
+    {
+        public static void Run(Gpu gpu, Dictionary<string, string> o, string outDir)
+        {
+            string boat = o.TryGetValue("boat", out var b) ? b : "boat";
+            bool bow = Program.F(o, "bow", 1) > 0;
+            float speed = Program.F(o, "speed", 10);
+            float turn = Program.F(o, "turn", 0);
+            bool openFloor = !(o.TryGetValue("floor", out var fl) && fl == "solid");   // P4: the open floor is the default
+
+            Hull hull;
+            float ahead, behind, side, dxDefault = 0.5f, seconds = 12, depthDefault = 6;
+            int substepsDefault = 1;
+            switch (boat)
+            {
+                case "raft":
+                    hull = Hull.Blocky("raft", 10, 7.5f, 1.25f, bow);
+                    ahead = 12; behind = 28; side = 15;
+                    break;
+                case "jetski":
+                    hull = Hull.Blocky("jetski", 4, 2, 0.5f, bow, 1.0f, 1.2f);
+                    ahead = 8; behind = 26; side = 10; dxDefault = 0.25f; seconds = 6; depthDefault = 4;
+                    substepsDefault = 4;
+                    break;
+                default:
+                    hull = Hull.Blocky("boat", 20, 7.5f, 1.5f, bow);
+                    ahead = 15; behind = 35; side = 18;
+                    break;
+            }
+            ahead = Program.F(o, "ahead", ahead);
+            behind = Program.F(o, "behind", behind);
+            side = Program.F(o, "side", side);
+            seconds = Program.F(o, "seconds", seconds);
+            float depth = Program.F(o, "depth", depthDefault), air = Program.F(o, "air", 4);
+            if (!o.ContainsKey("dx")) o = new Dictionary<string, string>(o) { ["dx"] = dxDefault.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            int substeps = (int)Program.F(o, "substeps", substepsDefault);
+
+            float L = hull.Length, B = hull.Beam;
+            float boxX = behind + L + ahead, boxZ = 2 * side + B;
+            var s = Program.Settings(o, boxX, boxZ, depth, air);
+            s.Dt = 1f / (60 * substeps);
+            s.Boundary = 1 | (openFloor ? 2 : 0);
+            s.RestLevel = depth;
+            s.SpongeCells = (int)Program.F(o, "sponge", Math.Max(4, (int)Math.Round(2.5f / s.Dx)));
+            s.SpongeRate = Program.F(o, "spongerate", 4);
+            s.PoolScale = 1.3f;
+
+            // The hull, still in the box: its centre `behind + L/2` from the back, in the middle across, at the calm
+            // level. In the world it starts at the origin heading +x.
+            float hx = behind + L / 2, hz = side + B / 2;
+            hull.X = hx; hull.Y = depth; hull.Z = hz; hull.Yaw = 0;
+            double wx = 0, wz = 0, heading = 0;
+            double boxYaw = heading;
+            double cornerX = wx - (Math.Cos(boxYaw) * hx - Math.Sin(boxYaw) * hz);
+            double cornerZ = wz - (Math.Sin(boxYaw) * hx + Math.Cos(boxYaw) * hz);
+
+            var parts = Seed(s, depth, hull);
+            var fluid = new Fluid(gpu, s, parts, hull);
+            string name = $"p4-{boat}{(bow ? "" : "-box")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
+                          $"-{(openFloor ? "openfloor" : "floor")}{depth:0.#}-dx{s.Dx:0.##}";
+            Console.WriteLine($"{name}: {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m ({boxX} x {depth + air} x {boxZ} m, " +
+                              $"{depth} m of water, {(openFloor ? "open" : "solid")} floor), {parts.Length} particles " +
+                              $"(pool {fluid.NumParticles}); hull {L} x {B} m, draft {hull.Draft} m; {substeps} substep(s)");
+
+            const float ramp = 1.5f, turnStart = 3, turnRamp = 1;
+            int frames = (int)Math.Round(seconds * 60);
+            var timer = new StageTimer(gpu);
+            var rows = new List<List<Image>>();
+            int[] snapAt = { frames / 4, frames / 2, 3 * frames / 4, frames };
+            Snapshot last = null;
+            for (int frame = 1; frame <= frames; frame++)
+            {
+                for (int sub = 0; sub < substeps; sub++)
+                {
+                    float t = ((frame - 1) * substeps + sub + 1) * s.Dt;
+                    float a = Math.Min(t / ramp, 1);
+                    float v = speed * a * a * (3 - 2 * a);
+                    float tr = Math.Max(0, Math.Min((t - turnStart) / turnRamp, 1));
+                    float yawRate = turn * tr;
+                    heading += yawRate * s.Dt;
+                    wx += Math.Cos(heading) * v * s.Dt;
+                    wz += Math.Sin(heading) * v * s.Dt;
+
+                    // The new box, and the move from the old one: x' = R(yaw0 - yaw1) x + R(-yaw1)(corner0 - corner1) / dx.
+                    double yaw1 = heading;
+                    double c1 = Math.Cos(yaw1), s1 = Math.Sin(yaw1);
+                    double nCornerX = wx - (c1 * hx - s1 * hz), nCornerZ = wz - (s1 * hx + c1 * hz);
+                    double dYaw = boxYaw - yaw1;
+                    double ddx = cornerX - nCornerX, ddz = cornerZ - nCornerZ;
+                    hull.MoveCos = (float)Math.Cos(dYaw);
+                    hull.MoveSin = (float)Math.Sin(dYaw);
+                    hull.MoveTx = (float)((c1 * ddx + s1 * ddz) / s.Dx);
+                    hull.MoveTz = (float)((-s1 * ddx + c1 * ddz) / s.Dx);
+                    hull.Moved = true;
+                    boxYaw = yaw1; cornerX = nCornerX; cornerZ = nCornerZ;
+
+                    // In the box the hull keeps still; its velocity is its world velocity in the box's axes.
+                    hull.Vx = v; hull.Vz = 0; hull.YawRate = yawRate;
+                    fluid.Step(frame > 60 ? timer : null);
+                }
+                if (frame % 60 == 0 && o.ContainsKey("trace"))
+                {
+                    // Counter: [0] living after this step's sort, [1] refilled this step, [2] / [3] died so far when
+                    // the box moved / leaving through a side.
+                    var cnt = fluid.Counter.Read<int>();
+                    Console.WriteLine($"  t={frame / 60,3} s  living {cnt[0]}  refilled this step {cnt[1]}  died: box move {cnt[2]}, " +
+                                      $"leaving {cnt[3]}");
+                }
+                if (Array.IndexOf(snapAt, frame) >= 0)
+                {
+                    var snap = Snapshot.Take(fluid, hull, depth, frame / 60f);
+                    rows.Add(HullScene.Panels(snap, name, speed));
+                    last = snap;
+                }
+            }
+            HullScene.Measure(last);
+            Report(last, fluid);
+            Console.WriteLine("GPU time per frame of " + substeps + " step(s) (" + gpu.AdapterName + "):");
+            Console.WriteLine(timer.Report());
+            timer.Dispose();
+            Views.Grid(rows).Save(Path.Combine(outDir, name + ".png"));
+            Console.WriteLine("Wrote out/" + name + ".png");
+        }
+
+        /// <summary>The living particles against the pool, and the calm level far from the hull (more than 8 m from it
+        /// and outside the sponge band) against the rest level: the refill keeps the volume.</summary>
+        static void Report(Snapshot s, Fluid fluid)
+        {
+            int alive = 0;
+            foreach (var p in s.Particles) if (p.PadP != 0) alive++;
+            var S = s.S;
+            var hull = s.Hull;
+            double sum = 0;
+            int n = 0;
+            int band = S.SpongeCells;
+            for (int k = band; k < S.Nz - band; k++)
+                for (int i = band; i < S.Nx - band; i++)
+                {
+                    float dx = (i + 0.5f) * S.Dx - hull.X, dz = (k + 0.5f) * S.Dx - hull.Z;
+                    if (Math.Abs(dx) < hull.Length / 2 + 8 && Math.Abs(dz) < hull.Beam / 2 + 8) continue;
+                    sum += s.Height[i + S.Nx * k] - s.Rest;
+                    n++;
+                }
+            Console.WriteLine($"  living particles {alive} of a pool of {fluid.NumParticles}; mean level away from the hull " +
+                              $"{(n > 0 ? 1000 * sum / n : 0):+0;-0} mm against the calm level");
+
+            // Packing: particles per cell in cells at least two under the surface, by region (a cell should hold PPC):
+            // the band along the open sides, and the inside split into thirds front to back. And the level per region.
+            var count = new int[S.Nx * S.Ny * S.Nz];
+            foreach (var p in s.Particles)
+            {
+                if (p.PadP == 0) continue;
+                int i = Math.Min((int)p.X, S.Nx - 1), j = Math.Min((int)p.Y, S.Ny - 1), k = Math.Min((int)p.Z, S.Nz - 1);
+                if (i >= 0 && j >= 0 && k >= 0) count[i + S.Nx * (j + S.Ny * k)]++;
+            }
+            string[] names = { "band", "front third", "middle third", "back third" };
+            var cells = new double[4]; var parts = new double[4]; var lvl = new double[4]; var cols = new double[4];
+            for (int k = 0; k < S.Nz; k++)
+                for (int i = 0; i < S.Nx; i++)
+                {
+                    int r = (i < band || k < band || i >= S.Nx - band || k >= S.Nz - band) ? 0
+                        : i >= S.Nx * 2 / 3 ? 1 : i >= S.Nx / 3 ? 2 : 3;
+                    if (s.UnderHull[i + S.Nx * k]) continue;
+                    lvl[r] += s.Height[i + S.Nx * k] - s.Rest;
+                    cols[r]++;
+                    int top = (int)(s.Height[i + S.Nx * k] / S.Dx) - 2;
+                    for (int j = 0; j < top && j < S.Ny; j++)
+                    {
+                        cells[r]++;
+                        parts[r] += count[i + S.Nx * (j + S.Ny * k)];
+                    }
+                }
+            for (int r = 0; r < 4; r++)
+                Console.WriteLine($"    {names[r],-13} particles per cell {(cells[r] > 0 ? parts[r] / cells[r] : 0):0.00}, " +
+                                  $"level {(cols[r] > 0 ? 1000 * lvl[r] / cols[r] : 0):+0;-0} mm");
+        }
+
+        static Particle[] Seed(FluidSettings s, float depth, Hull hull)
+        {
+            var rng = new Random(1);
+            var list = new List<Particle>();
+            for (int k = 0; k < s.Nz; k++)
+                for (int j = 0; j < s.Ny; j++)
+                {
+                    if (j * s.Dx >= depth) break;
+                    for (int i = 0; i < s.Nx; i++)
+                        for (int sub = 0; sub < 8; sub++)
+                        {
+                            float x = i + ((sub & 1) + (float)rng.NextDouble()) * 0.5f;
+                            float y = j + (((sub >> 1) & 1) + (float)rng.NextDouble()) * 0.5f;
+                            float z = k + ((sub >> 2) + (float)rng.NextDouble()) * 0.5f;
+                            if (y * s.Dx >= depth) continue;
+                            if (hull.Sdf(x * s.Dx, y * s.Dx, z * s.Dx) < 0.1f * s.Dx) continue;
+                            list.Add(new Particle { X = x, Y = y, Z = z, PadP = 1 });
+                        }
+                }
+            return list.ToArray();
+        }
+    }
+}

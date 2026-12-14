@@ -16,7 +16,7 @@ namespace FluidBox
         }
 
         public const int MaxPrims = 16;
-        public const int ConstantFloats = 4 * (3 + 2 * MaxPrims);
+        public const int ConstantFloats = 4 * (3 + 2 * MaxPrims + 1);
 
         public readonly List<Prim> Prims = new List<Prim>();
         public string Name = "none";
@@ -24,6 +24,10 @@ namespace FluidBox
 
         // State, in box metres: position of the hull frame's origin, heading (yaw), velocity.
         public float X, Y, Z, Yaw, Vx, Vy, Vz, YawRate;
+
+        // P4: how the box moved this step (K_TRANSFORM): x' = R x + t in cells, R about y by (MoveCos, MoveSin).
+        public bool Moved;
+        public float MoveCos = 1, MoveSin, MoveTx, MoveTz;
 
         public void Add(float x0, float x1, float y0, float y1, float z0, float z1, bool wedge = false) =>
             Prims.Add(new Prim
@@ -34,16 +38,16 @@ namespace FluidBox
 
         /// <summary>A blocky large-grid hull of 2.5 m blocks: length x beam, 5 m tall, draft below the waterline.
         /// bow: the lowest block row at the bow is an armour slope (the bottom rises over the last 2.5 m).</summary>
-        public static Hull Blocky(string name, float length, float beam, float draft, bool bow)
+        public static Hull Blocky(string name, float length, float beam, float draft, bool bow, float slope = 2.5f, float height = 5)
         {
             var h = new Hull { Name = name, Length = length, Beam = beam, Draft = draft };
-            float x0 = -length / 2, x1 = length / 2, y0 = -draft, y1 = 5 - draft, z0 = -beam / 2, z1 = beam / 2;
+            float x0 = -length / 2, x1 = length / 2, y0 = -draft, y1 = height - draft, z0 = -beam / 2, z1 = beam / 2;
             if (!bow)
             {
                 h.Add(x0, x1, y0, y1, z0, z1);
                 return h;
             }
-            const float b = 2.5f;
+            float b = slope;
             h.Add(x0, x1 - b, y0, y1, z0, z1);                 // all but the bow row
             h.Add(x1 - b, x1, y0 + b, y1, z0, z1);             // bow row, upper block
             h.Add(x1 - b, x1, y0, y0 + b, z0, z1, true);       // bow row, lower block: the slope
@@ -88,6 +92,8 @@ namespace FluidBox
                 c[a] = p.Cx; c[a + 1] = p.Cy; c[a + 2] = p.Cz; c[a + 3] = p.Wedge ? 1 : 0;
                 c[b] = p.Hx; c[b + 1] = p.Hy; c[b + 2] = p.Hz;
             }
+            int m = 12 + 8 * MaxPrims;
+            c[m] = MoveCos; c[m + 1] = MoveSin; c[m + 2] = MoveTx; c[m + 3] = MoveTz;
             return c;
         }
 

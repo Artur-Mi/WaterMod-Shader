@@ -17,7 +17,9 @@ on the GTX 1050 Ti for the boat-10 box with particles at full depth: about twice
 narrow band and smaller particles (P6). Settled: red-black SOR, 20 sweeps (P-E); tiles summed in group-shared memory
 after a counting sort every 8 steps (P-I). P3 is built (2026-12-14): the 20 m boat as a moving solid in a fixed,
 closed 100 × 36 m box with 6 m of water, at 5, 10 and 13 m/s, with a sloped bow and a flat box bow; pictures in the
-progress log, waiting for the user's look check. Next: P4, the box following the hull, open sides and the depth.
+progress log; the user asked about the rise ahead of the hull and the white dots (answered in the log) and went on to
+P4. P4 is built (2026-12-14): the box follows and turns with the hull, its sides are open sea, and the floor is open
+(settled against a solid 6 m and 12 m floor). Waiting for the user's look check. Next: P5, spray, foam and bubbles.
 
 ## 1. Why a volume, after the first attempt
 
@@ -260,3 +262,66 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
     at both depths); the start, when the hull speeds up, also sends a surge ahead that reflects off that wall. (4) The
     hull is held at its height: a real hull at speed rises and trims bow-up, which pushes less. P4 removes (2) and
     (3): the box follows the hull with open sides, and the floor is settled.
+- 2026-12-14, P4 built (`FluidBox.exe follow`, `FollowScene.cs`):
+  - **The box follows the hull (P-A).** The hull sits still in the box, heading along +x; each step the box moves and
+    turns with it in the world, and a new pass (`K_TRANSFORM`) re-expresses every particle in the new box:
+    position `x' = R x + t`, velocity turned by `R`, APIC matrix `R C R^T` (the water does not move, only the frame).
+    The hull's velocity in the box is its world velocity in the box's axes.
+  - **Open sides (and floor).** A cell outside an open side is the calm sea: hydrostatic pressure below the calm level,
+    air above, in the pressure solve, the gradient and the water marking (`GhostQ`). Within a band along the open sides
+    (2.5 m) velocities are damped towards rest (a sponge, 4/s at the edge), so waves leave instead of coming back.
+    Particles that leave the box die. **The particle pool:** dead particles stay in the buffer; the sort packs the
+    living ones at the front (`K_SORTTOTAL` counts them, `K_MARKTAIL` marks the rest dead) and the refill revives slots
+    after them; the sort now runs every step when a side is open. Pool = 1.3 × the particles seeded at the start.
+  - **The refill (`K_SEED`).** (1) Where the box has just moved into new sea: one random point per sub-cell (8 per
+    cell), kept if it was outside the box before this step's move: new water at exactly 8 per cell, for any move or
+    turn. (2) Elsewhere in the band, a cell below the calm level holding under half its particles is filled up.
+  - **Bugs found and fixed while building**, so they are not made again:
+    1. The calm sea's pressure must be measured from half a cell above the calm level, as inside the box (zero
+       pressure at the first air cell's centre): measured from the level itself, water drained out until the top
+       layer of cells emptied (the level fell about 0.47 m with the hull at rest).
+    2. The tile pass ran its last tile to the pool's end, over the dead slots with their old positions: the water
+       emptied out of the box within 9 s (a raft at 13 m/s ended with 24 000 of 715 000 particles).
+    3. Topping up every band cell under 8 particles packed the water ever tighter (the count scatters around 8 in
+       moving water and nothing takes from the cells above it): the pool filled in 4 s while the level fell.
+    4. Topping up only cells under half full still packed the incoming water to about 9.5 per cell: the new
+       particles were spread over the part of the cell that still held old ones, and that part moves in first.
+       Rule (1) above fixed it: 8.07–8.15 per cell inside the box at 13 m/s; the living particles stay at the count
+       seeded at the start.
+    A closed box keeps its water (P3 boat at 13 m/s: mean level −68 mm, of which about −50 mm is the surface measure;
+    8.02 particles per cell), so the losses were all from the open sides.
+  - **The floor (P-C), settled: open** (the calm sea's hydrostatic pressure below the floor; particles that sink out
+    die; the floor band is refilled like the sides). The boat at 10 m/s:
+
+    | Floor | Bow wave | Side wash | Level, middle / back third | Picture |
+    |---|---|---|---|---|
+    | Solid, 6 m | +2.90 m | +1.63 m | −0.77 / −0.58 m | [solid 6 m](img/proto-p4-boat-10-solid6.png) |
+    | Solid, 12 m | +2.06 m | +1.13 m | −0.61 / −0.07 m | |
+    | Open, 6 m | +1.56 m | +0.86 m | −0.33 / −0.15 m | [open](img/proto-p4-boat-10-open.png) |
+
+    With the solid 6 m floor a mound builds ahead of the hull and a hollow spreads behind it until half the box is low
+    by 12 s: shallow-water flow (the hull is faster than the 7.7 m/s waves of 6 m of water), not a boat at sea. The
+    open floor gives a bow wave close to the bow, a trough along the sides and a V of diverging arms, steady from 6 to
+    12 s. Known error of the open floor: waves much longer than the water in the box (here over about 12 m) run
+    faster than in deep water; the solid floor makes them slower. Open question: the sponge band also covers the
+    bottom 2.5 m when the floor is open.
+  - **Runs** (open floor, 0.5 m cells; jetski 0.25 m cells, 4 substeps; 12 s, jetski 6 s; the turn starts at 3 s):
+
+    | Scene | Box | Bow wave | Side wash | Stern (low / high) | Picture |
+    |---|---|---|---|---|---|
+    | raft-5 | 50 × 37.5 m | +0.17 m | +0.12 m | −0.56 / +0.12 m | |
+    | raft-13 | 50 × 37.5 m | +2.03 m | +1.18 m | −1.59 / +0.15 m | [raft-13](img/proto-p4-raft-13.png) |
+    | boat-10 | 70 × 43.5 m | +1.56 m | +0.86 m | −1.26 / +0.06 m | [boat-10](img/proto-p4-boat-10-open.png) |
+    | boat-turn (0.25 rad/s) | 70 × 43.5 m | +1.83 m | +0.99 m | −1.55 / +0.63 m | [turn](img/proto-p4-boat-10-turn.png) |
+    | jetski-30 | 38 × 22 m | +0.41 m | +0.58 m | −0.86 / +0.81 m | [jetski](img/proto-p4-jetski-30.png) |
+
+    What the pictures show (the agent's reading; the user's look check is pending): the turning boat's wake curves
+    with the track and does not jump when the box turns; the jetski throws a rooster tail of spray and leaves a
+    narrow trough that stays open about 25 m behind it, too long: the hull is held 0.5 m deep at 30 m/s, where a
+    real one planes (the mod's physics would lift it). Waves that leave the box are gone (the far field is for the
+    milestone).
+  - **Still open:** turning packs the water at the back to 9.3–9.4 particles per cell, and refill rule (2) packs
+    the band to 8.4–8.9 (raft-5: 8.5–8.9 everywhere): more particles than the water needs, and some volume lost. A
+    cull of particles in over-full cells is for P6.
+  - Cost (game closed): raft box 9.6 ms per step, boat box 15.7 ms, jetski 22.9 ms per frame (4 steps): these
+    boxes are not the budget scene (P6).
