@@ -24,8 +24,9 @@ P6 ahead of P5. P6's cost cuts are built (2026-12-14, progress log): the boat-10
 60 Hz step with the P4 box and the same look (measured offline, game closed), to 2.45 ms in a 55 × 31.5 m box and
 1.75 ms in a 48 × 25.5 m box; the smaller boxes change the bow wave, badly so while turning, because of the open
 sides' damping band. 1.5 ms per frame is reached only by stepping at 30 Hz (the 55 × 31.5 m box: 2.45 ms per step,
-1.2 ms per frame on average), whose bow looks different. Waiting for the user's look check of the cut pictures and
-their go or no-go on the cost. Then P5 (spray, foam and bubbles) and the rest of P6 (rest, swell, frigate).
+1.2 ms per frame on average), whose bow looks different. The user chose (2026-12-14) the cuts with the 55 × 31.5 m
+box at 30 Hz for the next steps; they are now the defaults of `FluidBox.exe follow` (`--p4 1` gives P4's). Next: P5
+(spray, foam and bubbles), then the rest of P6 (rest, swell, frigate).
 
 ## 1. Why a volume, after the first attempt
 
@@ -436,3 +437,12 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
   Pictures to look at: [cuts](img/proto-p6-boat-10-cuts.png) against [P4](img/proto-p4-boat-10-open.png) (should
   look the same), [10/25/12](img/proto-p6-boat-10-box10.png), [10/25/12 at 30 Hz](img/proto-p6-boat-10-box10-30hz.png),
   [8/20/9](img/proto-p6-boat-10-box8.png) and [8/20/9 turning](img/proto-p6-boat-10-turn-box8.png) (spoiled).
+- 2026-12-14, **the user's choice after P6's cost cuts:** the next steps use the cuts (narrow band 3 m, 48-byte
+  particles, sort every 4 steps, 10 sweeps), the boat's box 10 m ahead, 25 m behind and 12 m to each side
+  (55 × 31.5 m), stepping at 30 Hz. They are now the defaults of `FluidBox.exe follow`: the raft keeps its P4 box,
+  the jetski keeps 60 Hz with four substeps, a 2 m band and sorting every 2 substeps (30 Hz is not tried for it);
+  `--p4 1` gives P4's defaults. Checked: the default boat run gives the same water as the 30 Hz row of the table
+  (same heights, same 306 829 living particles); its cost measured 2.65 ms per step this time against 2.45 ms
+  before (repeat runs spread by about 8 %), 1.3 ms per 60 Hz frame on average. Known costs of this choice, from the
+  table: the bow wave is choppier with bigger bursts of white dots and the stern trough shallower than at 60 Hz,
+  and the V wake's arms leave the box sooner.

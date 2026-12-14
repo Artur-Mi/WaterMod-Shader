@@ -29,8 +29,8 @@ view, the bow, a height map and a side slice; and prints the bow, side and stern
 Follow options: `--boat boat|raft|jetski`, `--speed M/S`, `--turn RAD/S` (turning starts after 3 s), `--floor
 solid|open` (default open), `--depth M` (6; jetski 4), `--seconds S` (12; jetski 6), `--dx M` (0.5; jetski 0.25), `--substeps N`
 (1; jetski 4), `--bow 1|0`, `--ahead M --behind M --side M` (the box around the hull), `--sponge CELLS`,
-`--spongerate 1/S` (4), `--hz N` (steps per second, 60), `--tag NAME` (added to the picture's name), `--trace 1`
-(the particle counters once a second). Four rows of pictures over the run; prints the heights at the end and their
+`--spongerate 1/S` (4), `--hz N` (steps per second; see the defaults below), `--tag NAME` (added to the picture's
+name), `--trace 1` (the particle counters once a second). Four rows of pictures over the run; prints the heights at the end and their
 mean over the last 4 s (one instant is noisy: a change of rounding alone moves a crest by tenths of a metre), the
 white-dot breakdown, the living particles, the packing and the calm level away from the hull (about −50 mm at rest:
 the surface measure takes the highest of a few jittered particles).
@@ -42,8 +42,9 @@ margin for particles drifting between sorts; 1 when N > 1), `--cull N` (the sort
 `--iters N` (SOR sweeps), `--air M` (air over the calm level, 4). Always on, same water up to rounding: the box move
 applied in the sort or grid to particles (`--fusemove 0`: a pass of its own, as P4), the hull's faces computed only
 when it moves in the box, and the pressure solved from packed per-cell coefficients on half the threads (`--packedp 0`:
-as P4; Jacobi needs it). The cuts the progress log settles on, for the boat: `--band 6 --pbytes 48 --opensort 4
---apron 1 --iters 10 --ahead 8 --behind 20 --side 9`.
+as P4; Jacobi needs it). `follow` defaults to the cuts the user chose after P6: a 3 m band (jetski 2 m), 48-byte
+particles, sorting every 4 steps (jetski 2) with a 1-cell apron, 10 sweeps, 30 Hz (jetski 60 Hz), and for the boat a
+box 10 m ahead, 25 m behind and 12 m to the sides; `--p4 1` gives P4's defaults, and any option given overrides.
 
 The still and hump box is 60 × 28 m with 4 m of water and 3 m of air (the boat-10 box of the plan). Pictures and assembly go to
 `out/` (ignored by git); each scene writes a side view of the middle slab, particles coloured by speed, at 0, 0.5, 1,

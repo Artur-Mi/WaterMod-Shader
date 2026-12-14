@@ -21,6 +21,9 @@ namespace FluidBox
             float speed = Program.F(o, "speed", 10);
             float turn = Program.F(o, "turn", 0);
             bool openFloor = !(o.TryGetValue("floor", out var fl) && fl == "solid");   // P4: the open floor is the default
+            // P6 (the user's choice, 2026-12-14): the cost cuts, the boat's 55 x 31.5 m box and 30 Hz steps are the
+            // defaults; --p4 1 gives P4's (full-depth 80-byte particles sorted every step, 20 sweeps, 60 Hz, P4 boxes).
+            bool p4 = Program.F(o, "p4", 0) > 0;
 
             Hull hull;
             float ahead, behind, side, dxDefault = 0.5f, seconds = 12, depthDefault = 6;
@@ -38,7 +41,8 @@ namespace FluidBox
                     break;
                 default:
                     hull = Hull.Blocky("boat", 20, 7.5f, 1.5f, bow);
-                    ahead = 15; behind = 35; side = 18;
+                    if (p4) { ahead = 15; behind = 35; side = 18; }
+                    else { ahead = 10; behind = 25; side = 12; }
                     break;
             }
             ahead = Program.F(o, "ahead", ahead);
@@ -47,6 +51,21 @@ namespace FluidBox
             seconds = Program.F(o, "seconds", seconds);
             float depth = Program.F(o, "depth", depthDefault), air = Program.F(o, "air", 4);
             if (!o.ContainsKey("dx")) o = new Dictionary<string, string>(o) { ["dx"] = dxDefault.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            if (!p4)
+            {
+                // The jetski (0.25 m cells, four substeps at 30 m/s) keeps 60 Hz and sorts every 2 substeps; its band is
+                // 2 m. Measured in P6 with the same heights as P4; 30 Hz is not tried for it.
+                bool jet = boat == "jetski";
+                float dxNow = Program.F(o, "dx", dxDefault);
+                var d = new Dictionary<string, string>
+                {
+                    ["band"] = ((int)Math.Round((jet ? 2f : 3f) / dxNow)).ToString(),
+                    ["pbytes"] = "48", ["opensort"] = jet ? "2" : "4", ["apron"] = "1", ["iters"] = "10",
+                    ["hz"] = jet ? "60" : "30",
+                };
+                o = new Dictionary<string, string>(o);
+                foreach (var kv in d) if (!o.ContainsKey(kv.Key)) o[kv.Key] = kv.Value;
+            }
             int substeps = (int)Program.F(o, "substeps", substepsDefault);
             float rate = Program.F(o, "hz", 60);   // P6: frames (steps of `substeps` substeps) per second
 
