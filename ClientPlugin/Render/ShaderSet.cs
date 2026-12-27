@@ -18,7 +18,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "DryRooms.hlsli" };
 
     private static readonly Regex IncludeRegex = new Regex(
         @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",
@@ -32,6 +32,13 @@ public static class ShaderSet
     /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6).
     /// </summary>
     public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 3));
+    /// <summary>
+    /// M8 step 4: the same permutations with DRY_ROOMS. Of their own (D16): a shader that can drop a pixel costs the GPU its
+    /// early depth test, and most frames have no dry room. Compiled when first needed, see <see cref="DryReady"/>.
+    /// </summary>
+    public static readonly MyPixelShaders.Id[] DryPixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 3));
+    private static readonly int[] dryState = new int[ShadowVariants * 3];      // 0 not asked for, 1 on its way, 2 ready, 3 failed
+    private static readonly object dryLock = new object();
     public const int ShadowVariants = 4;
     public const int VolumeSet = 2;
 
@@ -82,6 +89,52 @@ public static class ShaderSet
         }
     }
 
+    private static ShaderMacro[] MacrosOf(int variant, bool dry)
+    {
+        var macros = new List<ShaderMacro>(PixelMacros[variant % ShadowVariants]);
+        int set = variant / ShadowVariants;
+        if (set >= 1)
+            macros.Add(new ShaderMacro("WATER_REFRACTION", null));
+        if (set == VolumeSet)
+            macros.Add(new ShaderMacro("WATER_VOLUME", null));
+        if (dry)
+            macros.Add(new ShaderMacro("DRY_ROOMS", null));
+        return macros.ToArray();
+    }
+
+    /// <summary>
+    /// Render thread, no waiting: true once the DRY_ROOMS shader of this permutation is there. The first call starts its
+    /// compile on a thread of its own; until then the plain one draws.
+    /// </summary>
+    public static bool DryReady(int variant)
+    {
+        int state = System.Threading.Volatile.Read(ref dryState[variant]);
+        if (state != 0)
+            return state == 2;
+        dryState[variant] = 1;
+        new System.Threading.Thread(() =>
+        {
+            try
+            {
+                lock (dryLock)
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    DryPixelShaders[variant] = MyPixelShaders.Create(Path.Combine(StorageDirectory, "Shaders", "WaterPS.flat.hlsl"), MacrosOf(variant, true));
+                    if (DryPixelShaders[variant] == MyPixelShaders.Id.NULL)
+                        throw new InvalidOperationException("no shader came back");
+                    Log.Info($"Dry rooms: shader {variant} ready in {watch.ElapsedMilliseconds} ms");
+                }
+                System.Threading.Volatile.Write(ref dryState[variant], 2);
+            }
+            catch (Exception e)
+            {
+                System.Threading.Volatile.Write(ref dryState[variant], 3);
+                Log.Error(e, "Dry rooms: a shader did not compile; the sea shows inside watertight rooms");
+            }
+        }) { IsBackground = true, Name = "WaterModShader dry rooms" }.Start();
+        return false;
+    }
+
     private static bool attempted;
     private static bool ok;
 
@@ -111,16 +164,7 @@ public static class ShaderSet
         ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL;
         for (int i = 0; i < PixelShaders.Length; i++)
         {
-            var macros = PixelMacros[i % ShadowVariants];
-            int set = i / ShadowVariants;
-            if (set >= 1)
-            {
-                var extended = new List<ShaderMacro>(macros) { new ShaderMacro("WATER_REFRACTION", null) };
-                if (set == VolumeSet)
-                    extended.Add(new ShaderMacro("WATER_VOLUME", null));
-                macros = extended.ToArray();
-            }
-            PixelShaders[i] = MyPixelShaders.Create(psFlat, macros);
+            PixelShaders[i] = MyPixelShaders.Create(psFlat, MacrosOf(i, false));
             ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;
         }
 

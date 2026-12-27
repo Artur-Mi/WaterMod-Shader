@@ -123,10 +123,12 @@ Game 1.211.019, decompiled `VRage.Render11` and `Sandbox.Game`, read 2026-12-27.
 8. **The sea's mesh** has points 0.5 m apart near the camera (`OceanQuadtree`: 8 m patches of 16 quads), the
    simulation's cell size: a height patch can move the vertices directly.
 
-9. **Watertight rooms.** `MyCubeGrid.IsRoomAtPositionAirtight(cell)` (public) says whether a block cell is in an airtight
-   room, with doors, half-built blocks and holes taken into account; it is false when the grid has no gas system.
-   The Water Mod uses the same call for its sound, and its own billboards show inside hulls too. Inside a wall there
-   is no room: a wall cell counts as dry when a cell next to it is dry, so no water shows in the gap.
+9. **Watertight rooms.** `MyCubeGrid.IsRoomAtPositionAirtight(cell)` is not enough (*corrected in step 4*): the game works
+   rooms out only for grids with an air vent, and `GasSystem` exists only on the server, so a client of somebody else's
+   server gets false everywhere. The rule itself is public: `MyGridGasSystem.IsAirtightBlock(block, cell, side)`. The game
+   floods its grids on another thread with it (`GetCubeBlock` reads a concurrent dictionary); so does the plugin. The
+   Water Mod uses the game's rooms for its physics and sound: in a sealed room without an air vent it still lets the
+   player swim, in a room that looks dry.
 10. **Where the water is drawn.** `WaterSurfacePS` draws the surface; `UnderwaterVolumePS` takes one path from the near plane
    to the scene and decides per pixel from `DepthBelowSurfaceNearCamera` whether the camera is wet. The surface shader
    also measures the thickness of the water behind each pixel.
@@ -169,17 +171,21 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D11. It fails alone.** `HullWater` catches its own errors, logs once and switches only itself off.
 - **D12. No sea in view, no simulation.** When it resumes, the box's move since then is dropped, not applied.
 - **D13. Release becomes M9** ([m9-release.md](m9-release.md)).
-- **D14. Dry rooms are a second bit volume in the grid's frame**, one bit per block cell, beside D9's solid bits and built
-  by the same class for up to 4 grids that hold airtight rooms at or below the sea near the camera, static grids
-  included. Rooms change without the block count changing (a door), so it is read again every 0.5 s, spread over
-  ticks, and uploaded only when a bit changed.
-- **D15. Three places use it.** The surface pass drops a pixel whose point is in a dry cell. The underwater pass subtracts
-  the dry part of the view ray from the water path, by stepping through the cells the ray crosses, so a ray that
-  starts in a dry room and leaves through a window is wet from the glass on; a camera in a dry room is not under
-  water. The thickness behind the surface leaves the dry part out in the same way.
-- **D16. Dropping pixels gets its own shader permutation.** `discard` in a shader that writes depth makes the GPU give up
-  its early depth test for every sea pixel, so the plain shader stays as it is and the dry one is used only on frames
-  with a dry room near the camera.
+- **D14. Dry rooms are a second volume in the grid's frame** (`DryVolume`), for the 4 nearest grids that have watertight
+  rooms and reach below the sea, within 150 m, bases included. The plugin works the rooms out itself, by the game's rules
+  for walls, windows, shut doors and half-built blocks (fact 9), on another thread, one grid at a time. A door changes
+  nothing that could be counted, so each grid is read again every 0.5 s; only a changed volume goes to the GPU. Cells are
+  half a block: the border between dry and wet lies in the middle of a closed wall, and at the glass of a window.
+- **D15. Every way through the water leaves the dry part out.** The surface pass drops a pixel whose point is in a dry
+  cell. The underwater pass finds where the view leaves the room and starts the water there, so a window is wet from the
+  glass on. The thickness behind the surface, the glare of lights and their beams leave the dry part out too.
+- **D15b. The waterline shows on the window** (the user, 2026-12-27: "we need to clearly see below water and above water in
+  waterline"). Out of a dry room, above or below water is decided per pixel where the view leaves it, against the waves
+  there, and not at the camera: air above the line, water below it, and the thin dark line between. This holds with the
+  camera above the waterline too, when the sea shows through the window with no surface in between.
+- **D16. Dropping pixels gets its own shaders** (`DRY_ROOMS`). `discard` in a shader that writes depth makes the GPU give up
+  its early depth test for every sea pixel, so the plain shaders stay as they are and the dry ones are used only on frames
+  with a dry room near the camera. They compile on a thread of their own the first time one is needed.
 - **D17. In the simulation airtight cells count as solid** (D9), so no particle is ever inside.
 
 ### 5. Data, slots and files
@@ -191,7 +197,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | t8, t9 (same) | step 3: the swell over the box, the hull's volume | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
 | t5, t6 | from step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both) |
-| t7 | from step 4: the dry bits of up to 4 grids; their transforms go into b8 | surface, volume (pixel) |
+| b11, t7 (pixel) | step 4: up to 4 grids with dry rooms (272 bytes), and their cells | surface, volume |
 
 Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41 MB); 8 face arrays of 426 190 × 4 bytes
 (14 MB); cell arrays (8 MB); sort keys (2 MB); spray, foam and bubbles 262 144 × 32 bytes (8 MB). 74 MB in all.
@@ -383,3 +389,14 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     60 fps, single halves up to 7.2 ms. The kernels took 12 s to compile, the sea's shaders 63 s (first start with them).
   - Not covered: a big ship (whether reading its blocks holds up the game thread), small-grid ships, a ship moved by the
     game's physics and flown by a player. The user has not checked it yet.
+- 2026-12-27, the user on ships at rest: the plan stays, a ship at rest makes no water of its own.
+- 2026-12-27, **step 4 built**, not run in the game yet: `DryRooms`, on in all presets.
+  - **Checked without the game** (`python3 tools/fluid.py field`, part of `tests/run.py`): 12 grids of random walls and
+    windows against the plainest way to flood them, no cell wrong; rays against steps of 4 mm, 3 mm off at most; the GPU's
+    rays the same; in a steel room with a window the water starts at the glass. The 14 plain shaders compile to the same
+    bytes as before the step.
+  - In a dry room daylight still gets darker with depth, without the water's colour; its lamps shine as in air.
+  - Not covered: rooms made of two grids (a piston, a docked ship); the Water Mod's own bubbles and splashes inside a hull;
+    reflections on the sea. An open boat stays as it was.
+  - The scene `dryroom` looks at a window across the waterline, at a wall below it, from outside, and opens the door. It also
+    measures the cost.

@@ -46,6 +46,39 @@ AIM = """
 Look($place$, $eye$, $target$); yield return null; yield return null; yield return null;
 """
 
+# M8 step 4: 5 x 5 x 5 blocks of steel, hollow, its middle on the calm sea; ahead (+x) a window of 3 x 3 blocks, a door at -z. No air vent
+ROOM = """
+var grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(typeof(MyObjectBuilder_CubeGrid));
+grid.GridSizeEnum = MyCubeSize.Large; grid.IsStatic = true; grid.DisplayName = "WaterShader boat"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene;
+for (int x = 0; x < 5; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 5; z++)
+{
+    bool window = x == 4 && y % 4 != 0 && z % 4 != 0, door = x == 2 && y == 1 && z == 0;
+    if ((x % 4 == 0 || y % 4 == 0 || z % 4 == 0) && !window && !door) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, y, z));
+}
+grid.CubeBlocks.Add(Block("CubeBlock", "Window3x3Flat", 4, 1, 1));
+grid.CubeBlocks.Add(Block("Door", "", 2, 1, 0));
+grid.CubeBlocks.Add(Block("InteriorLight", "SmallLight", 1, 3, 2, Base6Directions.Direction.Down, Base6Directions.Direction.Forward));
+grid.CubeBlocks.Add(Block("BatteryBlock", "LargeBlockBatteryBlock", 1, 1, 3)); ((MyObjectBuilder_BatteryBlock)grid.CubeBlocks.Last()).CurrentStoredPower = 1;
+var place = Place($place$); grid.PositionAndOrientation = new MyPositionAndOrientation(At($place$, new Vector3D(-5, -5, -5)), place.Forward, place.Up);
+if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the room");
+for (int i = 0; i < 120; i++) yield return null;
+"""
+
+DOOR = """
+int n = 0; foreach (var d in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyDoor>()) { d.OpenDoor(); n++; }
+if (n != 1) throw new Exception(n + " doors in the test room"); for (int i = 0; i < 300; i++) yield return null;
+foreach (var d in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyDoor>()) Console.Write(d.Status);
+"""
+
+SET = """
+Configure($pairs$); yield return null; yield return null; yield return null;
+"""
+
+DRY = """
+Console.Write(string.Join("|", "rooms=" + ((Array)Static("Bridge.DryRooms", "Current")).Length, "camera_dry=" + Static("Render.DryWater", "CameraDry"), "dry_failed=" + ((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed")),
+  "blocks=" + (Boat == null ? 0 : Boat.BlocksCount)));
+"""
+
 WAIT = """
 for (int i = 0; i < $ticks$; i++) yield return null;
 """
@@ -165,6 +198,64 @@ def _hull_view(mcp, scene, folder):
     return faults, now
 
 
+def _wet(picture, top, bottom):
+    """Share of the pixels that the debug view Underwater says lie behind water, between two heights (0..1) of the picture's middle third."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("RGB")
+    w, h = image.size
+    pixels = list(image.crop((w // 3, int(top * h), 2 * w // 3, int(bottom * h))).getdata())
+    return round(sum(1 for r, g, b in pixels if max(r, g) > 70 and b < 0.6 * max(r, g)) / len(pixels), 3)
+
+
+def _dry_room(mcp, scene, folder):
+    """(faults, numbers): no water in the room, the waterline on its window, the sea back when the door opens."""
+    faults = []
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(DRY, timeout=20).split("|"))
+    for _ in range(25):                                      # two more shaders compile first
+        now = read()
+        if now["camera_dry"] == "True" or now["dry_failed"] == "True":
+            break
+        mcp.run(WAIT, timeout=60, ticks=120)
+    if now["camera_dry"] != "True":
+        return ["the room was not found, or its shaders are not there"], now
+    inside, wall, low = (-2.5, 0.3, 0), (-9, -1.7, 0), (-2, -1.7, 0)
+    window, out, outside, above = (6, 0.3, 0), (6, -1.7, 0), (17, -2.5, 5), (15, 5, 6)
+
+    def shot(name, eye, target, settings):
+        mcp.run(SET, timeout=20, pairs=settings)
+        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=40)
+        picture = mcp.picture()
+        (folder / f"{name}.jpg").write_bytes(picture)
+        return picture
+
+    marked, plain = "DebugView=Underwater;DryRooms=", "DebugView=None;DryRooms="
+    now["wall_off"] = _wet(shot("wall_marked_off", low, wall, marked + "false"), 0.1, 0.9)
+    now["wall"] = _wet(shot("wall_marked", low, wall, marked + "true"), 0.1, 0.9)
+    line = shot("window_marked", inside, window, marked + "true")
+    now["window_top"], now["window_low"] = _wet(line, 0.2, 0.35), _wet(line, 0.63, 0.73)
+    for name, eye, target in (("window", inside, window), ("window_low", low, out), ("wall", low, wall), ("outside", outside, (0, -1, 0)), ("above", above, (2, -1, 0))):
+        for on in ("true", "false"):
+            shot(name + ("" if on == "true" else "_off"), eye, target, plain + on)
+    for on in ("false", "true"):                             # what it costs, at the window
+        mcp.run(SET, timeout=20, pairs=plain + on)
+        mcp.run(AIM, timeout=20, place=scene.place, eye=low, target=out)
+        mcp.run(WAIT, timeout=60, ticks=660)
+        now["ms_dry" if on == "true" else "ms_off"] = _look(mcp)["ms"]
+    now["door"] = mcp.run(DOOR, timeout=60).strip()
+    now["wall_door_open"] = _wet(shot("wall_marked_door_open", low, wall, marked + "true"), 0.1, 0.9)
+    now["dry_failed"] = read()["dry_failed"]
+    if now["wall_off"] < 0.8: faults.append("without dry rooms the wall is not marked as under water: this scene proves nothing")
+    if now["wall"] > 0.01: faults.append(f"water between the camera and the wall of a dry room ({now['wall']:.0%} of the picture)")
+    if now["window_top"] > 0.01: faults.append(f"water above the waterline in the window ({now['window_top']:.0%})")
+    if now["window_low"] < 0.8: faults.append(f"no water below the waterline in the window ({now['window_low']:.0%})")
+    if now["door"] != "Open": faults.append(f"the door did not open ({now['door']})")
+    elif now["wall_door_open"] < 0.8: faults.append("the door is open and the room still dry")
+    if now["dry_failed"] == "True": faults.append("dry rooms switched themselves off")
+    return faults, now
+
+
 def run(mcp, scene, log):
     """(faults, numbers). Leaves tests/out/<scene>/."""
     folder = OUT / scene.name
@@ -176,6 +267,8 @@ def run(mcp, scene, log):
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
             mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view)
+        if scene.dry_room:
+            mcp.run(ROOM, timeout=60, place=scene.place)
         # the shaders compile when the sea is first drawn; the timer reports every 5 s
         for _ in range(12):
             mcp.run(WAIT, timeout=60, ticks=60)
@@ -209,6 +302,10 @@ def run(mcp, scene, log):
                     faults.append(f"switched {'on' if on else 'off'}, but it has {there['handled']} seas")
         if scene.hull_ms:
             wrong, numbers = _hull(mcp, scene.hull_ms)
+            faults += wrong
+            now.update(numbers)
+        if scene.dry_room:
+            wrong, numbers = _dry_room(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.hull_view:

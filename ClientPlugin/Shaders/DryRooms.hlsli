@@ -1,0 +1,84 @@
+// Watertight rooms of ships and bases (M8 step 4): which points near the camera are dry, and how much of a ray is.
+// Filled by Render/DryWater.cs from Bridge/DryVolume.cs, whose Along() is the same walk in C#; tools/fluidbox compares
+// the two. Only in the shaders compiled with DRY_ROOMS: the plain ones stay as they were.
+#ifndef DRY_ROOMS_HLSLI
+#define DRY_ROOMS_HLSLI
+
+#ifndef DRY_REG
+#define DRY_REG b11
+#define DRY_CELLS t7
+#endif
+#define DRY_STEPS 64            // DryVolume.MaxSteps
+
+cbuffer WaterDryRooms : register(DRY_REG)
+{
+    int4 DryHead;               // x grids, y 1 = the camera is in a dry room or right beside one
+    float4 DryRow[12];          // three per grid: metres from the camera (world axes) to its cells, dot(xyz, p) + w
+    int4 DrySize[4];            // xyz cells, w where the grid's cells start in DryCells
+};
+
+// Four cells each: 128 = dry, plus the distance in cells to the nearest cell of the other kind.
+StructuredBuffer<uint> DryCells : register(DRY_CELLS);
+
+uint DryCell(uint g, int3 c)
+{
+    uint i = c.x + DrySize[g].x * (c.y + DrySize[g].y * c.z);
+    return (DryCells[DrySize[g].w + (i >> 2)] >> ((i & 3) * 8)) & 255;
+}
+
+float3 DryPoint(uint g, float3 p)
+{
+    float4 q = float4(p, 1);
+    return float3(dot(DryRow[3 * g], q), dot(DryRow[3 * g + 1], q), dot(DryRow[3 * g + 2], q));
+}
+
+// Is this point (metres from the camera) in a dry room?
+bool DryAt(float3 p)
+{
+    [loop] for (uint g = 0; g < (uint)DryHead.x; g++)
+    {
+        int3 c = (int3)floor(DryPoint(g, p));
+        if (all(c >= 0) && all(c < DrySize[g].xyz) && DryCell(g, c) >= 128)
+            return true;
+    }
+    return false;
+}
+
+// Metres of dry room on the way o + t d (d of length 1), t from t0 to t1. lead: those before the first water.
+float DryAlong(float3 o, float3 d, float t0, float t1, out float lead)
+{
+    float total = 0;
+    lead = 0;
+    [loop] for (uint g = 0; g < (uint)DryHead.x; g++)
+    {
+        float3 q = DryPoint(g, o);
+        float3 v = DryPoint(g, o + d) - q;
+        v = float3(abs(v.x) < 1e-6 ? 1e-6 : v.x, abs(v.y) < 1e-6 ? 1e-6 : v.y, abs(v.z) < 1e-6 ? 1e-6 : v.z);
+        int3 n = DrySize[g].xyz;
+        float3 x = -q / v, y = (n - q) / v;
+        float3 near = min(x, y), far = max(x, y);
+        float a = max(t0, max(near.x, max(near.y, near.z)));
+        float b = min(t1, min(far.x, min(far.y, far.z)));
+        float least = 0.002 / length(v);
+        bool leading = a <= t0;
+        [loop] for (uint i = 0; i < DRY_STEPS && a < b; i++)
+        {
+            int3 c = clamp((int3)floor(q + v * (a + least)), 0, n - 1);
+            uint s = DryCell(g, c);
+            int reach = (int)(s & 127) - 1;     // all cells within it are of the same kind
+            float3 border = (float3(v > 0 ? c + reach + 1 : c - reach) - q) / v;
+            float next = min(max(min(border.x, min(border.y, border.z)), a + least), b);
+            if (s >= 128)
+                total += next - a;
+            else
+                leading = false;
+            if (leading)
+                lead = max(lead, next - t0);
+            a = next;
+        }
+    }
+    total = min(total, max(t1 - t0, 0));
+    return total;
+}
+
+#endif

@@ -13,6 +13,9 @@
 #include "WaterLights.hlsli"
 #define HULL_SAMPLER LinearSampler
 #include "HullField.hlsli"
+#ifdef DRY_ROOMS
+#include "DryRooms.hlsli"
+#endif
 
 #define DEBUG_NONE 0
 #define DEBUG_LIGHTING 1
@@ -320,6 +323,11 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float3 P = input.ViewPos;
     float dist = length(P);
     float3 V = -P / max(dist, 1e-4);
+#ifdef DRY_ROOMS
+    // M8 step 4: no sea inside a watertight room.
+    if (DryAt(P))
+        discard;
+#endif
     float3 up = normalize(input.Normal);
 
     uint debugView = (uint)DetailParams.z;
@@ -332,6 +340,16 @@ float4 WaterSurfacePS(WaterVertexOut input)
     bool above = UnderwaterParams.x > 0.5;
     [branch] if (abs(UnderwaterParams.x) < 0.5)
         above = DepthBelowSurfaceNearCamera(view_to_world(compute_screen_ray(input.Position.xy / frame_.Screen.resolution)) * CameraFrac.w) <= 0;
+#ifdef DRY_ROOMS
+    // Seen out of a dry room, the side is decided where the view leaves it, at the window: there the waterline shows.
+    [branch] if (DryHead.y > 0)
+    {
+        float leave;
+        DryAlong(0, -V, 0, dist, leave);
+        [branch] if (leave > 0)
+            above = DepthBelowSurfaceNearCamera(-V * leave) <= 0;
+    }
+#endif
     float depth = -world_to_view(P).z; // linear view depth, as compute_depth()
     [branch] if (debugView == DEBUG_HULL_WATER)
         return float4(HullWaterView(P), 1);
@@ -426,6 +444,13 @@ float4 WaterSurfacePS(WaterVertexOut input)
     }
     // Water along the refracted view path, from the surface to what is seen behind it.
     float pathBehind = min(sceneDepth >= 1e6 ? SKY_THICKNESS : length(behind - P), SKY_THICKNESS);
+#ifdef DRY_ROOMS
+    // The part inside a watertight room is no water (seen from above through a window or a hatch of glass).
+    float3 intoWater = normalize(behind - P + V * -1e-4);
+    float unusedLead;
+    bool behindDry = DryAt(behind - intoWater * 0.02);
+    pathBehind = max(pathBehind - DryAlong(P, intoWater, 0, pathBehind, unusedLead), 0);
+#endif
     // Calm the shallows: normals and specular settle where the water thins to nothing.
     calm = above ? saturate(pathBehind / (WaterParams.y * 2.5)) : 1;
 #endif
@@ -515,7 +540,11 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Caustics on the sunlit seabed, projected along the sun, faded with depth and distance.
         float caustic = 0;
         // Only where the seabed still shows through (light down and back up loses < 99 %).
+#ifdef DRY_ROOMS
+        [branch] if (!behindDry && WaterParams.w > 0 && !deep && path < 60 && minSigma * (path + vertical) < 4.6 && dist < 300 && sunUp > 0.05)
+#else
         [branch] if (WaterParams.w > 0 && !deep && path < 60 && minSigma * (path + vertical) < 4.6 && dist < 300 && sunUp > 0.05)
+#endif
         {
             float3 entry = bed + toSun * (vertical / max(sunUp, 0.2));
             caustic = CausticPattern(entry) * exp(-vertical / 5) * saturate(vertical / 0.3)
@@ -752,8 +781,29 @@ VolumeOut UnderwaterVolumePS(float4 position)
     uint debugView = (uint)DetailParams.z;
     float3 ray = view_to_world(compute_screen_ray(uv)); // camera-relative, per metre of view depth
     float s = DepthBelowSurfaceNearCamera(ray * CameraFrac.w);
+#ifdef DRY_ROOMS
+    // M8 step 4: out of a watertight room the water begins where the view leaves it, at the window's glass, if that point
+    // is under the sea there. So the waterline is a line on the window: air above it, water below.
+    float sNear = s;
+    float tNear = CameraFrac.w * length(ray);
+    float tHit = max(SceneViewDepth(MainDepth.Load(int3(pixel, 0))) * length(ray), tNear);
+    float3 dir = ray / length(ray);
+    float lead;
+    float dryPath = DryAlong(0, dir, tNear, min(tHit, SKY_THICKNESS), lead);
+    float tStart = tNear + lead;
+    if (lead > 0)
+        s = DepthBelowSurfaceNearCamera(dir * tStart);
+    // The view ends inside the room: no water on the way at all.
+    bool allDry = lead > 0 && tHit - tStart < 0.01;
+    // Next to a window's frame the way to the glass jumps from pixel to pixel: the line is never wider than on a clean pane.
+    float lineWidth = lead > 0 ? min(fwidth(s), 4 * tStart / (frame_.Screen.resolution.y * frame_.Environment.projection_matrix._22)) : fwidth(s);
+    float meniscus = allDry ? 0 : (1 - saturate(abs(s) / max(lineWidth * 1.2, 1e-6))) * UnderwaterParams.y;
+    if (allDry)
+        s = 1;
+#else
     // The meniscus: a thin dark line where the waterline crosses the near plane, about two pixels wide.
     float meniscus = (1 - saturate(abs(s) / max(fwidth(s) * 1.2, 1e-6))) * UnderwaterParams.y;
+#endif
     if (s <= 0)
     {
         o.Transmit = 1 - meniscus;
@@ -774,6 +824,10 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 q = ray * min(viewDepth, 1e5);
     float rayLen = length(ray);
     float path = max(sky ? SKY_THICKNESS : (viewDepth - CameraFrac.w) * rayLen, 0);
+#ifdef DRY_ROOMS
+    path = allDry ? 0 : max(path - dryPath, 0);
+    bool pointDry = !surface && !sky && DryAt(q - dir * 0.02);
+#endif
 
     float3 upC = -normalize(PlanetCenterRadius.xyz);
     float3 toSun = -frame_.Light.directionalLightVec;
@@ -781,6 +835,12 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // Depth below the surface at the camera and at the point (flat over the distances that stay visible).
     float zCam = s;
     float zPoint = max(zCam - dot(upC, q), 0);
+#ifdef DRY_ROOMS
+    zPoint = max(sNear + dot(upC, dir * tNear - q), 0);
+    float3 waterStart = dir * tStart;
+#else
+    float3 waterStart = ray * CameraFrac.w;
+#endif
 
     float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor;
     float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, upC, 1) * frame_.Light.ambientDiffuseFactor;
@@ -789,7 +849,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 transmit = exp(-extinction * path);
     float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
     // M7: light of the local lights scattered towards the camera along the view ray, from the near plane on.
-    float3 lightScatter = LocalLightsInScatter(ray * CameraFrac.w, ray / rayLen, path, position.xy);
+    float3 lightScatter = LocalLightsInScatter(waterStart, ray / rayLen, path, position.xy);
     inScatter += lightScatter;
 
     float3 viewTransmit = transmit;
@@ -799,9 +859,18 @@ VolumeOut UnderwaterVolumePS(float4 position)
     [branch] if (!surface && !sky)
     {
         // The scene was lit by the full sun and sky: take off what the water above it absorbs on the way down.
+#ifdef DRY_ROOMS
+        // In a dry room daylight only gets darker with depth: no water tints what stands in air.
+        transmit *= pointDry ? exp(-UnderwaterColor.w * zPoint).xxx : exp(-DaylightLoss() * zPoint);
+#else
         transmit *= exp(-DaylightLoss() * zPoint);
+#endif
         // Caustics on the sunlit seabed (M4 pattern), only where the seabed's own shadow lookup sees the sun.
         float minSigma = min(extinction.r, min(extinction.g, extinction.b));
+#ifdef DRY_ROOMS
+        if (pointDry)
+            minSigma = 1e6;     // no caustics in air
+#endif
         [branch] if (WaterParams.w > 0 && sunUp > 0.05 && path < 300 && minSigma * (path + zPoint) < 4.6)
         {
             float3 entry = q + toSun * (zPoint / max(sunUp, 0.2));
@@ -818,7 +887,12 @@ VolumeOut UnderwaterVolumePS(float4 position)
         {
             float3 local = WaterLocalLight.Load(int3(pixel, 0)).rgb;
             SurfaceInterface g = read_gbuffer(pixel);
+#ifdef DRY_ROOMS
+            // A room's lamps shine through its air.
+            float3 localTransmit = viewTransmit * (pointDry ? 1 : LocalLightLoss(q, g.N, position.xy, viewTransmit));
+#else
             float3 localTransmit = viewTransmit * LocalLightLoss(q, g.N, position.xy, viewTransmit);
+#endif
             float3 emissive = g.albedo * g.emissive * frame_.Post.BloomEmissiveness;
             localFix = local * (localTransmit - transmit) + emissive * (viewTransmit - transmit);
             localShown = local * localTransmit;
@@ -834,6 +908,14 @@ VolumeOut UnderwaterVolumePS(float4 position)
         // red: under water at the near plane; green: light left after the view path; blue: ray ends at the surface;
         // yellow tint: caustics; white line: meniscus.
         float t = dot(exp(-extinction * path), 1.0 / 3);
+#ifdef DRY_ROOMS
+        if (allDry)
+        {
+            o.InScatter = 0;    // the room as it is
+            o.Transmit = 1;
+            return o;
+        }
+#endif
         o.InScatter = float4(lerp(float3(0.6, t, surface ? 1 : 0) + caustic * float3(0.5, 0.5, 0), 1, meniscus), 0);
         o.Transmit = 0;
     }

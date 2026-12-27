@@ -22,6 +22,7 @@ class Scene:
     toggles: bool = False              # off, on, off, on while it is watched
     hull_ms: float = 0.0               # M8: runs the hull water probe; most ms for a step, the slower half a bit over half
     hull_view: bool = False            # M8 step 3: the simulated hull must lie on the real boat, at rest and turning
+    dry_room: bool = False             # M8 step 4: a watertight room with a window across the waterline, seen from inside and outside
     groups: tuple = field(default=())
 
 
@@ -37,5 +38,6 @@ SCENES = [
     Scene("toggle", "switched off and on again while it is watched", (0, 12, 0), (60, 0, 0), toggles=True, groups=("quick", "safety")),
     Scene("hullcost", "what the hull water simulation costs, nothing drawn (M8 step 1)", (0, 12, 0), (60, 0, 0), hull_ms=5.5, groups=("cost",)),
     Scene("hullshape", "the simulated hull on the real boat, turning and rolling (M8 step 3)", (-18, 45, 20), (0, 0, 20), boat=True, settings="DebugView=HullWater", hull_view=True, groups=("hull",)),
+    Scene("dryroom", "a watertight room half under water: its window, its door (M8 step 4)", (-2.5, 0.3, 0), (6, 0.3, 0), dry_room=True, groups=("hull", "underwater")),
 ]
 GROUPS = sorted({g for s in SCENES for g in s.groups})

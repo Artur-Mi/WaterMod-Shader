@@ -40,6 +40,7 @@ public class Plugin : IPlugin
             WaterModBridge.Init();
             WaterTakeover.Init();
             WaterModBridge.SessionUnloading += HullShape.Clear;
+            WaterModBridge.SessionUnloading += DryRooms.Clear;
             Log.Info($"Initialized (Enabled {Config.Current.Enabled}, DebugDraw {Config.Current.DebugDraw}, assets {AssetFolder ?? "none"})");
         }
         catch (Exception e)
@@ -52,6 +53,7 @@ public class Plugin : IPlugin
     {
         // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
         WaterModBridge.SessionUnloading -= HullShape.Clear;
+        WaterModBridge.SessionUnloading -= DryRooms.Clear;
         WaterTakeover.Dispose();
         WaterModBridge.Dispose();
         Instance = null;
@@ -68,6 +70,7 @@ public class Plugin : IPlugin
             WaterModBridge.Update();
             WaterTakeover.Update();
             HullShape.Update(Config.Current.Enabled && Config.Current.DebugView == WaterDebugView.HullWater);
+            DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
             WaveParityProbe.Update();

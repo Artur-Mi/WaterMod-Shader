@@ -80,9 +80,20 @@ public static class BeamTint
             Vector3 sea = WaterOptics.SeaColorLinear(water, config);
             Vector3 extinction = WaterOptics.Extinction(sea, config);
             double radius = WaterOptics.SurfaceRadius(water, middle);
-            Vector3 factor = WaterOptics.Transmit(extinction,
-                WaterOptics.UnderwaterLength(water.Center, radius, camera.Position, middle));
-            if ((middle - water.Center).LengthSquared() < radius * radius)
+            // M8: a beam inside a watertight room is in air, and the dry part of the way to it is no water.
+            double path = WaterOptics.UnderwaterLength(water.Center, radius, camera.Position, middle);
+            bool dry = false;
+            if (config.DryRooms)
+            {
+                var rooms = DryRooms.Current;
+                for (int i = 0; i < rooms.Length; i++)
+                {
+                    path -= rooms[i].Between(ref rooms[i].World, camera.Position, middle);
+                    dry |= rooms[i].Volume.IsDry((Vector3)Vector3D.TransformNormal(middle - rooms[i].World.Translation, MatrixD.Transpose(rooms[i].World)));
+                }
+            }
+            Vector3 factor = WaterOptics.Transmit(extinction, Math.Max(path, 0));
+            if (!dry && (middle - water.Center).LengthSquared() < radius * radius)
             {
                 // The beam is light scattered by the water: the glow's colour.
                 Vector3 hue = WaterOptics.InsideColor(sea, config) * extinction;

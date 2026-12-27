@@ -43,7 +43,7 @@ public static class GlareDimming
             return true;
         try
         {
-            double path = WaterOptics.UnderwaterLength(center, radius, camera, lightPos);
+            double path = WaterOptics.UnderwaterLength(center, radius, camera, lightPos) - DryWater.Between(camera, lightPos);
             if (path <= 0)
                 return true;
             Vector3 t = WaterOptics.Transmit(extinction, path);

@@ -77,16 +77,17 @@ namespace FluidBox
                     int eq = j[i].IndexOf('=');
                     macros.Add(eq < 0 ? new SharpDX.Direct3D.ShaderMacro(j[i], "") : new SharpDX.Direct3D.ShaderMacro(j[i].Substring(0, eq), j[i].Substring(eq + 1)));
                 }
-                string error = null;
+                string error = null, hash = "";
                 try
                 {
                     using (var r = SharpDX.D3DCompiler.ShaderBytecode.Compile(File.ReadAllText(Path.Combine(folder, j[0])), j[2], j[1],
                                SharpDX.D3DCompiler.ShaderFlags.None, SharpDX.D3DCompiler.EffectFlags.None, macros.ToArray(), null, j[0]))
                         if (r.HasErrors || r.Bytecode == null) error = r.Message;
+                        else using (var sha = System.Security.Cryptography.SHA256.Create()) hash = " " + BitConverter.ToString(sha.ComputeHash(r.Bytecode.Data), 0, 6).Replace("-", "");
                 }
                 catch (Exception e) { error = e.Message; }
                 if (error != null) Interlocked.Increment(ref failed);
-                lines[n] = $"{(error == null ? "OK  " : "FAIL")} {j[0]} {j[1]} [{(j.Length > 3 ? string.Join(" ", j, 3, j.Length - 3) : "-")}]" +
+                lines[n] = $"{(error == null ? "OK  " : "FAIL")} {j[0]} {j[1]} [{(j.Length > 3 ? string.Join(" ", j, 3, j.Length - 3) : "-")}]{hash}" +
                            (error == null ? "" : "\n  error: " + error.Trim().Replace("\n", "\n  "));
             });
             foreach (var l in lines) Console.WriteLine(l);

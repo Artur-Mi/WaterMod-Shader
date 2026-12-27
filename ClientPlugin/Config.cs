@@ -69,6 +69,7 @@ public class Config : INotifyPropertyChanged
     private float meshDetail = 4f;
     private bool gpuTiming = false;
     private bool useModUnderwaterFog = false;
+    private bool dryRooms = true;
     private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
     private float darkDepth = 250f;
@@ -203,6 +204,13 @@ public class Config : INotifyPropertyChanged
     {
         get => useModUnderwaterFog;
         set => SetField(ref useModUnderwaterFog, value);
+    }
+
+    [Checkbox(description: "No water inside watertight rooms of ships and bases: windows below the waterline look out into the sea from a dry room")]
+    public bool DryRooms
+    {
+        get => dryRooms;
+        set => SetField(ref dryRooms, value);
     }
 
     [Checkbox(description: "Use the colour below as the deep sea colour instead of the planet's colour from the Water Mod")]

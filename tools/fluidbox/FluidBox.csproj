@@ -23,7 +23,7 @@
 
   <ItemGroup>
     <!-- The plugin's own code for real hulls (M8 step 3): pure arithmetic, checked here -->
-    <Compile Include="..\..\ClientPlugin\Bridge\HullField.cs;..\..\ClientPlugin\Bridge\WaterSnapshot.cs;..\..\ClientPlugin\Render\HullBox.cs;..\..\ClientPlugin\Render\WaveNoiseMirror.cs" LinkBase="Plugin" />
+    <Compile Include="..\..\ClientPlugin\Bridge\HullField.cs;..\..\ClientPlugin\Bridge\DryVolume.cs;..\..\ClientPlugin\Bridge\WaterSnapshot.cs;..\..\ClientPlugin\Render\HullBox.cs;..\..\ClientPlugin\Render\WaveNoiseMirror.cs" LinkBase="Plugin" />
     <None Include="Shaders\**\*.hlsl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -320,7 +320,7 @@ public static class HullShape
     }
 
     /// <summary>The renderer's root object of the grid: the parent of all its armour, placed as the grid is.</summary>
-    private static uint RenderRoot(MyCubeGrid g)
+    internal static uint RenderRoot(MyCubeGrid g)
     {
         if (g.Render is MyRenderComponentCubeGrid render)
             foreach (var cell in render.RenderData.Cells)

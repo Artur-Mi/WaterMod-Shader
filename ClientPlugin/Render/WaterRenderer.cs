@@ -146,6 +146,7 @@ public static class WaterRenderer
     {
         failed = false;
         HullFluid.ResetForSession();
+        DryWater.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -155,12 +156,14 @@ public static class WaterRenderer
     {
         GlareDimming.Clear(); // set again by DrawInternal when a sea is handled this frame
         KeepShadowCascades = false; // set again by DrawInternal when patches are drawn
+        DryWater.Clear();
+        dryFrame = false;
         if (failed)
             return true;
         try
         {
             DrawInternal(rc);
-            return !(volumePending && volumeState.Side == -1);
+            return !(volumePending && volumeState.Side == -1 && !cameraDry); // a dry room's window may show the sky
         }
         catch (Exception e)
         {
@@ -257,7 +260,25 @@ public static class WaterRenderer
 
         // M7: arm the local-light copy for the next frame a little before the camera reaches the water, so the first
         // frame under water already has it.
-        bool nearWater = false;
+        // M8 step 4: watertight rooms near the camera. Both passes need their shaders of it, or the plain ones draw both.
+        int volumeSet = ShaderSet.Variant(true, settings.Preset) % ShaderSet.ShadowVariants + ShaderSet.VolumeSet * ShaderSet.ShadowVariants;
+        dryFrame = settings.DryRooms && DryWater.Prepare(cameraPos);
+        // From a dry room above the waterline the sea shows through windows below it, with no surface in between.
+        int dryPlanet = volumePlanet < 0 && DryWater.CameraDry && cameraStates[nearest].Height < 50 ? nearest : volumePlanet;
+        if (dryFrame)
+        {
+            // Asked for separately, so that both start to compile
+            bool surfaceReady = ShaderSet.DryReady(ShaderSet.Variant(settings.Refraction || dryPlanet >= 0, settings.Preset));
+            bool volumeReady = ShaderSet.DryReady(volumeSet);
+            dryFrame = surfaceReady && volumeReady;
+        }
+        if (dryFrame)
+            volumePlanet = dryPlanet;
+        else
+            DryWater.Clear();
+        cameraDry = DryWater.CameraDry;
+
+        bool nearWater = cameraDry;
         for (int i = 0; i < planets.Length; i++)
         {
             if (cameraStates[i].Height < Math.Max(2.0, 2 * cameraStates[i].Amplitude))
@@ -307,7 +328,7 @@ public static class WaterRenderer
                 volumeState = cameraStates[volumePlanet];
                 volumeCamera = cameraPos;
                 volumeViewProj = viewProj;
-                volumeVariant = ShaderSet.Variant(true, settings.Preset) % ShaderSet.ShadowVariants + ShaderSet.VolumeSet * ShaderSet.ShadowVariants;
+                volumeVariant = volumeSet;
             }
         }
         catch
@@ -320,6 +341,8 @@ public static class WaterRenderer
             if (begun)
             {
                 HullFluid.UnbindView(rc);
+                if (dryFrame)
+                    DryWater.Unbind(rc);
                 End(rc);
                 GpuTimer.End(rc);
                 if (!volumePending)
@@ -356,6 +379,11 @@ public static class WaterRenderer
     private static Vector3D volumeCamera;
     private static Matrix volumeViewProj;
     private static int volumeVariant;
+
+    // M8 step 4: this frame has watertight rooms, and the camera is in or beside one.
+    private static bool dryFrame, cameraDry;
+
+    private static MyPixelShaders.Id PixelShader(int variant) => (dryFrame ? ShaderSet.DryPixelShaders : ShaderSet.PixelShaders)[variant];
     private static IBlendState volumeBlend;
 
     /// <summary>
@@ -449,7 +477,9 @@ public static class WaterRenderer
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
-        rc.PixelShader.Set(ShaderSet.PixelShaders[volumeVariant]);
+        rc.PixelShader.Set(PixelShader(volumeVariant));
+        if (dryFrame)
+            DryWater.Bind(rc);
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
@@ -473,6 +503,8 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
         rc.PixelShader.SetSrv(MainDepthSlot, null);
+        if (dryFrame)
+            DryWater.Unbind(rc);
         UnbindCommon(rc);
     }
 
@@ -569,7 +601,9 @@ public static class WaterRenderer
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         rc.VertexShader.Set(ShaderSet.VertexShader);
-        rc.PixelShader.Set(ShaderSet.PixelShaders[variant]);
+        rc.PixelShader.Set(PixelShader(variant));
+        if (dryFrame)
+            DryWater.Bind(rc);
 
         BindLighting(rc, shadowVariant);
         if (refraction)

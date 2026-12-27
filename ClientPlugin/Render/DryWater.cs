@@ -1,0 +1,168 @@
+using System;
+using System.Runtime.InteropServices;
+using ClientPlugin.Bridge;
+using VRage.Render11.Common;
+using VRage.Render11.RenderContext;
+using VRage.Render11.Resources;
+using VRage.Render11.Scene;
+using VRage.Render.Scene;
+using VRageMath;
+using VRageRender;
+
+namespace ClientPlugin.Render;
+
+/// <summary>
+/// M8 step 4, render side: the watertight rooms near the camera (<see cref="DryRooms"/>) for the sea's shaders, as
+/// DryRooms.hlsli reads them. Each grid lies where the renderer draws it in this frame. Fails alone: an error switches it
+/// off for the session and the plain shaders draw the sea.
+/// </summary>
+public static class DryWater
+{
+    private const int Slot = 11, CellSlot = 7, MaxGrids = 4;
+    private static readonly int Size = Marshal.SizeOf(typeof(Constants));
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Constants
+    {
+        public Vector4I Head;
+        public Vector4 X0, Y0, Z0, X1, Y1, Z1, X2, Y2, Z2, X3, Y3, Z3;
+        public Vector4I Size0, Size1, Size2, Size3;
+    }
+
+    private static Constants c;
+    private static readonly DryVolume[] sent = new DryVolume[MaxGrids];
+    private static readonly int[] starts = new int[MaxGrids];
+    private static readonly DryGrid[] grids = new DryGrid[MaxGrids];
+    private static readonly MatrixD[] drawn = new MatrixD[MaxGrids];
+    private static int count, sentCount;
+    private static ISrvBuffer cells;
+    private static bool failed;
+
+    /// <summary>The camera is in a dry room or right beside one, in this frame.</summary>
+    public static bool CameraDry { get; private set; }
+
+    public static void ResetForSession() => failed = false;
+
+    public static void Clear()
+    {
+        count = 0;
+        CameraDry = false;
+    }
+
+    /// <summary>Once per frame, before the sea is drawn. False: no dry room near the camera.</summary>
+    public static bool Prepare(Vector3D camera)
+    {
+        Clear();
+        if (failed)
+            return false;
+        try
+        {
+            var list = DryRooms.Current;
+            if (list.Length == 0)
+                return false;
+            c = default;
+            int n = Math.Min(list.Length, MaxGrids);
+            for (int i = 0; i < n; i++)
+            {
+                grids[i] = list[i];
+                MatrixD m = list[i].World;
+                // The game thread may already be a tick further than what is on the screen
+                var actor = MyIDTracker<MyActor>.FindByID(list[i].RenderId);
+                if (actor != null && Vector3D.DistanceSquared(actor.LastWorldMatrix.Translation, m.Translation) < 50 * 50)
+                    m = actor.LastWorldMatrix;
+                drawn[i] = m;
+                var volume = list[i].Volume;
+                Vector3D eye = camera - m.Translation;
+                var local = new Vector3((float)Vector3D.Dot(eye, m.Right), (float)Vector3D.Dot(eye, m.Up), (float)Vector3D.Dot(eye, m.Backward));
+                CameraDry |= volume.IsNear(local);
+                Vector3 q = (local - volume.Origin) / volume.Cell;
+                var x = new Vector4((Vector3)m.Right / volume.Cell, q.X);
+                var y = new Vector4((Vector3)m.Up / volume.Cell, q.Y);
+                var z = new Vector4((Vector3)m.Backward / volume.Cell, q.Z);
+                switch (i)
+                {
+                    case 0: c.X0 = x; c.Y0 = y; c.Z0 = z; break;
+                    case 1: c.X1 = x; c.Y1 = y; c.Z1 = z; break;
+                    case 2: c.X2 = x; c.Y2 = y; c.Z2 = z; break;
+                    default: c.X3 = x; c.Y3 = y; c.Z3 = z; break;
+                }
+            }
+            Send(n);
+            c.Size0 = SizeOf(0, n);
+            c.Size1 = SizeOf(1, n);
+            c.Size2 = SizeOf(2, n);
+            c.Size3 = SizeOf(3, n);
+            c.Head = new Vector4I(n, CameraDry ? 1 : 0, 0, 0);
+            count = n;
+            return true;
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            Clear();
+            Log.Error(e, "Dry rooms failed; the sea shows inside them for this session");
+            return false;
+        }
+    }
+
+    private static Vector4I SizeOf(int i, int n) => i < n ? new Vector4I(grids[i].Volume.Size.X, grids[i].Volume.Size.Y, grids[i].Volume.Size.Z, starts[i]) : default;
+
+    /// <summary>All rooms' cells in one buffer, made anew only when a room has changed (a door, a hole) or a grid came near.</summary>
+    private static void Send(int n)
+    {
+        bool same = cells?.Buffer != null && !cells.Buffer.IsDisposed && n == sentCount;
+        for (int i = 0; same && i < n; i++)
+            same = sent[i] == grids[i].Volume;
+        if (same)
+            return;
+        foreach (int other in new[] { WaterRenderer.GlobalsSize, WaterRenderer.InstancesSize, WaterLights.CbSize, Marshal.SizeOf(typeof(HullConstants)) })
+            if (other == Size)
+                throw new InvalidOperationException($"a constant buffer of {Size} bytes is already in use");
+        int length = 0;
+        for (int i = 0; i < n; i++)
+        {
+            starts[i] = length;
+            length += (grids[i].Volume.Data.Length + 3) / 4;
+        }
+        var all = new uint[length];
+        for (int i = 0; i < n; i++)
+            Buffer.BlockCopy(grids[i].Volume.Data, 0, all, starts[i] * 4, grids[i].Volume.Data.Length);
+        var old = cells;
+        var pin = GCHandle.Alloc(all, GCHandleType.Pinned);
+        try
+        {
+            cells = MyManagers.Buffers.CreateSrv("WaterDryRooms", length, 4, pin.AddrOfPinnedObject(), SharpDX.Direct3D11.ResourceUsage.Immutable);
+        }
+        finally { pin.Free(); }
+        if (old?.Buffer != null && !old.Buffer.IsDisposed)
+            MyManagers.Buffers.Dispose(old);
+        for (int i = 0; i < MaxGrids; i++)
+            sent[i] = i < n ? grids[i].Volume : null;
+        sentCount = n;
+    }
+
+    public static void Bind(MyRenderContext rc)
+    {
+        IConstantBuffer cb = rc.GetObjectCB(Size);
+        var m = MyMapping.MapDiscard(rc, cb);
+        m.WriteAndPosition(ref c);
+        m.Unmap();
+        rc.DeviceContext.PixelShader.SetConstantBuffer(Slot, cb.Buffer);
+        rc.PixelShader.SetSrv(CellSlot, cells);
+    }
+
+    public static void Unbind(MyRenderContext rc)
+    {
+        rc.DeviceContext.PixelShader.SetConstantBuffer(Slot, null);
+        rc.PixelShader.SetSrv(CellSlot, null);
+    }
+
+    /// <summary>Dry metres between two points in this frame (light glare). Render thread.</summary>
+    public static double Between(Vector3D from, Vector3D to)
+    {
+        double sum = 0;
+        for (int i = 0; i < count; i++)
+            sum += grids[i].Between(ref drawn[i], from, to);
+        return sum;
+    }
+}
