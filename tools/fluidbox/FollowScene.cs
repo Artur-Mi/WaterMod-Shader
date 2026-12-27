@@ -51,6 +51,9 @@ namespace FluidBox
                     else { ahead = 10; behind = 25; side = 12; }
                     break;
             }
+            // --prow M: a pointed bow M metres long instead of the blunt one
+            float prow = Program.F(o, "prow", 0);
+            if (prow > 0) hull = Hull.Pointed(hull.Name, hull.Length, hull.Beam, hull.Draft, prow, boat == "frigate" ? 12 : boat == "jetski" ? 1.2f : 5);
             ahead = Program.F(o, "ahead", ahead);
             behind = Program.F(o, "behind", behind);
             side = Program.F(o, "side", side);
@@ -102,7 +105,7 @@ namespace FluidBox
             int bandBottom = s.BandCells > 0 ? Math.Max(0, (int)Math.Round(depth / s.Dx) - s.BandCells) : 0;
             var parts = Seed(s, depth, hull, bandBottom);
             var fluid = new Fluid(gpu, s, parts, hull);
-            string name = $"p4-{boat}{(bow ? "" : "-box")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
+            string name = $"p4-{boat}{(bow ? "" : "-box")}{(prow > 0 ? $"-prow{prow:0.#}" : "")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
                           $"-{(openFloor ? "openfloor" : "floor")}{depth:0.#}-dx{s.Dx:0.##}" +
                           (o.TryGetValue("tag", out var tag) ? "-" + tag : "");
             Console.WriteLine($"{name}: {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m ({boxX} x {depth + air} x {boxZ} m, " +

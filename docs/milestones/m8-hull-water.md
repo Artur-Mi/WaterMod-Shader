@@ -339,3 +339,17 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - A boat at rest on a swell: no foam and no waves of its own, the same as the reference.
   - The user sent two photos on the way, without words, taken here as references for the look: a motor yacht (low, dense
     white wash with a ragged edge) and a landing hovercraft (hardly any bow wave, much fine mist).
+- 2026-12-27, **the user on step 2's look: "the bow looks so chaotic"**, with photos of container ships: a clean wave off
+  each side of the stem, low lacy foam along the hull, no mist, calm water ahead. Causes tried one at a time, offline:
+  - **The hull's shape is most of it.** The test boat is a brick with a flat front 7.5 m wide. The same boat with a pointed
+    bow (`--prow 7.5`, a new hull part) gives a clean wave to each side at the same 10 m/s
+    ([picture](img/m8-look-calmer-bow.jpg): top, the brick before and now; middle, the pointed bow at two moments; bottom,
+    turning). So D9, the real hull with its slopes, matters for the look and not only for the fit.
+  - **The drawing's share, changed:** mist only from water faster than 7 m/s, full at 16; heights averaged over 0.2 s in
+    the ship's frame, where its bow wave stands still (`--steady`); no dents where a cell under the surface is empty for a
+    moment; lacier foam; foam and ball sizes follow the cell size.
+  - **How much calmer the brick is:** little. Change over time at the bow, in grey levels: reference 18.2, before 18.9,
+    now 17.6. A flat front at 10 m/s goes on churning.
+  - Raft, turning, and a boat at rest on a swell looked at again: no false waves or foam at rest.
+  - The cost stays: 0.16 + 0.28 + 0.27 ms per step and 0.18 ms per frame, 0.53 ms per frame in all for the boat.
+  - **Open:** the 80 m ship (1 m cells) has less foam than the photos, and in streaks.

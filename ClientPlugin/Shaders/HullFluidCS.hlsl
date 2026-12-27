@@ -198,7 +198,7 @@ cbuffer Hull : register(HULL_REG)
     float HullYawRate;  // rad/s
     int NumPrims;
     int3 HullPad;
-    float4 PrimA[MAX_PRIMS];   // xyz: centre in the hull frame (m); w: 0 box, 1 wedge
+    float4 PrimA[MAX_PRIMS];   // xyz: centre in the hull frame (m); w: 0 box, 1 wedge, 2 prow
     float4 PrimB[MAX_PRIMS];   // xyz: half size (m); w: its own speed up (m/s, P6 swell: used when HullPad.x is 1)
     float4 BoxMove;            // P4, K_TRANSFORM: x' = R x + t in cells; xy = (cos, sin) of R about y, zw = t (x, z)
 };
@@ -242,7 +242,8 @@ float HullSdf(float3 pm)
         float3 q = l - PrimA[i].xyz;
         float3 h = PrimB[i].xyz;
         float sd = SdBox(q, h);
-        if (PrimA[i].w > 0.5) sd = max(sd, dot(q, normalize(float3(h.y, -h.x, 0))));
+        if (PrimA[i].w > 1.5) sd = max(sd, (q.x * h.z + abs(q.z) * 2 * h.x - h.z * h.x) / length(float2(h.z, 2 * h.x)));   // seen from above, a point ahead
+        else if (PrimA[i].w > 0.5) sd = max(sd, dot(q, normalize(float3(h.y, -h.x, 0))));
         s = min(s, sd);
     }
     return s;

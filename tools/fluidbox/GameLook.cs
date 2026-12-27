@@ -14,11 +14,12 @@ namespace FluidBox
         readonly Gpu gpu;
         public readonly ComputeShader CsTop, CsSplat, CsPatch, CsSmooth, CsFill, CsSlope, CsList, CsListWater;
         public readonly GpuBuffer Top, High, List;
-        public readonly ShaderResourceView[] Srvs = new ShaderResourceView[3];      // two to smooth between; height and slopes
-        public readonly UnorderedAccessView[] Uavs = new UnorderedAccessView[3];
+        public readonly ShaderResourceView[] Srvs = new ShaderResourceView[4];      // two to smooth between; height and slopes, this step's (Now) and the last
+        public readonly UnorderedAccessView[] Uavs = new UnorderedAccessView[4];
+        public int Now = 2;
         public readonly UnorderedAccessView ArgsUav;
         public ShaderResourceView AccumSrv;
-        readonly Texture2D[] tex = new Texture2D[3];
+        readonly Texture2D[] tex = new Texture2D[4];
         readonly Buffer args;
         readonly VertexShader vs;
         readonly PixelShader ps;
@@ -39,8 +40,8 @@ namespace FluidBox
             vs = gpu.CompileVertex(f, "SPRAYQUADS"); ps = gpu.CompilePixel(f, "SPRAYQUADS");
             Top = gpu.Structured<int>(s.Nx * s.Nz);
             High = gpu.Structured<int>(8 * s.Nx * s.Nz);
-            List = gpu.StructuredStride(32, MaxQuads, null);
-            for (int i = 0; i < 3; i++)
+            List = gpu.StructuredStride(36, MaxQuads, null);
+            for (int i = 0; i < 4; i++)
             {
                 tex[i] = new Texture2D(gpu.Device, new Texture2DDescription
                 {
@@ -186,7 +187,7 @@ namespace FluidBox
 
         public void Dispose()
         {
-            for (int i = 0; i < 3; i++) { Srvs[i].Dispose(); Uavs[i].Dispose(); tex[i].Dispose(); }
+            for (int i = 0; i < 4; i++) { Srvs[i].Dispose(); Uavs[i].Dispose(); tex[i].Dispose(); }
             ArgsUav.Dispose(); args.Dispose(); add.Dispose(); both.Dispose(); spriteSrv.Dispose(); sprite.Dispose();
             AccumSrv?.Dispose(); accumRtv?.Dispose(); accum?.Dispose();
         }

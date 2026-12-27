@@ -13,6 +13,7 @@ namespace FluidBox
         {
             public float Cx, Cy, Cz, Hx, Hy, Hz;
             public bool Wedge;
+            public bool Prow;                // a box that runs to a point ahead, seen from above: a ship's stem
             public float Lift, LiftSpeed;   // P6: riding a swell, this slice's height over the flat sea against rest, and its speed
         }
 
@@ -38,7 +39,7 @@ namespace FluidBox
             Prims.Clear();
             foreach (var p in old)
             {
-                int n = p.Wedge ? 1 : Math.Max(1, (int)Math.Round(2 * p.Hx / length));
+                int n = p.Wedge || p.Prow ? 1 : Math.Max(1, (int)Math.Round(2 * p.Hx / length));
                 float h = p.Hx / n;
                 for (int i = 0; i < n; i++) { var q = p; q.Hx = h; q.Cx = p.Cx - p.Hx + h * (2 * i + 1); Prims.Add(q); }
             }
@@ -72,6 +73,17 @@ namespace FluidBox
             return h;
         }
 
+        /// <summary>The same size with a pointed bow, `point` metres long.</summary>
+        public static Hull Pointed(string name, float length, float beam, float draft, float point, float height = 5)
+        {
+            var h = new Hull { Name = name, Length = length, Beam = beam, Draft = draft };
+            float x0 = -length / 2, x1 = length / 2;
+            h.Add(x0, x1 - point, -draft, height - draft, -beam / 2, beam / 2);
+            h.Add(x1 - point, x1, -draft, height - draft, -beam / 2, beam / 2);
+            var p = h.Prims[1]; p.Prow = true; h.Prims[1] = p;
+            return h;
+        }
+
         public float Sdf(float px, float py, float pz)
         {
             if (Prims.Count == 0) return 1e9f;
@@ -90,6 +102,7 @@ namespace FluidBox
                     float nl = (float)Math.Sqrt(p.Hy * p.Hy + p.Hx * p.Hx);
                     sd = Math.Max(sd, (qx * p.Hy - qy * p.Hx) / nl);
                 }
+                if (p.Prow) sd = Math.Max(sd, (float)((qx * p.Hz + Math.Abs(qz) * 2 * p.Hx - p.Hz * p.Hx) / Math.Sqrt(p.Hz * p.Hz + 4 * p.Hx * p.Hx)));
                 s = Math.Min(s, sd);
             }
             return s;
@@ -109,7 +122,7 @@ namespace FluidBox
             {
                 var p = Prims[i];
                 int a = 12 + 4 * i, b = 12 + 4 * MaxPrims + 4 * i;
-                c[a] = p.Cx; c[a + 1] = p.Cy + (rigid ? 0 : p.Lift); c[a + 2] = p.Cz; c[a + 3] = p.Wedge ? 1 : 0;
+                c[a] = p.Cx; c[a + 1] = p.Cy + (rigid ? 0 : p.Lift); c[a + 2] = p.Cz; c[a + 3] = p.Prow ? 2 : p.Wedge ? 1 : 0;
                 c[b] = p.Hx; c[b + 1] = p.Hy; c[b + 2] = p.Hz; c[b + 3] = p.LiftSpeed;
             }
             int m = 12 + 8 * MaxPrims;

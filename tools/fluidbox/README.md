@@ -89,6 +89,7 @@ M8 step 2, the game's way of drawing: `--draw game` draws from a height patch, a
 (`GameLook.cs`), `--draw both` the same moments both ways, the reference first. `--spraydiv` draws the spray at a part of the
 picture's size: pictures are drawn at twice their size, so 2 gives the cost of half-size spray at 1080p and 4 its look.
 `--mesh` (m, 0.5), `--ball --thin --full` (how heights come from particles), `--patchbias` (m, 0.37; `--patchlevels 1` prints
-what it should be on calm water), `--quadgain`.
+what it should be on calm water), `--quadgain`, `--steady` (s, 0.2: heights averaged in the ship's frame), `--mistfrom --mistfull` (m/s), `--steepfoam`,
+`--dropgain`. `--prow M` gives any hull a pointed bow M metres long; views from ahead: `head`, `stem`, `fhead`, `fstem`.
 
 Compiled kernels are kept in `obj/cso`, by their source.

@@ -38,7 +38,8 @@ cbuffer LookCb : register(b0)
     float4 HullHeave;               // the hull on the swell: height, slope along world x and z; w: the water's highest point
     float3 HullVelBox; float SprayGain;
     float2 HullWorld; float MistGain; float EdgeFade;
-    float Thin; float Full; float SprayDiv; float GamePad;   // cells; particles; the spray is drawn at 1 / SprayDiv of the picture's size
+    float Thin; float Full; float SprayDiv; float Fresh;   // cells; particles; the spray is drawn at 1 / SprayDiv of the picture's size
+    float SteepFoam; float MistFrom; float MistFull; float DropGain;   // -; m/s; m/s; -
     float PatchBias; float BallR; float MeshStep; float QuadGain;   // m; m; m; -
 };
 
@@ -143,7 +144,8 @@ float HullSdf(float3 w)
     for (int i = 0; i < NumPrims; i++)
     {
         float3 q = l - PrimA[i].xyz, h = PrimB[i].xyz; float sd = SdBox(q, h);
-        if (PrimA[i].w > 0.5) sd = max(sd, dot(q, normalize(float3(h.y, -h.x, 0))));
+        if (PrimA[i].w > 1.5) sd = max(sd, (q.x * h.z + abs(q.z) * 2 * h.x - h.z * h.x) / length(float2(h.z, 2 * h.x)));
+        else if (PrimA[i].w > 0.5) sd = max(sd, dot(q, normalize(float3(h.y, -h.x, 0))));
         s = min(s, sd);
     }
     return s;
@@ -265,8 +267,17 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if ((int)id.x >= Pool) return;
     float4 p = asfloat(Particles[id.x].A);
     if (p.w == 0) return;
-    int top = Top[TIndex(clamp((int2)floor(p.xz), 0, N.xz - 1))];
-    if (top < 0 || p.y > top || p.y < top - 1.6) return;
+    int2 cc = clamp((int2)floor(p.xz), 0, N.xz - 1); int top = Top[TIndex(cc)];
+    if (top < 0) return;
+    // An empty cell under the surface ends a column too early and would leave a dent: go by the columns around it, one cell more at most
+    int near = top, higher = 0;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        int o = Top[TIndex(clamp(cc + int2(k == 0 ? 1 : k == 1 ? -1 : 0, k == 2 ? 1 : k == 3 ? -1 : 0), 0, N.xz - 1))];
+        if (o > top) higher++;
+    }
+    if (higher >= 2) near++;
+    if (p.y > near || p.y < top - 1.6) return;
     float2 t = p.xz * 2; int2 b = (int2)floor(t); float r = BallR / Dx * 2;
     for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++)
     {
@@ -321,12 +332,15 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 #if defined(K_PSLOPE)
 Texture2D<float4> In : register(t0);
-RWTexture2D<float4> Out : register(u0);           // height over the sea (m), its slope along the box's x and z
+Texture2D<float4> Before : register(t1);          // the last step's
+RWTexture2D<float4> Out : register(u0);           // height over the sea (m), its slope along the box's x and z, height with the calm sea's grain
+// The box goes with the ship, so its bow wave stands still in it: averaging over a moment keeps that and calms what boils
+float Steady(int2 c) { c = clamp(c, 0, PN - 1); return lerp(Before[c].w, In[c].x, Fresh); }
 float Over(int2 c)
 {
     c = clamp(c, 0, PN - 1);
     float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, BoxSize.x - b.x), min(b.y, BoxSize.y - b.y));
-    float h = In[c].x;
+    float h = Steady(c);
     return h * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
 }
 [numthreads(8, 8, 1)]
@@ -334,7 +348,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     int2 c = id.xy;
     if (any(c >= PN)) return;
-    Out[c] = float4(Over(c), (Over(c + int2(1, 0)) - Over(c - int2(1, 0))) / Dx, (Over(c + int2(0, 1)) - Over(c - int2(0, 1))) / Dx, 0);
+    Out[c] = float4(Over(c), (Over(c + int2(1, 0)) - Over(c - int2(1, 0))) / Dx, (Over(c + int2(0, 1)) - Over(c - int2(0, 1))) / Dx, Steady(c));
 }
 #endif
 
@@ -512,6 +526,9 @@ float FoamCover(float2 w, float amount, float footprint)
     float big = Cells((w + warp) * 1.5), small = Cells((w + warp) * 4.3 + 31), fine = NoiseG(w * 9).x * 0.5 + 0.5;
     float lace = (1 - smoothstep(0.0, 0.55, big)) * 0.55 + (1 - smoothstep(0.0, 0.5, small)) * 0.35 + fine * 0.10;
     float soft = 0.30 + saturate(footprint * 3) * 0.4;
+#if defined(GAME)
+    lace *= 0.80 + 0.35 * fine;
+#endif
     float thick = smoothstep(1 - amount * 1.35 - soft, 1 - amount * 1.35 + soft, lace), film = 0.30 * amount * (0.4 + 0.6 * fine);
     return saturate(amount * 1.25) * saturate(thick + film * (1 - thick));
 }
@@ -537,7 +554,7 @@ float3 WaterColour(float3 p, float3 v, float dist)
         float2 up = DirToWorld(pa.yz) / steep; at += up * min(steep * 0.9, 1.0);
         foam = max(foam, FoamAt(at));
         float2 crestFoam = max(foam, FoamAt(p.xz + up * 2));      // a steep face under a white crest is breaking
-        foam = max(foam, smoothstep(0.35, 1.0, steep) * smoothstep(0.03, 0.25, crestFoam.x) * float2(0.85, 0.6));
+        foam = max(foam, smoothstep(0.35, 1.0, steep) * smoothstep(0.03, 0.25, crestFoam.x) * float2(SteepFoam, 0.7));
     }
 #endif
     float2 rip = Ripples(p.xz, footprint, lost);
@@ -717,7 +734,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
-struct Drop { float3 Pos; float Strength; float3 Vel; float Size; };    // world, m; m/s against the hull
+struct Drop { float3 Pos; float Strength; float3 Vel; float Size; float Mist; };    // world, m; m/s against the hull
 
 #if defined(K_SPRAYLIST)
 RWStructuredBuffer<Drop> List : register(u0);
@@ -749,6 +766,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (p.y < (top < 0 ? Rest / Dx + 1 : top + 0.6)) return;
     b = p.xyz * Dx; v = asfloat(Particles[id.x].B.xyz); o.Strength = 1.0; o.Size = 0.26 + 0.14 * Rnd(id.x + 5);
 #endif
+    o.Mist = smoothstep(MistFrom, MistFull, length(v));        // only fast water is torn into mist
     float2 w = ToWorld(b.xz); float3 rel = v - HullVelBox; float2 rw = DirToWorld(rel.xz);
     o.Pos = float3(w.x, b.y - Rest + Swell(w), w.y); o.Vel = float3(rw.x, rel.y, rw.y);
     uint at; InterlockedAdd(Args[1], 1, at);
@@ -761,7 +779,7 @@ StructuredBuffer<Drop> List : register(t0);
 StructuredBuffer<float4> Picture : register(t1);
 Texture2D<float2> Sprite : register(t2);          // 4 x 4 pictures of drops; r: drops, g: mist
 SamplerState Linear : register(s0);
-struct V { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; nointerpolation float2 Seed : TEXCOORD1; float Z : TEXCOORD2; nointerpolation float A : TEXCOORD3; };
+struct V { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; nointerpolation float2 Seed : TEXCOORD1; float Z : TEXCOORD2; nointerpolation float2 A : TEXCOORD3; };
 V __vertex_shader(uint v : SV_VertexID, uint i : SV_InstanceID)
 {
     V o = (V)0; Drop q = List[i];
@@ -774,7 +792,7 @@ V __vertex_shader(uint v : SV_VertexID, uint i : SV_InstanceID)
     float3 d = p - Eye; float z = dot(d, Fwd), n = 0.1, f = 4000;
     o.Pos = q.Size > 0 ? float4(dot(d, Right) / TanHalf * H / W, dot(d, Up) / TanHalf, (z - n) * f / (f - n), z) : float4(2, 2, 2, 1);
     uint h = Hash(i * 31 + asuint(q.Size)); if (h & 16) c.y = -c.y; if (h & 32) c.x = -c.x;
-    o.Seed = float2(h & 3, (h >> 2) & 3); o.Uv = c * 0.5 + 0.5; o.Z = length(d); o.A = q.Strength * q.Size / longer;
+    o.Seed = float2(h & 3, (h >> 2) & 3); o.Uv = c * 0.5 + 0.5; o.Z = length(d); o.A = q.Strength * q.Size / longer * float2(DropGain, q.Mist);
     return o;
 }
 float __pixel_shader(V i) : SV_Target
@@ -782,7 +800,7 @@ float __pixel_shader(V i) : SV_Target
     int2 px = min((int2)(i.Pos.xy * SprayDiv), int2(W, H) - 1);
     float soft = saturate((Picture[px.x + W * px.y].w - i.Z) / 0.25 + 0.4);
     float2 t = Sprite.Sample(Linear, (i.Seed + 0.02 + 0.96 * i.Uv) / 4);
-    return (t.r * SprayGain * 1.6 + t.g * MistGain * 3.0) * QuadGain * i.A * soft;
+    return dot(t * float2(SprayGain * 1.6, MistGain * 3.0), i.A) * QuadGain * soft;
 }
 #endif
 

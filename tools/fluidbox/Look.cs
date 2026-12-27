@@ -35,7 +35,8 @@ namespace FluidBox
             public float Heave, SlopeX, SlopeZ, Top;
             public Vec3 HullVel; public float SprayGain;
             public float HullX, HullZ, MistGain, EdgeFade;
-            public float Thin, Full, SprayDiv, GamePad;
+            public float Thin, Full, SprayDiv, Fresh;
+            public float SteepFoam, MistFrom, MistFull, DropGain;
             public float PatchBias, BallR, MeshStep, QuadGain;
         }
 
@@ -57,6 +58,7 @@ namespace FluidBox
         bool started;
         double foamX, foamZ;
         readonly int smooths;
+        readonly float steady;                  // s: the heights are averaged over about this long, in the ship's frame
         readonly bool levels;                   // --patchlevels 1: print the patch's heights
         public readonly StageTimer Prepare, Draw;
         readonly GameLook quads;
@@ -74,15 +76,17 @@ namespace FluidBox
             {
                 Fx = s.Nx * fine, Fy = s.Ny * fine, Fz = s.Nz * fine, Pool = fluid.NumParticles, FH = s.Dx / fine, Dx = s.Dx, Rest = s.RestLevel,
                 BandY = fluid.BandBottom, Nx = s.Nx, Ny = s.Ny, Nz = s.Nz, NumDiffuse = s.WhitePool, SizeX = s.Nx * s.Dx, SizeZ = s.Nz * s.Dx,
-                W = 2 * w, H = 2 * h, FoamTexel = Texel, FoamN = FoamSize, FoamFade = Program.F(o, "trail", 7), FoamGain = Program.F(o, "foamgain", 0.32f),
+                W = 2 * w, H = 2 * h, FoamTexel = Texel, FoamN = FoamSize, FoamFade = Program.F(o, "trail", 7), FoamGain = Program.F(o, "foamgain", 0.32f) * (game ? 0.95f * (float)Math.Pow(s.Dx / 0.5f, 2) : 1),
                 Sun = new Vec3(Program.F(o, "sunx", -0.35f), Program.F(o, "suny", 0.55f), Program.F(o, "sunz", 0.75f)).Normalized, SeaScale = Program.F(o, "sea", Program.F(o, "swell", 1)),
                 R0 = Program.F(o, "r0", 0.5f) * s.Dx / 2, Isolated = Program.F(o, "isolated", 0.35f), CalmLow = Program.F(o, "calmlow", 0.02f), CalmHigh = Program.F(o, "calmhigh", 0.14f),
                 SprayGain = Program.F(o, "spraygain", 1) * share, MistGain = Program.F(o, "mist", 0.05f) * share, EdgeFade = Program.F(o, "edge", 5),
                 Thin = Program.F(o, "thin", 1.5f), Full = Program.F(o, "full", 8), SprayDiv = Program.F(o, "spraydiv", 1),
-                PatchBias = Program.F(o, "patchbias", 0.37f), BallR = Program.F(o, "ball", 0.45f), MeshStep = Program.F(o, "mesh", 0.5f), QuadGain = Program.F(o, "quadgain", 0.55f),
+                SteepFoam = Program.F(o, "steepfoam", 0.6f), MistFrom = Program.F(o, "mistfrom", 7), MistFull = Program.F(o, "mistfull", 16), DropGain = Program.F(o, "dropgain", 1),
+                PatchBias = Program.F(o, "patchbias", 0.74f * s.Dx), BallR = Program.F(o, "ball", 0.9f * s.Dx), MeshStep = Program.F(o, "mesh", 0.5f), QuadGain = Program.F(o, "quadgain", 0.55f),
             };
             k.Top = s.Ny * s.Dx - s.RestLevel + 0.2f;
             smooths = (int)Program.F(o, "smooth", 2);
+            steady = Program.F(o, "steady", 0.2f);
             levels = o.ContainsKey("patchlevels");
             sum = gpu.Structured<int>(4 * k.Fx * k.Fy * k.Fz);
             foamSum = gpu.Structured<int>(2 * FoamSize * FoamSize);
@@ -179,6 +183,7 @@ namespace FluidBox
             var ride = Ride(hullX, hullZ, yaw, fluid.Hull, time, k.SeaScale);
             k.Heave = (float)ride.heave;
             k.SlopeX = (float)(k.BoxCos * ride.ahead - k.BoxSin * ride.across); k.SlopeZ = (float)(k.BoxSin * ride.ahead + k.BoxCos * ride.across);
+            k.Fresh = started && steady > 0 ? 1 - (float)Math.Exp(-dt / steady) : 1;
             k.HullVel = new Vec3(fluid.Hull.Vx, 0, fluid.Hull.Vz);
             gpu.SetConstants(cb, ref k);
             gpu.Ctx.UpdateSubresource(fluid.Hull.Constants(rigid: true), hullCb);
@@ -197,7 +202,8 @@ namespace FluidBox
                 int px = G(2 * k.Nx, 8), pz = G(2 * k.Nz, 8), at = 0;
                 Run(q.CsPatch, px, pz, 1, new[] { q.High.Srv, q.Top.Srv }, q.Uavs[0]);
                 for (int i = 0; i < smooths + 4; i++) { Run(i < smooths ? q.CsSmooth : q.CsFill, px, pz, 1, new[] { q.Srvs[at] }, q.Uavs[1 - at]); at = 1 - at; }
-                Run(q.CsSlope, px, pz, 1, new[] { q.Srvs[at] }, q.Uavs[2]);
+                Run(q.CsSlope, px, pz, 1, new[] { q.Srvs[at], q.Srvs[q.Now] }, q.Uavs[5 - q.Now]);
+                q.Now = 5 - q.Now;
                 Prepare.Mark("height patch");
                 if (levels) Console.WriteLine($"  t={time:0.0} " + q.Levels(at));
                 q.ResetArgs();
@@ -237,7 +243,7 @@ namespace FluidBox
             Draw.Begin();
             if (game)
             {
-                March(quads.Srvs[2]);
+                March(quads.Srvs[quads.Now]);
                 quads.Draw(cb, linear, picture.Srv, (int)(k.W / k.SprayDiv), (int)(k.H / k.SprayDiv));
                 Draw.Mark("spray quads");
                 Run(csCompose, G(w, 8), G(h, 8), 1, new[] { picture.Srv, quads.AccumSrv }, output.Uav);
@@ -280,6 +286,10 @@ namespace FluidBox
             ["fbow"] = (new Vec3(66, 6, 30), new Vec3(36, 1.5f, 0), 50),
             ["fside"] = (new Vec3(28, 7, 40), new Vec3(32, 1.5f, 0), 50),
             ["fchase"] = (new Vec3(-4, 17, 30), new Vec3(36, 0, 4), 50),
+            ["head"] = (new Vec3(38, 14, 0), new Vec3(6, -1, 0), 40),
+            ["stem"] = (new Vec3(20, 8, 13), new Vec3(6, 0, 2), 46),
+            ["fhead"] = (new Vec3(110, 34, 0), new Vec3(30, -2, 0), 40),
+            ["fstem"] = (new Vec3(66, 22, 34), new Vec3(32, 1, 4), 46),
             ["wake"] = (new Vec3(-5, 5.5f, 1.5f), new Vec3(-32, -1.5f, 0), 62),
         };
 
