@@ -1,7 +1,7 @@
 # M8: Hull water
 
 Status (2026-12-27): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
-the sea) built, checked without the game only. The user has not confirmed any of them in game yet.
+the sea) played in game by the scene `bowwave`, dearer than its budget. The user has not confirmed any of them in game yet.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -20,7 +20,7 @@ against the 2.0 ms proposed: the middle row of the gate. The budget itself is st
 
 **Steps 3 and 4:** real ships' hulls, and dry rooms.
 
-**Step 5 is built:** with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
+**Step 5 is in the sea** (seen in the pictures of the scene `bowwave`; the user's word on the look is open): with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
 around it. The gate's trims are **not** in: the band is still 3 m deep and the box 55 × 31.5 m, as in the look the user
 accepted; whether they are needed is decided on the cost the scene `bowwave` reports. There is no foam and no spray yet.
 
@@ -485,3 +485,12 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - The sea's shaders are the same with it on or off; with nothing bound the patch reads as zero.
   Checked by `tools/fluid.py field`: a hill of water of a known shape, on four ships in any position, comes out of the sea's
   own lookup at the right height (within 4 mm) and slope (within 0.005), is 0 outside the box, and 0 with nothing bound.
+- 2026-12-27, **step 5 played in game** (scene `bowwave`, 1440 × 900, High, GTX 1050 Ti, native Linux; the boat at 10 m/s):
+  - The water climbs the bow and runs down along the side; no seam at the box's edge in any picture; nothing at rest; no
+    errors. The white on the hull is the sea's own shore foam, which follows the raised waterline. Off the hull the wash hardly
+    shows: the open sea is shaded so flat that its slopes do not read (see the surface in the known issues).
+  - **Cost:** 5.1 to 5.8 ms per step with the patch, against 4.5 to 4.9 for the simulation alone: 2.5 to 2.9 ms per frame at 60
+    fps, with 2.0 proposed. The game ran at 50 fps before the boat set off and at 41 to 43 with its waves. That is at the
+    line where the gate says stop and let the user choose; the trims (2 m band, smaller box) are not in.
+  - The scene itself failed twice, on the test: a script that could not reach the boat's driver, then a comparison that clouds and
+    swell drowned. Both rewritten; the second is not played yet.

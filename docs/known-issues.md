@@ -23,6 +23,9 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 
 ## Open TODOs
 
+- **The sea's surface itself needs work** (the user, 2026-12-27, after M8's hull water; not planned yet). In the pictures of the
+  scene `bowwave` the open water by day is flat and one-coloured: hardly a ripple, glint or reflection to be seen from 7 m
+  up. The user found the prototype's calm sea better looking: start from its ripples (`tools/fluidbox/Shaders/Look.hlsl`).
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full
   brightness and colour. Options: run the volume pass after particles (it would then also dim the mod's bubbles and god

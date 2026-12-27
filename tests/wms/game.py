@@ -49,7 +49,8 @@ MySession.Static.RegisterComponent(driver, MyUpdateOrder.BeforeSimulation, 0); A
 """
 
 ALONG = """
-dynamic driver = AppDomain.CurrentDomain.GetData("wms-driver"); driver.Eye = $eye$; driver.Target = $target$; for (int i = 0; i < 30; i++) yield return null;
+// Each script is an assembly of its own, so the Driver of an earlier one is another type here
+var driver = AppDomain.CurrentDomain.GetData("wms-driver"); driver.GetType().GetField("Eye").SetValue(driver, $eye$); driver.GetType().GetField("Target").SetValue(driver, $target$); for (int i = 0; i < 30; i++) yield return null;
 """
 
 WAVES = """
@@ -213,17 +214,23 @@ def _hull_view(mcp, scene, folder):
     return faults, now
 
 
-def _mean(pictures):
-    """The mean of several pictures, small and grey: the swell and the ripples even out, what goes along with the boat stays."""
+def _around_boat(a, b):
+    """Mean difference (0..255) of two pictures of the side view, only where the hull meets the water."""
     import io
     from PIL import Image
-    small = [list(Image.open(io.BytesIO(p)).convert("L").resize((160, 90)).getdata()) for p in pictures]
-    return [sum(x) / len(small) for x in zip(*small)]
+    cut = []
+    for p in (a, b):
+        image = Image.open(io.BytesIO(p)).convert("L")
+        w, h = image.size
+        cut.append(image.crop((int(0.25 * w), int(0.4 * h), int(0.62 * w), int(0.7 * h))).resize((160, 90)).tobytes())
+    return round(sum(abs(x - y) for x, y in zip(*cut)) / len(cut[0]), 2)
 
 
 def _bow_wave(mcp, scene, folder):
-    """(faults, numbers): nothing at rest; under way the sea around the boat differs from the plain one by more than it does from itself."""
+    """(faults, numbers): nothing at rest; under way the water at the hull changes at once when the waves are switched off, by more
+    than it does by itself in the same time. And the frame rate with and without, in the same view."""
     read = lambda: dict(x.split("=", 1) for x in mcp.run(WAVES, timeout=20).split("|"))
+    timed = lambda: dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
     faults, now = [], {"at_rest": read()["shown"]}
     if now["at_rest"] == "True":
         faults.append("a boat at rest makes waves")
@@ -235,24 +242,28 @@ def _bow_wave(mcp, scene, folder):
             break
     if state["shown"] != "True":
         return faults + ["the boat under way makes no waves"], {**now, **state}
-    mcp.run(WAIT, timeout=60, ticks=480)                     # the wave builds up, and a clean window of the timer
-    cost = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
-    now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"], sea_ms_with=cost["sea"])
-    views = (("side", scene.eye, scene.target), ("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)))
-    means = {}
-    for on in ("true", "false", "again"):
-        mcp.run(SET, timeout=20, pairs="HullWater=" + ("true" if on == "true" else "false"))
-        for name, eye, target in views if on != "again" else views[:1]:
-            mcp.run(ALONG, timeout=30, eye=eye, target=target)
-            shots = []
-            for i in range(4 if name == "side" else 1):
-                shots.append(mcp.picture())
-                mcp.run(WAIT, timeout=60, ticks=40)
-            (folder / f"{name}{'' if on == 'true' else '_' + ('off' if on == 'false' else on)}.jpg").write_bytes(shots[0])
-            if name == "side":
-                means[on] = _mean(shots)
-    apart = lambda a, b: round(sum(abs(x - y) for x, y in zip(means[a], means[b])) / len(means[a]), 2)
-    now["differs"], now["by_itself"] = apart("true", "false"), apart("false", "again")
+    views = (("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)), ("side", scene.eye, scene.target))
+    mcp.run(FPS, fps=1000)                                   # what the machine can do
+    try:
+        for on in (True, False):
+            for name, eye, target in views:
+                mcp.run(ALONG, timeout=30, eye=eye, target=target)
+                (folder / f"{name}{'' if on else '_off'}.jpg").write_bytes(mcp.picture())
+            mcp.run(WAIT, timeout=90, ticks=700)             # at the side: a clean window of the timer
+            cost = timed()
+            now["fps_with" if on else "fps_without"] = cost["fps"]
+            if on:
+                now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"])
+                shots = [mcp.picture()]
+                mcp.run(SET, timeout=20, pairs="HullWater=false")
+                for _ in range(2):
+                    shots.append(mcp.picture())
+                    mcp.run(SET, timeout=20, pairs="HullWater=false")     # the same time between all three
+    finally:
+        mcp.run(FPS, fps=60)
+    for name, shot in zip(("switch_on", "switch_off", "switch_off2"), shots):
+        (folder / f"{name}.jpg").write_bytes(shot)
+    now["differs"], now["by_itself"] = _around_boat(shots[0], shots[1]), _around_boat(shots[1], shots[2])
     now["hull_failed"] = read()["hull_failed"]
     if now["hull_failed"] == "True":
         faults.append("the hull water switched itself off")
