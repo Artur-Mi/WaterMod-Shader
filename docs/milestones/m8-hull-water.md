@@ -3,10 +3,11 @@
 Status: planned 2026-12-27.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
-a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea.
+a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
+sea surface and no underwater view inside them.
 
-**Done when:** The user says a moving boat looks right in game, the cost is within the budget of section 2, and with
-`HullWater` off the sea looks exactly as in M7.
+**Done when:** The user says a moving boat looks right in game, the cost is within the budget of section 2, a watertight
+room under the waterline shows no water, and with `HullWater` and `DryRooms` off the sea looks exactly as in M7.
 
 ## Where it stands
 
@@ -17,14 +18,18 @@ nothing after it starts before its numbers are judged against section 2.
 ## Work plan
 
 Planned 2026-12-27. Two gates come first: **cost** (step 1) and **look with the game's way of drawing** (step 2). Both can
-stop the milestone or change what follows, so steps 1 and 2 are written out in full and steps 3 to 7 are fixed only in
-what they build, where, and how they are checked. Write those out in this file once both gates have passed.
+stop the milestone or change what follows, so steps 1 and 2 are written out in full and steps 3 to 8 are fixed only in
+what they build, where, and how they are checked. Write those out in this file once both gates have passed. Dry rooms (steps 3 and 4) do not depend on the simulation: they
+are built even if a gate stops the rest.
 
 ### 1. What the player sees when M8 is done
 
 - A boat under way: a bow wave that climbs the hull, wash along the sides, a trough and white water behind the stern,
   spray thrown at the bow, and a foam trail that stays on the sea after the ship has passed.
 - A ship at rest, or riding the swell, makes nothing.
+- **Watertight rooms are dry** (the user, 2026-12-27): standing in a closed room below the waterline, of a ship or of a
+  base, there is no sea surface through the room and no underwater haze in it. Through a window the water starts at
+  the glass. Open the door to the sea, or break the hull, and the room is wet again.
 - One hull at a time has it: the one that matters most near the camera (D7).
 - With `HullWater` off, and on Low and Medium, the sea looks exactly as in M7.
 
@@ -76,7 +81,7 @@ An RTX 3060 is about 3 times faster ([performance.md](../performance.md)): about
 | Measured in game | What happens |
 |---|---|
 | Step ≤ 4.0 ms and slower half ≤ 2.5 ms | Go on to step 2 |
-| Step 4.0–5.5 ms | Go on with the 2 m band; the smaller box and better open sides become a step of their own before step 4 |
+| Step 4.0–5.5 ms | Go on with the 2 m band; the smaller box and better open sides become a step of their own before step 5 |
 | Step > 5.5 ms, or the frame grows by more than 1.5 × the timer's own number | Stop. The user chooses: Ultra only, a coarser look, or drop it |
 
 Halves out of balance are not a stop: move `SweepsInFirstHalf`.
@@ -109,6 +114,14 @@ Game 1.211.019, decompiled `VRage.Render11` and `Sandbox.Game`, read 2026-12-27.
 8. **The sea's mesh** has points 0.5 m apart near the camera (`OceanQuadtree`: 8 m patches of 16 quads), the
    simulation's cell size: a height patch can move the vertices directly.
 
+9. **Watertight rooms.** `MyCubeGrid.IsRoomAtPositionAirtight(cell)` (public) says whether a block cell is in an airtight
+   room, with doors, half-built blocks and holes taken into account; it is false when the grid has no gas system.
+   The Water Mod uses the same call for its sound, and its own billboards show inside hulls too. Inside a wall there
+   is no room: a wall cell counts as dry when a cell next to it is dry, so no water shows in the gap.
+10. **Where the water is drawn.** `WaterSurfacePS` draws the surface; `UnderwaterVolumePS` takes one path from the near plane
+   to the scene and decides per pixel from `DepthBelowSurfaceNearCamera` whether the camera is wet. The surface shader
+   also measures the thickness of the water behind each pixel.
+
 Compile-checked on 2026-12-27 in a throwaway copy outside the repository: the runner of step 1 (facts 1, 2 and 5)
 against the publicized assemblies. The new `K_FILL` kernel was run in a copy of the prototype: the same 318 806 living
 particles as the start from the CPU, heights within 0.02–0.16 m (one run each; 0.1 m is the known noise).
@@ -120,8 +133,8 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   compiles that file. A copy would drift, and the prototype's tests (still water, the scenes) keep guarding what the game
   runs.
 - **D3. A step is cut into two halves, one per frame.** The first ends after 4 of the 10 pressure sweeps: by the offline
-  stage times both halves are then about 2.1 ms. At most one half per frame above 30 frames per second and one whole step
-  below: a slow machine gets slow water, never a pile of steps.
+  stage times both halves are then about 2.1 ms. At 60 frames per second and more a frame runs one half at most; below that
+  some frames run both, and never more: under 30 frames per second the water goes slower instead of piling up steps.
 - **D4. No readback.** Nothing goes from the GPU to the CPU except the timer's queries.
 - **D5. It is drawn as part of the sea, not as an object of its own.** Per step a small kernel turns the particles into a
   height and slope patch over the box; `WaterVS` adds the height to the swell and `WaterPS` the slope to the normal, both
@@ -144,6 +157,18 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D11. It fails alone.** `HullWater` catches its own errors, logs once and switches only itself off.
 - **D12. No sea in view, no simulation.** When it resumes, the box's move since then is dropped, not applied.
 - **D13. Release becomes M9** ([m9-release.md](m9-release.md)).
+- **D14. Dry rooms are a second bit volume in the grid's frame**, one bit per block cell, beside D9's solid bits and built
+  by the same class for up to 4 grids that hold airtight rooms at or below the sea near the camera, static grids
+  included. Rooms change without the block count changing (a door), so it is read again every 0.5 s, spread over
+  ticks, and uploaded only when a bit changed.
+- **D15. Three places use it.** The surface pass drops a pixel whose point is in a dry cell. The underwater pass subtracts
+  the dry part of the view ray from the water path, by stepping through the cells the ray crosses, so a ray that
+  starts in a dry room and leaves through a window is wet from the glass on; a camera in a dry room is not under
+  water. The thickness behind the surface leaves the dry part out in the same way.
+- **D16. Dropping pixels gets its own shader permutation.** `discard` in a shader that writes depth makes the GPU give up
+  its early depth test for every sea pixel, so the plain shader stays as it is and the dry one is used only on frames
+  with a dry room near the camera.
+- **D17. In the simulation airtight cells count as solid** (D9), so no particle is ever inside.
 
 ### 5. Data, slots and files
 
@@ -152,7 +177,8 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | b11 (compute) | the simulation's constants, 224 bytes | hull water |
 | b12 (compute) | the hull and the box's move, 576 bytes | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
-| t5, t6 | from step 4: height and slope patch; from step 5: foam map | surface (vertex: t5, pixel: both) |
+| t5, t6 | from step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both) |
+| t7 | from step 4: the dry bits of up to 4 grids; their transforms go into b8 | surface, volume (pixel) |
 
 Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41 MB); 8 face arrays of 426 190 × 4 bytes
 (14 MB); cell arrays (8 MB); sort keys (2 MB); spray, foam and bubbles 262 144 × 32 bytes (8 MB). 74 MB in all.
@@ -160,7 +186,7 @@ Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41
 Files:
 
 - Moved: `tools/fluidbox/Shaders/Fluid.hlsl` to `ClientPlugin/Shaders/HullFluidCS.hlsl`.
-- New: `ClientPlugin/Render/HullFluid.cs` (step 1); `ClientPlugin/Bridge/HullShape.cs` (step 3); `HullSpray` shaders (step 6).
+- New: `ClientPlugin/Render/HullFluid.cs` (step 1); `ClientPlugin/Bridge/HullShape.cs` (steps 3 and 4); `HullSpray` shaders (step 7).
 - Changed: `ShaderSet.cs`, `WaterRenderer.cs`, `GpuTimer.cs`, `Config.cs`, `tools/compile_shaders.py`, `tools/fluidbox/Gpu.cs`,
   `tests/wms/scenes.py`; later `WaterVS.hlsl`, `WaterPS.hlsl`, `WaterCommon.hlsli`, `WaterQualitySettings.cs`.
 
@@ -168,8 +194,9 @@ Files:
 
 | Setting | Control | Default | Low / Medium / High / Ultra | Description in the dialog |
 |---|---|---|---|---|
-| `HullWaterProbe` (step 1, removed in step 7) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
-| `HullWater` (step 4) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
+| `HullWaterProbe` (step 1, removed in step 8) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
+| `DryRooms` (step 4) | checkbox | on | on on all | "No water inside watertight rooms of ships and bases." |
+| `HullWater` (step 5) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
 
 ### 7. Steps
 
@@ -201,14 +228,18 @@ then measured before going on.
 **Step 3: hulls from grids (nothing visible but a debug view).** `HullShape` (D9), the choice of hull (D7), the box (D8) and
 the swell (D10). Check: a debug view shows the simulated hull lying exactly on the real one, while turning too.
 
-**Step 4: the patch in the sea.** `HullWater`, t5 in `WaterVS` and `WaterPS`. Check: the bow wave sits on the hull; no seam
+**Step 4: dry rooms.** `DryRooms` (D14 to D16), with its cost measured by a `CostSweep` entry. Check: a closed room below the
+waterline of a floating ship and of a base on the seabed, with a window: no surface and no haze inside, water outside
+the glass; the door opened and closed; the camera at the waterline; off is exactly M7.
+
+**Step 5: the patch in the sea.** `HullWater`, t5 in `WaterVS` and `WaterPS`. Check: the bow wave sits on the hull; no seam
 at the box's edge; off is exactly M7.
 
-**Step 5: the foam map.** Check: the trail stays on the sea behind the ship and fades.
+**Step 6: the foam map.** Check: the trail stays on the sea behind the ship and fades.
 
-**Step 6: spray.** Check: spray at the bow, by day and in a ship's lights at night.
+**Step 7: spray.** Check: spray at the bow, by day and in a ship's lights at night.
 
-**Step 7: presets, cost and clean-up.** The preset values, `CostSweep` entries, the mod's wake sprites hidden on the hull that
+**Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the mod's wake sprites hidden on the hull that
 has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a boat scene for the tests, the docs.
 
 ### 8. Rules for the implementation
@@ -227,9 +258,11 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
 | Probe on, open sea | Numbers inside the gate, no errors, the picture unchanged |
 | A boat at rest on a swell | No waves, no foam |
 | A boat at 5, 10 and 13 m/s, straight and turning | As the prototype's pictures, as far as D5 allows |
+| Inside a watertight room below the waterline | No surface, no haze; water outside the window |
+| Its door opened to the sea, then closed | Wet, then dry again within a second |
 | Camera away from the sea and back | The water resumes without a jump |
 | Screen mode changed (device reset) | The water starts again, no errors |
-| `HullWater` off | Exactly M7 |
+| `HullWater` and `DryRooms` off | Exactly M7 |
 
 ### 10. Known limitations after M8
 
@@ -237,8 +270,11 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
 - Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
 - Waves end at the box's edge; only foam goes on.
 - On long hulls, the bow only.
+- An open boat is not airtight: the sea still shows inside its hull below the waterline, as before.
+- The mod's own effects (its bubbles, its fog when `UseModUnderwaterFog` is on) are not cut out of dry rooms.
 
 ## Progress log
 
 - 2026-12-27, **planned.** Cost variants measured offline (section 2); the runner and `K_FILL` checked as section 3 says.
   Nothing has run in the game.
+- 2026-12-27, **dry rooms added** at the user's request (section 1, D14 to D17, step 4).
