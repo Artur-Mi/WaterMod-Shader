@@ -1009,6 +1009,32 @@ VolumeOut __pixel_shader(float4 position : SV_Position)
 {
     return UnderwaterVolumePS(position);
 }
+#elif defined(WATER_SPRAY)
+// M8 step 7: the spray over the finished picture (HullSprayPS.hlsl added it up at half size). Drops scatter the light every way,
+// most of it on, so spray against the sun glows. Blended as colour times cover.
+Texture2D<float2> SpraySum : register(t8);
+
+float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
+{
+    float w, h;
+    SpraySum.GetDimensions(w, h);
+    float2 sum = SpraySum.SampleLevel(LinearSampler, position.xy * 0.5 / float2(w, h), 0);
+    [branch] if (sum.x < 0.002)
+        return 0;
+    float cover = 1 - exp(-sum.x), depth = sum.y / sum.x;
+    float3 ray = view_to_world(compute_screen_ray(position.xy / frame_.Screen.resolution)), P = ray * depth;
+    float3 up = -normalize(PlanetCenterRadius.xyz), V = -normalize(P), toSun = -frame_.Light.directionalLightVec;
+    float farFactor = GetAmbientFarFactor(depth);
+    float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * SunShadow(P, (uint2)position.xy) / M_PI;
+    float3 sky = AmbientDiffuse(1, up, farFactor) * frame_.Light.ambientDiffuseFactor;
+    SurfaceInterface s = (SurfaceInterface)0;
+    s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;
+    float3 lamps;
+    LocalLightsSurfaceAndFoam(s, V, position.xy, lamps);
+    float day = saturate(dot(toSun, up) * 8 + 0.2);
+    float3 c = 0.85 * (sun * day * (0.6 + 0.6 * pow(saturate(dot(-V, toSun)), 4)) + sky + lamps);
+    return float4(Fog(c, depth) * cover, cover);
+}
 #else
 float4 __pixel_shader(WaterVertexOut input) : SV_Target0
 {

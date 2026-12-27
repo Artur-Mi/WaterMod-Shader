@@ -22,7 +22,7 @@ against the 2.0 ms proposed: the middle row of the gate. The budget itself is st
 
 **Step 5 is in the sea** (seen in the pictures of the scene `bowwave`; the user's word on the look is open): with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
 around it. The gate's trims are **not** in: the band is still 3 m deep and the box 55 × 31.5 m, as in the look the user
-accepted; whether they are needed is decided on the cost the scene `bowwave` reports. The foam trail (step 6) is built too and not played in the game yet.
+accepted; whether they are needed is decided on the cost the scene `bowwave` reports. The foam trail (step 6) is built too and not played in the game yet; nor is the spray (step 7).
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -223,6 +223,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | b12 (compute; vertex and pixel while a ship makes waves or in the debug view) | the hull, its box and the foam map's place, 336 bytes | hull water |
 | t8, t9 (same) | step 3: the swell over the box, the hull's volume | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
+| t0 (vertex), t8, t22 (pixel) | step 7: the list of drops; their pictures, then the half-size sum; the scene's depth | spray |
 | t5, t6 | step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both), volume (t5) |
 | b11, t7 (pixel) | step 4: up to 4 grids with dry rooms (272 bytes), and their cells | surface, volume |
 
@@ -502,3 +503,11 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   another side, the old trail is dropped at once: known, left so.
   Checked by `tools/fluid.py field`: foam at one spot of the sea, with the ship sailing on in a bend, stays within 4 cm of its place
   over 40 m, its pattern does not slide, and it fades at the right rate, on four ships anywhere on the planet.
+- 2026-12-27, **step 7, the spray, built**, not run in the game. After each step two kernels list what flies: the living drops, and
+  the water itself where it is over a gap, which a height patch cannot show; at most 16 384. Each is a quad drawn out along its
+  way, with the prototype's pictures, added up at half the picture's size and hidden softly behind what is nearer; one more pass
+  lights the sum by sun with its shadows, sky and lamps, and lays it over the picture after the atmosphere and the planet's clouds.
+  Not drawn while the camera is under water. An error switches off only the spray.
+  Checked by `tools/fluid.py field`: of 1024 particles of every kind exactly the right ones are listed, a drop is drawn within
+  2 cm of its place in the world with its right distance, and not at all behind a wall, on four ships anywhere on the planet.
+  **Not checked without the game:** its light, its blending into the picture, and what steps 6 and 7 cost.

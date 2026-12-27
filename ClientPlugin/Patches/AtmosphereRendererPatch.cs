@@ -24,6 +24,7 @@ public static class AtmosphereRendererPatch
     public static void Postfix(MyRenderContext rc)
     {
         WaterRenderer.DrawVolume(rc);
+        WaterRenderer.DrawSpray(rc);     // M8: a ship's spray
     }
 }
 

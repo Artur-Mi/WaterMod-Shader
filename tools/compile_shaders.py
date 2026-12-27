@@ -98,7 +98,7 @@ HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "
                 "K_MARKTAIL PFMT=48", "K_DEEPADVECT", "K_P2G_TILE PFMT=48 APRON=1", "K_P2G PFMT=48 LOOSE", "K_FLUIDMARK ROOF",
                 "K_NORMALIZE BAND", "K_DIVERGENCE PACKED SURFQ", "K_SORP PARITY=0", "K_SORP PARITY=1", "K_GRADIENT SURFQ", "K_EXTRAP",
                 "K_G2P PFMT=48", "K_SEED PFMT=48", "K_WHITEPHI", "K_WHITENORMAL", "K_DIFFUSE", "K_WHITEEMIT", "K_SWELL",
-                "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM"]
+                "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM", "K_SPRAYLIST SOURCE=0", "K_SPRAYLIST SOURCE=1"]
 
 
 def entry_of(profile):
@@ -108,6 +108,10 @@ def entry_of(profile):
 def permutations():
     yield "WaterVS.hlsl", "vs_5_0", []
     yield "UnderwaterVS.hlsl", "vs_5_0", []
+    yield "HullSprayVS.hlsl", "vs_5_0", []
+    yield "HullSprayPS.hlsl", "ps_5_0", []
+    for shadow in SHADOW_VARIANTS:
+        yield "WaterPS.hlsl", "ps_5_0", list(shadow) + [("WATER_SPRAY", None)]           # ShaderSet.SpraySet
     for shader_set in range(3):  # 0 opaque, 1 WATER_REFRACTION, 2 WATER_VOLUME (ShaderSet.VolumeSet)
         for shadow in SHADOW_VARIANTS:
             macros = list(shadow)

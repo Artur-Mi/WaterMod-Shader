@@ -29,9 +29,9 @@ Render thread: MyRender11.DrawGameScene
  │        ├─ ★ prefix on MyAtmosphereRenderer.RenderGBuffer: WaterRenderer.Draw
  │        │     quadtree, light list (b10), scene copies (t20, t21), surface pass into LBuffer + depth,
  │        │     GlareDimming.Set; returns false when every pixel is under water (atmosphere and clouds skipped)
- │        ├─ Atmosphere: reads depth, so it hazes the sea like terrain
- │        ├─ ★ postfix on the same method: WaterRenderer.DrawVolume (M6: underwater volume pass)
- │        ├─ Clouds
+ │        ├─ Atmosphere: reads depth, so it hazes the sea like terrain; then that planet's clouds
+ │        ├─ ★ postfix on the same method: WaterRenderer.DrawVolume (M6: underwater volume pass), DrawSpray (M8 step 7)
+ │        ├─ Clouds that belong to no atmosphere
  │        ├─ Billboards and particles: the mod's splashes and bubbles; glare dimmed by FlarePatch (M7)
  │        └─ GPU particles, glass, transparency resolve
  ├─ MyTransparentRendering.ConsumeWork ... postfix: GpuTimer.Collect, LocalLightSplit.EndFrame
@@ -103,12 +103,14 @@ ClientPlugin/
                              patch the sea is drawn with (step 5). Runs with the setting HullWater while a ship moves, for
                              the debug view HullWater, or with HullWaterProbe (a made-up boat, nothing drawn).
                              Its kernels compile on a thread of their own
+    HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
+    SpraySprite.cs           M8 step 7: the pictures of drops and mist, worked out; the prototype uses the same
     DryWater.cs              M8 step 4: the dry rooms of this frame for the shaders (b11, t7) and for the light glare
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
                              Arithmetic only: the prototype checks it
     GpuTimer.cs              D3D11 timestamp queries, the GpuTiming log, the CostSweep
   Patches/
-    AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass (postfix), and the ConsumeWork postfix
+    AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass and the spray (postfix), and the ConsumeWork postfix
     LocalLightSplitPatches.cs   frame start, and the prefix on RenderDirectionalEnvironmentLight
     UnderwaterFogPatch.cs       cancels the mod's underwater fog and sun dimming while the plugin draws that sea
     FlarePatch.cs               glare dimming
@@ -125,13 +127,15 @@ ClientPlugin/
     WaveNoise.hlsli          FastNoiseLite 3D Perlin port with the lattice split and the analytic gradient
     WaterLights.hlsli        M7: the b10 layout and the local-light functions
     WaterVS.hlsl             surface vertex shader: SV_VertexID grid, CDLOD morph, swell and tide
-    WaterPS.hlsl             pixel shader in three sets (opaque, WATER_REFRACTION, WATER_VOLUME) and the debug views
+    WaterPS.hlsl             pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
     DryRooms.hlsli           M8 step 4: is a point dry, and how much of a ray is; only in the DRY_ROOMS shaders
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
     HullPatch.hlsli          M8 step 5: the height patch as the sea reads it (vertex, pixel and underwater shaders)
     HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
+    HullSpray.hlsli          M8 step 7: a drop in the list and where it is in this frame
+    HullSprayVS/PS.hlsl      M8 step 7: a quad for each drop, added up at half size
     HullField.hlsli          M8: the hull's volume, the swell over the box and b12, for the kernels and the debug view
 tools/compile_shaders.py     offline compile check of every permutation (d3dcompiler_47)
 WaterModShader.xml           PluginHub manifest; AssetFolder = ClientPlugin/Shaders
@@ -144,9 +148,9 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 - `ShaderSet` flattens includes (the plugin's folder first for quoted includes, then the game's `Content/Shaders`, each
   file once) and compiles through `MyVertexShaders.Create` / `MyPixelShaders.Create`, which cache the bytecode and
   recompile after device resets.
-- Pixel shader permutations: 3 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`) × 4 shadow variants (`NO_SHADOWS`,
+- Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`. 14 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), and 35 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, and the pair `HullSprayVS`, `HullSprayPS`. 20 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), and 37 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -189,6 +193,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves | `HullFluid.BindView`, `UnbindView` | surface, volume |
 | t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
+| b8, b12, t0 (vertex stage); b8, b12, t8, t22 (pixel stage) | M8 step 7: the list of drops (t0); the drops' pictures, then the half-size sum (t8); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullSpray.Draw`, `Unbind` | spray |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |
 | s15 | shadow comparison sampler | `BindLighting` (with shadows) and `WaterLights.Bind` | all |

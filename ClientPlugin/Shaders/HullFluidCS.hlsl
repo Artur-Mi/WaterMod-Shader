@@ -1753,6 +1753,56 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+#if defined(K_SPRAYLIST)
+// Step 7: what is drawn as spray. SOURCE 0: the drops; SOURCE 1: the water itself where it flies over a gap, which the height
+// patch cannot show (a lip that breaks, a sheet thrown at the bow).
+#include "HullSpray.hlsli"
+RWStructuredBuffer<Drop> List : register(u0);
+RWBuffer<uint> Args : register(u1);                 // of the draw: vertices, instances, 0, 0
+#if SOURCE == 0
+StructuredBuffer<Diffuse> Parts : register(t0);
+#else
+struct SprayParticle { uint4 A; uint4 B; uint4 C; };        // PStore of PFMT 48
+StructuredBuffer<SprayParticle> Particles : register(t0);
+StructuredBuffer<int> Top : register(t1);           // K_TOP
+#endif
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    float3 b, v;
+    Drop o;
+    float any = (Hash(id.x + 5) & 0xffffff) / 16777216.0;
+#if SOURCE == 0
+    if ((int)id.x >= NumDiffuse) return;
+    Diffuse q = Parts[id.x];
+    if (q.PosLife.w <= 0 || q.VelKind.w > 0.5) return;
+    b = q.PosLife.xyz * Dx; v = q.VelKind.xyz;
+    o.Strength = saturate(q.PosLife.w * 2); o.Size = 0.26 + 0.16 * any;
+#else
+    if ((int)id.x >= NumParticles) return;
+    float4 p = asfloat(Particles[id.x].A);
+    if (p.w == 0) return;
+    int2 c = (int2)floor(p.xz);
+    if (c.x < 1 || c.y < 1 || c.x >= N.x - 1 || c.y >= N.z - 1) return;
+    int top = Top[c.x + N.x * c.y];
+    if (p.y < (top < 0 ? BoxSize.w / Dx + 1 : top + 0.6)) return;
+    b = p.xyz * Dx; v = asfloat(Particles[id.x].B.xyz);
+    o.Strength = 1; o.Size = 0.26 + 0.14 * any;
+#endif
+    // Nothing pops at the box's sides
+    float2 size = N.xz * Dx;
+    o.Strength *= saturate(min(min(b.x, size.x - b.x), min(b.z, size.y - b.z)) / 2);
+    o.Mist = smoothstep(7, 16, length(v));          // only fast water is torn into mist
+    o.Pos = float3(b.x, b.y + SwellAt(b.xz).x, b.z);
+    o.Vel = v - float3(1, 0, 1) * (HullAt0.xyz + cross(HullSpin.xyz, b));
+    uint at;
+    InterlockedAdd(Args[1], 1, at);
+    Args[0] = 6;                                    // cleared to 0 before: without drops nothing is drawn
+    if (at < SPRAY_MOST) List[at] = o;
+}
+#endif
+
 #if defined(K_TEST)
 // P1: a timed test dispatch that writes i * 2 + 1.
 RWStructuredBuffer<int> Out : register(u0);

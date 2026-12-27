@@ -20,7 +20,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "DryRooms.hlsli" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli" };
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>
@@ -33,11 +33,13 @@ public static class ShaderSet
     /// </summary>
     private static readonly MyPixelShaders.Id[] pixelShaders = new MyPixelShaders.Id[2 * Plain];
     private static readonly int[] state = new int[2 * Plain];      // 0 not asked for, 1 on its way, 2 ready, 3 failed
-    private const int Plain = ShadowVariants * 3;
+    private const int Plain = ShadowVariants * 4;
     // The slowest shader takes one core 13 s; a start needs three of them.
     private static readonly SemaphoreSlim cores = new SemaphoreSlim(3);
     public const int ShadowVariants = 4;
     public const int VolumeSet = 2;
+    /// <summary>M8 step 7: lights a ship's spray. Only asked for when there is some, and never with DRY_ROOMS.</summary>
+    public const int SpraySet = 3;
 
     /// <summary>
     /// Low and Medium cap the shadow filter at the game's LOW gather (8 PCF taps), High at NORMAL (12 taps): the moving sea hides the
@@ -90,7 +92,9 @@ public static class ShaderSet
     {
         var macros = new List<ShaderMacro>(PixelMacros[variant % ShadowVariants]);
         int set = variant / ShadowVariants;
-        if (set >= 1)
+        if (set == SpraySet)
+            macros.Add(new ShaderMacro("WATER_SPRAY", null));
+        else if (set >= 1)
             macros.Add(new ShaderMacro("WATER_REFRACTION", null));
         if (set == VolumeSet)
             macros.Add(new ShaderMacro("WATER_VOLUME", null));

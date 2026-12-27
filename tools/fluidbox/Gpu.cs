@@ -58,7 +58,8 @@ namespace FluidBox
             foreach (var line in File.ReadAllLines(Find(file)))
             {
                 var m = System.Text.RegularExpressions.Regex.Match(line, "^\\s*#\\s*include\\s+\"([^\"]+)\"");
-                if (!m.Success) text.Append(line).Append('\n');
+                if (line.StartsWith("#include <Frame.hlsli>")) text.Append(Source("FrameStub.hlsli", seen));
+                else if (!m.Success) text.Append(line).Append('\n');
                 else if (seen.Add(m.Groups[1].Value)) text.Append(Source(m.Groups[1].Value, seen));
             }
             return text.ToString();

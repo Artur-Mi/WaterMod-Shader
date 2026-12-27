@@ -146,6 +146,7 @@ public static class WaterRenderer
     {
         failed = false;
         HullFluid.ResetForSession();
+        HullSpray.ResetForSession();
         DryWater.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
@@ -158,6 +159,7 @@ public static class WaterRenderer
         KeepShadowCascades = false; // set again by DrawInternal when patches are drawn
         DryWater.Clear();
         dryFrame = false;
+        sprayWater = null;
         if (failed)
             return true;
         try
@@ -325,6 +327,20 @@ public static class WaterRenderer
             }
             if (!begun)
                 HullFluid.Skip();
+            // M8 step 7: after the atmosphere, over the finished picture. Not from under the water.
+            if (HullFluid.Spray(out _, out _, out long sprayPlanet))
+            {
+                for (int i = 0; i < planets.Length; i++)
+                {
+                    if (planets[i].PlanetId != sprayPlanet || cameraStates[i].Side < 0)
+                        continue;
+                    sprayWater = planets[i];
+                    sprayState = cameraStates[i];
+                    sprayCamera = cameraPos;
+                    sprayViewProj = viewProj;
+                    sprayVariant = ShaderSet.Variant(false, settings.Preset);
+                }
+            }
             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
             if (volumePending && !begun)
             {
@@ -366,7 +382,7 @@ public static class WaterRenderer
     }
 
     /// <summary>The camera against one sea, worked out in double on the CPU once per frame (M6).</summary>
-    private struct CameraState
+    internal struct CameraState
     {
         public bool Waves;
         public double Amplitude, Timer;
@@ -381,6 +397,21 @@ public static class WaterRenderer
     }
 
     private static CameraState[] cameraStates = new CameraState[0];
+
+    // M8 step 7: a ship's spray, recorded by the prefix, drawn by the postfix. null: none in this frame.
+    private static WaterSnapshot sprayWater;
+    private static CameraState sprayState;
+    private static Vector3D sprayCamera;
+    private static Matrix sprayViewProj;
+    private static int sprayVariant;
+
+    public static void DrawSpray(MyRenderContext rc)
+    {
+        var water = sprayWater;
+        sprayWater = null;
+        if (water != null && !failed)
+            HullSpray.Draw(rc, water, sprayCamera, ref sprayViewProj, sprayState, sprayVariant);
+    }
 
     // Underwater volume pass (M6), recorded by the prefix, drawn by the postfix after the atmosphere.
     private static volatile bool volumePending;
@@ -632,7 +663,7 @@ public static class WaterRenderer
     }
 
     /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
-    private static void BindLighting(MyRenderContext rc, int shadowVariant)
+    internal static void BindLighting(MyRenderContext rc, int shadowVariant)
     {
         rc.PixelShader.SetConstantBuffer(0, MyCommon.FrameConstants);
         rc.PixelShader.SetSamplers(0, MySamplerStateManager.StandardSamplers);
@@ -661,7 +692,14 @@ public static class WaterRenderer
             ReleaseCopies();
     }
 
-    private static void UnbindCommon(MyRenderContext rc)
+    /// <summary>b8, bound past the stage caches by <see cref="WriteGlobals"/>.</summary>
+    internal static void UnbindGlobals(MyRenderContext rc)
+    {
+        rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
+        rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
+    }
+
+    internal static void UnbindCommon(MyRenderContext rc)
     {
         rc.SetDepthStencilState(null);
         rc.SetRasterizerState(null);
@@ -684,7 +722,7 @@ public static class WaterRenderer
         // b0 is the frame constants the stage already uses; s0-s5 are the standard samplers, s15 the shadow sampler it sets too.
     }
 
-    private static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st)
+    internal static void WriteGlobals(MyRenderContext rc, WaterSnapshot water, Vector3D cameraPos, ref Matrix viewProj, CameraState st)
     {
         bool waves = st.Waves;
         double amplitude = st.Amplitude;
