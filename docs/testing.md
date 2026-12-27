@@ -6,7 +6,7 @@ that the sea is drawn, costs what it may and matches the mod's waves; whether it
 | | Command | Takes | Shows |
 |---|---|---|---|
 | Without the game | `python3 tests/run.py` | 30 s | Every shader permutation compiles, the plugin builds, the scripts of the game tests compile against the game, links in the docs lead somewhere, the prototype's still water stays still |
-| In the game | `.venv/bin/python tests/run.py game [scene or group]` | not measured yet | The plugin draws the sea in a test world made for it: cost, wave heights, log errors, pictures with it on and off |
+| In the game | `.venv/bin/python tests/run.py game [scene or group]` | 90 s for all scenes, and the start of the game | The plugin draws the sea in a test world made for it: cost, wave heights, log errors, pictures with it on and off |
 
 ## Tests in the game
 
@@ -23,11 +23,15 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - The test world (`watermodshader-tests`) is made anew for each run and never saved: the empty world, the Water Mod, an
   earth-like planet of 60 km with waves of 1 m and no tide. Two places are searched on it: open sea and a beach.
 - Sound, frame rate and the plugin's settings are changed in memory only, and put back.
-- Each scene leaves `tests/out/<scene>/`: `on.png`, `off.png` (the mod's own sea) and `result.json`.
+- Each scene leaves `tests/out/<scene>/`: `on.jpg`, `off.jpg` (the mod's own sea) and `result.json`.
 - A scene fails when the renderer switched itself off, draws nothing, looks the same as with the plugin off, costs too
   much, is off the mod's waves by more than 10 mm, or the plugin writes a warning or an error to the log.
 - A new scene is one entry in `tests/wms/scenes.py`.
-- **State (2026-12-27): built; the scripts compile against the game, and SeMcp answers. No scene has been played yet.**
+- **State (2026-12-27): all nine scenes played** on native Linux (GTX 1050 Ti, 1440 × 900, preset High): eight pass.
+  The drawn waves are within 0.054 mm of the mod's. `noon` fails: the sea costs 7.4–7.8 ms and 6 are allowed; that limit
+  was a guess made before the first run, so it is for the user to say what the sea may cost. The others cost 2.6 ms
+  (`high`) to 8.2 ms (`boat`), and `shore` 7.7–8.9 ms from its final places. The first start with new shaders took 56 s to
+  compile them; the sea appears only after that.
 
 `.mcp.json` gives Claude Code the same two tools (`execute_code`, `take_screenshot`) as the server `se-mcp`; the user
 approves it once. The key is read from SeMcp's own config each time (`tools/semcp_headers.py`). **Never print or commit

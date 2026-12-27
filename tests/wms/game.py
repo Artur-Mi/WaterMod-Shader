@@ -51,7 +51,7 @@ def _look(mcp):
 
 
 def _difference(a, b):
-    """Mean difference of two PNG pictures, 0..255."""
+    """Mean difference of two pictures, 0..255."""
     import io
     from PIL import Image, ImageChops, ImageStat
     one, two = (Image.open(io.BytesIO(x)).convert("RGB") for x in (a, b))
@@ -84,7 +84,7 @@ def run(mcp, scene, log):
         mcp.run(WAIT, timeout=60, ticks=330)
         now = _look(mcp)
         with_it = mcp.picture()
-        (folder / "on.png").write_bytes(with_it)
+        (folder / "on.jpg").write_bytes(with_it)
         if now["failed"] == "True":
             faults.append("the renderer switched itself off")
         elif scene.draws and (now["handled"] == "0" or now["patches"] == "0"):
@@ -96,7 +96,7 @@ def run(mcp, scene, log):
         if scene.differs:
             mcp.run(SWITCH, timeout=60, on=False)
             without = mcp.picture()
-            (folder / "off.png").write_bytes(without)
+            (folder / "off.jpg").write_bytes(without)
             now["differs"] = round(_difference(with_it, without), 2)
             if now["differs"] < scene.differs:
                 faults.append(f"looks the same with the plugin off (difference {now['differs']}, at least {scene.differs})")

@@ -60,7 +60,8 @@ MySession.Static.AdminSettings |= AdminSettingsEnum.Invulnerable;
 if (Sea == null) { Call(WaterApi, "CreateWater", planet); yield return null; }
 if (Sea == null) throw new Exception("the Water Mod made no sea on the planet");
 var settings = Get(Sea, "Settings");
-foreach (var v in new Dictionary<string, object> { { "WaveHeight", 1f }, { "TideHeight", 0f }, { "TideSpeed", 0f }, { "CurrentSpeed", 0f }, { "EnableFish", false }, { "EnableSeagulls", false } }) Set(settings, v.Key, v.Value);
+// The mod puts a new sea at the planet's lowest ground, 54 m under the deepest valley here: 2.7 % higher, about a third of the planet is sea
+foreach (var v in new Dictionary<string, object> { { "Radius", 1.027f }, { "WaveHeight", 1f }, { "TideHeight", 0f }, { "TideSpeed", 0f }, { "CurrentSpeed", 0f }, { "EnableFish", false }, { "EnableSeagulls", false } }) Set(settings, v.Key, v.Value);
 for (int i = 0; i < 30; i++) yield return null;
 """
 
@@ -78,8 +79,8 @@ for (int i = 0; i < 4000; i++) {
       var to = side * Math.Cos(k * 0.3927) + across * Math.Sin(k * 0.3927); Func<double, double> at = d => Ground(Vector3D.Normalize(dir * radius + to * d));
       double low = 0, high = 1500; if (at(low) < 0 || at(high) > -5) continue;
       while (high - low > 1) { var middle = (low + high) / 2; if (at(middle) > 0) low = middle; else high = middle; }
-      if (at(low + 40) > -1 || at(low + 40) < -12 || at(low - 40) < 1 || at(low - 40) > 12) continue;
-      var up = Vector3D.Normalize(dir * radius + to * low); AppDomain.CurrentDomain.SetData("wms-shore", MatrixD.CreateWorld(c + up * radius, Vector3D.Normalize(Vector3D.Cross(up, Vector3D.Reject(to, up))), up)); break; }
+      if (at(low + 40) > -1 || at(low + 40) < -12 || at(low + 200) > -4 || at(low - 35) < 1 || at(low - 35) > 5 || at(low - 20) > 5) continue;   // the camera is 8 m up at -35
+      var up = Vector3D.Normalize(dir * radius + to * low); AppDomain.CurrentDomain.SetData("wms-shore", MatrixD.CreateWorld(c + up * radius, -Vector3D.Normalize(Vector3D.Reject(to, up)), up)); break; }
   if (AppDomain.CurrentDomain.GetData("wms-sea") != null && AppDomain.CurrentDomain.GetData("wms-shore") != null) break;
   if (++seen % 20 == 0) yield return null; }
 foreach (var which in new[] { "sea", "shore" }) if (AppDomain.CurrentDomain.GetData("wms-" + which) == null) throw new Exception("no place for '" + which + "' on the test planet");
