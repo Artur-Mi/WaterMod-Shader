@@ -182,11 +182,14 @@ public static class WaterRenderer
         {
             if (!WantShaders)
                 return;
-            if (!ShaderSet.Ensure())
+            if (!ShaderSet.Usable(CostSweep.Override ?? WaterQualitySettings.FromConfig(Config.Current)))
             {
-                failed = true;
-                failureMessage = "Water Mod Shader: shaders failed to compile, using the Water Mod's sea. See the game log.";
-                return;
+                if (ShaderSet.Failed)
+                {
+                    failed = true;
+                    failureMessage = "Water Mod Shader: shaders failed to compile, using the Water Mod's sea. See the game log.";
+                }
+                return; // the mod draws its sea meanwhile
             }
             shadersReady = true;
             return; // planets get handed over from the next game tick
@@ -212,6 +215,12 @@ public static class WaterRenderer
         AdvanceDetailTime(now, planets[0].TicksPerSecond);
         var settings = frameSettings = CostSweep.Override ?? WaterQualitySettings.FromConfig(Config.Current);
         LastSettings = settings;
+        if (!ShaderSet.Usable(settings))
+        {
+            // Other settings whose shaders nothing can stand in for: the mod's sea until they are there.
+            shadersReady = false;
+            return;
+        }
         OceanQuadtree.RangeFactor = MathHelper.Clamp(settings.MeshDetail, 2.5f, 6f);
 
         // Where the camera is against each sea (M6). Any sea the camera is in or near forces the scene copies: the
@@ -268,8 +277,8 @@ public static class WaterRenderer
         if (dryFrame)
         {
             // Asked for separately, so that both start to compile
-            bool surfaceReady = ShaderSet.DryReady(ShaderSet.Variant(settings.Refraction || dryPlanet >= 0, settings.Preset));
-            bool volumeReady = ShaderSet.DryReady(volumeSet);
+            bool surfaceReady = ShaderSet.Ready(ShaderSet.Variant(settings.Refraction || dryPlanet >= 0, settings.Preset), true);
+            bool volumeReady = ShaderSet.Ready(volumeSet, true);
             dryFrame = surfaceReady && volumeReady;
         }
         if (dryFrame)
@@ -306,7 +315,7 @@ public static class WaterRenderer
                 {
                     GpuTimer.Begin(rc);
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
-                    Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
+                    Begin(rc, Drawable(ShaderSet.Variant(refraction, settings.Preset)));
                     begun = true;
                     if (Config.Current.DebugView == WaterDebugView.HullWater)
                         HullFluid.BindView(rc, cameraPos);
@@ -319,7 +328,7 @@ public static class WaterRenderer
             if (volumePending && !begun)
             {
                 GpuTimer.Begin(rc);
-                Begin(rc, ShaderSet.Variant(true, settings.Preset));
+                Begin(rc, Drawable(ShaderSet.Variant(true, settings.Preset)));
                 begun = true;
             }
             if (volumePending)
@@ -328,7 +337,7 @@ public static class WaterRenderer
                 volumeState = cameraStates[volumePlanet];
                 volumeCamera = cameraPos;
                 volumeViewProj = viewProj;
-                volumeVariant = volumeSet;
+                volumeVariant = Drawable(volumeSet);
             }
         }
         catch
@@ -383,7 +392,10 @@ public static class WaterRenderer
     // M8 step 4: this frame has watertight rooms, and the camera is in or beside one.
     private static bool dryFrame, cameraDry;
 
-    private static MyPixelShaders.Id PixelShader(int variant) => (dryFrame ? ShaderSet.DryPixelShaders : ShaderSet.PixelShaders)[variant];
+    /// <summary>The permutation this frame draws with: a dry one is only taken when it is there, a plain one may have a stand-in.</summary>
+    private static int Drawable(int variant) => dryFrame ? variant : ShaderSet.Resolve(variant);
+
+    private static MyPixelShaders.Id PixelShader(int variant) => ShaderSet.Pixel(variant, dryFrame);
     private static IBlendState volumeBlend;
 
     /// <summary>

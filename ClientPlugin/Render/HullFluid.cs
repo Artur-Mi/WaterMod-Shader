@@ -67,7 +67,7 @@ public static class HullFluid
     private static readonly MyComputeShaders.Id[] shaders = new MyComputeShaders.Id[(int)Kernel.Count];
     private static volatile int compileState;           // 0 not asked for, 1 running, 2 ready, 3 failed
 
-    /// <summary>Starts the compile on a thread of its own: the sea must not wait for it (about 14 s the first time).</summary>
+    /// <summary>Starts the compile on a thread of its own: the sea must not wait for it (about 14 s when none are shipped).</summary>
     private static bool Compiled()
     {
         if (compileState == 0)
@@ -79,9 +79,13 @@ public static class HullFluid
                 {
                     var watch = Stopwatch.StartNew();
                     string flat = ShaderSet.FlatFile("HullFluidCS.hlsl");
+                    string folder = ShaderSet.SourceDirectory();
                     for (int i = 0; i < shaders.Length; i++)
+                    {
+                        ShippedShaders.Offer(folder, flat, MyShaderProfile.cs_5_0, Macros[i]);
                         shaders[i] = MyComputeShaders.Create(flat, Macros[i]);
-                    Log.Info($"Hull water: {shaders.Length} kernels ready in {watch.ElapsedMilliseconds} ms");
+                    }
+                    Log.Info($"Hull water: {shaders.Length} kernels ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
                     compileState = 2;
                 }
                 catch (Exception e)

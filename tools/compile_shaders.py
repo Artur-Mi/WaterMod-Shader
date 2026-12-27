@@ -5,11 +5,15 @@ Content/Shaders; each file once) and compiles every permutation the plugin creat
 WaterVS and UnderwaterVS (vs_5_0), and WaterPS (ps_5_0) x 3 sets (opaque, WATER_REFRACTION, WATER_VOLUME) x 4 shadow
 variants. Prints compiler errors and exits with 1 if any permutation fails.
 
+Through tools/fluidbox it also writes the compiled shaders that ship with the plugin (Render/ShippedShaders.cs) to
+ClientPlugin/Shaders/Compiled, and removes those that no longer fit.
+
 Usage (from the repository root):
     python tools/compile_shaders.py [game Content/Shaders folder]
 Without an argument the game folder is <Bin64>/../Content/Shaders, with Bin64 read from Directory.Build.props.user.
 """
 import ctypes
+import gzip
 import hashlib
 import os
 import re
@@ -20,6 +24,7 @@ import fluid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "ClientPlugin", "Shaders")
+SHIP = os.path.join(SRC, "Compiled")          # ShippedShaders.cs; not in git until the release
 INCLUDE = re.compile(r'^\s*#\s*include\s+(?:<([^>]+)>|"([^"]+)")\s*$')
 
 # Same defines as ShaderSet.PixelMacros (the game's main-view shadow gather).
@@ -110,7 +115,7 @@ def permutations():
             if shader_set == 2:
                 macros.append(("WATER_VOLUME", None))
             yield "WaterPS.hlsl", "ps_5_0", macros
-            yield "WaterPS.hlsl", "ps_5_0", macros + [("DRY_ROOMS", None)]     # ShaderSet.DryPixelShaders (M8 step 4)
+            yield "WaterPS.hlsl", "ps_5_0", macros + [("DRY_ROOMS", None)]     # the second half of ShaderSet.pixelShaders (M8 step 4)
     for kernel in HULL_KERNELS:
         yield "HullFluidCS.hlsl", "cs_5_0", [(m.split("=")[0], m.split("=")[1] if "=" in m else "1") for m in ["HULL_FIELD"] + kernel.split()]
 
@@ -121,7 +126,9 @@ def compile_all_wine(game):
     os.makedirs(folder, exist_ok=True)
     # The same source, defines and compiler give the same answer: only what changed since it last compiled runs again.
     done_file = os.path.join(folder, "compiled.txt")
-    known = set(open(done_file).read().split()) if os.path.exists(done_file) else set()
+    known = dict(x.split() for x in open(done_file).read().splitlines() if x.count(" ") == 1) if os.path.exists(done_file) else {}
+    os.makedirs(SHIP, exist_ok=True)
+    shipped = []            # the files that belong there now
     compiler = os.stat(os.path.join(fluid.bin64(), "d3dcompiler_47.dll")) if os.path.exists(os.path.join(fluid.bin64(), "d3dcompiler_47.dll")) else None
     version = f"{compiler.st_size} {compiler.st_mtime}" if compiler else ""
     jobs, keys = [], []
@@ -131,24 +138,46 @@ def compile_all_wine(game):
             f.write(source)
         job = "\t".join([file, profile, entry_of(profile)] + [k if v is None else f"{k}={v}" for k, v in macros])
         key = hashlib.sha256("\0".join([version, job, source]).encode()).hexdigest()
-        if version and key in known:
+        if version and key in known and os.path.exists(os.path.join(SHIP, known[key] + ".bin")):
+            shipped.append(known[key])
             print("OK   " + " ".join(job.split("\t")[:2]) + " [" + " ".join(job.split("\t")[3:]) + "] unchanged")
             continue
         jobs.append(job)
         keys.append(key)
     if not jobs:
-        return True
+        return tidy(shipped, len(shipped))
     with open(os.path.join(folder, "jobs.txt"), "w") as f:
         f.write("\n".join(jobs))
     fluid.build_fluidbox()
-    command, env = fluid.windows_command(fluid.FLUIDBOX, "compile", "build/shaders/jobs.txt")
+    command, env = fluid.windows_command(fluid.FLUIDBOX, "compile", "build/shaders/jobs.txt", "ClientPlugin/Shaders", game, "ClientPlugin/Shaders/Compiled")
     done = subprocess.run(command, env=env, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     print("\n".join(x for x in done.stdout.splitlines() if x.startswith(("OK", "FAIL", " ")) or "rror" in x))
     ok = done.returncode == 0 and done.stdout.count("OK  ") == len(jobs)
     if ok:
         with open(done_file, "a") as f:
-            f.write("\n".join(keys) + "\n")
+            names = re.findall(r"^OK  .* ships as (\w+)$", done.stdout, re.M)      # in the order of the jobs
+            ok = len(names) == len(keys)
+            f.write("".join(f"{k} {n}\n" for k, n in zip(keys, names)))
+        ok = ok and tidy(shipped + names, len(shipped) + len(jobs))
     return ok
+
+
+def tidy(names, expected):
+    """Only what the plugin can ask for today ships: the rest of our own folder goes."""
+    for file in os.listdir(SHIP):
+        if file.endswith(".bin") and file[:-4] not in names:
+            os.remove(os.path.join(SHIP, file))
+    for name in names:
+        # Machine code and its inputs and outputs, nothing else: no source text and no names out of the game's own headers.
+        code = gzip.open(os.path.join(SHIP, name + ".bin")).read()
+        count = int.from_bytes(code[28:32], "little")
+        parts = {code[o:o + 4] for o in (int.from_bytes(code[32 + 4 * i:36 + 4 * i], "little") for i in range(count))}
+        if code[:4] != b"DXBC" or not parts <= {b"ISGN", b"OSGN", b"SHEX"}:
+            print(f"FAIL {name}.bin holds more than its code: {parts}")
+            return False
+    size = sum(os.path.getsize(os.path.join(SHIP, n + ".bin")) for n in names)
+    print(f"{len(names)} compiled shaders to ship, {size // 1024} KB, in {os.path.relpath(SHIP, ROOT)}")
+    return len(set(names)) == expected
 
 
 def main():

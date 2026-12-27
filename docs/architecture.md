@@ -90,7 +90,9 @@ ClientPlugin/
                              passes, constants b8 and b9, binding and unbinding, the fail-safe
     OceanQuadtree.cs         CDLOD node selection on the cube-sphere, camera-relative in double
     WaveNoiseMirror.cs       C# float mirror of WaveNoise.hlsli, and the double-precision lattice split
-    ShaderSet.cs             finds, flattens and compiles the shaders; the permutation index
+    ShaderSet.cs             finds the shaders and creates the permutations in use, on threads of its own; the index
+    ShaderText.cs            a shader's whole source and the name its compiled form ships under; the prototype uses it too
+    ShippedShaders.cs        puts shipped compiled shaders into the game's shader cache before a shader is created
     WaterQualitySettings.cs  the frame's quality settings: the config, or the CostSweep override
     WaterOptics.cs           the sea's optics, shared by the shader constants, GlareDimming and BeamTint
     WaterLights.cs           M7: the frame's light list (b10), spot shadow maps and reflector masks
@@ -140,11 +142,18 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   recompile after device resets.
 - Pixel shader permutations: 3 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`. 14 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: compiled when
-  a watertight room is first near, `ShaderSet.DryReady`), and 26 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`. 14 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), and 26 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
+- **Nothing waits for a compile.** Each frame `ShaderSet.Usable(settings)` asks for the three permutations a frame can need
+  (surface, surface with refraction, underwater). What is missing starts on a thread of its own (three at once), and the mod
+  draws its sea until then. After a change of settings another shadow filter stands in (`ShaderSet.Resolve`).
+- **Compiled shaders ship** in `ClientPlugin/Shaders/Compiled`, written by `tools/compile_shaders.py`: one file each, named
+  by a hash of the source with the game's headers, profile and macros (`ShaderText.Key`). `ShippedShaders.Offer` works out the
+  same name with the player's own headers and puts the file into the game's cache (`MyShaderCache.Store`). When the game's
+  headers or our source differ, the name does not fit and the game compiles. The files hold machine code only, no source and
+  no names, but the code of the game's functions our shaders call is in it. The folder is not in git before the release.
 - `ShaderSet.Files` lists the files extracted from the DLL when Pulsar gives no asset folder: a new shader file must be
   added there.
 

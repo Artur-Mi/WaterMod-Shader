@@ -56,6 +56,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-05 | The quadtree splits by the distance to the plain sphere; each vertex morphs between (MeshDetail + 1.8) and 1.9 × MeshDetail patch edges, from the patch edge at the vertex and the distance from the planet centre; odd vertices slide towards the face's centre lines; vertices are built from exact cube coordinates; `MeshDetail` from 2.5 | Replaces the 0.5–0.8 window of M2: a coarse patch had started morphing where it met a finer one, which left slits (flickering white dots). Checked offline over the real node selection | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-13 | **Dropped** (the user's choice): water interaction as height-field waves (iWave with a fitted kernel, pushed by hull pieces, foam by rules; M8 first attempt, branch `dev`) | A height field cannot overturn, throw spray or carry air under; its fixes kept going round its limits (wave-speed cap, mound over fast hulls, painted foam). Next: a small 3D fluid volume per interaction, prototyped first | [interaction-volumes-prototype.md](milestones/interaction-volumes-prototype.md) |
 | 2026-12-27 | **Go** (the user's choice, after the prototype's films): hull water becomes M8, cost first; the release becomes M9. The simulation keeps 0.5 m cells, runs half a step per frame, and is drawn as a height patch in the plugin's own sea with a foam map and spray, not as the prototype's ray-marched surface | Coarser cells are cheaper but lose the bow wave and spray; ray marching costs 32 ms; a patch keeps the lighting of M3–M7 | [M8](milestones/m8-hull-water.md#4-design-decisions) |
+| 2026-12-27 | Compiled shaders ship with the plugin, and only the permutations in use are created, beside the game (the user's choice) | The first start compiled all 12 pixel shaders in a row: 67 s, the game standing still; the four refracting ones take 12.7 s each. Named by a hash of our source and the player's own game headers, so an old file is never used. Not done: a smaller slow shader (the local lights are half of its compile time) | [architecture](architecture.md#shaders-and-permutations) |
 
 ## Still to decide
 
@@ -63,15 +64,4 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
   ([M7, still to do](milestones/m7-local-lights.md#still-to-do)).
 - The final name, and the manifest values, for the PluginHub release (M9).
 - What hull water may cost: 2.6 ms per frame on a GTX 1050 Ti is proposed ([M8, section 2](milestones/m8-hull-water.md#2-the-cost)).
-- **The first start compiles for 67 s, and the game stands still meanwhile** (studied 2026-12-27, nothing changed yet). All 12
-  pixel shaders compile one after another, though a frame uses one or two: the four `WATER_REFRACTION` ones take about 12.7 s
-  each, the others about 2 s. It happens again after every change of a shader or of the game's own; else the game's cache
-  (`ShaderCache2`) has them. What could be done:
-  - *Compile only the shaders the preset needs, on another thread* (as the dry ones already are): about 13 s, with the mod's
-    sea until then.
-  - *Ship them compiled*: the game's cache is keyed by the MD5 of the preprocessed source, without any path, and compares the
-    whole source. So the plugin can preprocess, look for a shipped file of that name, and `MyShaderCache.Store` it; after a
-    game update the name no longer fits and it compiles as today. Stripped and packed, 14 shaders are 265 KB (9.9 MB with the
-    debug data the game's compiler adds). To check: that Windows preprocesses to the same text.
-  - *Make the slow shader smaller*: the local lights are half of its compile time, the part seen from below a quarter; no other
-    piece stands out.
+- Whether compiled shaders with the game's own shader functions in them may be published (M9): see [M9](milestones/m9-release.md).

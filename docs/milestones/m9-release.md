@@ -31,3 +31,8 @@ here.
   `TODO` values. The name is still a working name.
 - **Cost.** Medium, High and Ultra are over the budget in [performance.md](../performance.md); the ways to cut it that
   were found so far are listed there.
+- **Compiled shaders** (`ClientPlugin/Shaders/Compiled`, about 0.5 MB): made by `tools/compile_shaders.py`, ignored by git
+  until now, because every shader change replaces them. The release commit must add them (take the folder out of
+  `.gitignore`), made from the released sources and the current game. **First the user decides whether they may be
+  published:** they hold no source of Keen's, but the compiled code of Keen's lighting and shadow functions, which our shaders
+  call. Without them the plugin works the same; the first start then compiles for about 13 s beside the game.

@@ -1,9 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Text;
-using System.Text.RegularExpressions;
+using System.Threading;
 using VRage.FileSystem;
 using SharpDX.Direct3D;
 using VRageRender;
@@ -12,33 +12,30 @@ namespace ClientPlugin.Render;
 
 /// <summary>
 /// Finds the shader sources (Pulsar asset folder, or the copies embedded in the assembly),
-/// flattens their includes and compiles them through the game's shader registries, which
+/// flattens their includes and creates them through the game's shader registries, which
 /// cache the bytecode and recompile after device resets. Flattening avoids the include
 /// handler callback, which the Linux build's D3D compiler never receives.
+/// All of it runs on threads of its own, and only for the permutations in use: compiled forms that ship with the plugin
+/// are taken first (<see cref="ShippedShaders"/>), and the mod draws its sea until the first ones are there.
 /// </summary>
 public static class ShaderSet
 {
     private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "DryRooms.hlsli" };
-
-    private static readonly Regex IncludeRegex = new Regex(
-        @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",
-        RegexOptions.Compiled);
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>
     public static MyVertexShaders.Id VolumeVertexShader = MyVertexShaders.Id.NULL;
     /// <summary>
     /// Pixel shader per permutation: shadow variant + <see cref="ShadowVariants"/> × set, where set 0 is the opaque sea,
-    /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6).
+    /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6). The second half are the same with DRY_ROOMS
+    /// (M8 step 4). Of their own (D16): a shader that can drop a pixel costs the GPU its early depth test, and most frames
+    /// have no dry room.
     /// </summary>
-    public static readonly MyPixelShaders.Id[] PixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 3));
-    /// <summary>
-    /// M8 step 4: the same permutations with DRY_ROOMS. Of their own (D16): a shader that can drop a pixel costs the GPU its
-    /// early depth test, and most frames have no dry room. Compiled when first needed, see <see cref="DryReady"/>.
-    /// </summary>
-    public static readonly MyPixelShaders.Id[] DryPixelShaders = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(MyPixelShaders.Id.NULL, ShadowVariants * 3));
-    private static readonly int[] dryState = new int[ShadowVariants * 3];      // 0 not asked for, 1 on its way, 2 ready, 3 failed
-    private static readonly object dryLock = new object();
+    private static readonly MyPixelShaders.Id[] pixelShaders = new MyPixelShaders.Id[2 * Plain];
+    private static readonly int[] state = new int[2 * Plain];      // 0 not asked for, 1 on its way, 2 ready, 3 failed
+    private const int Plain = ShadowVariants * 3;
+    // The slowest shader takes one core 13 s; a start needs three of them.
+    private static readonly SemaphoreSlim cores = new SemaphoreSlim(3);
     public const int ShadowVariants = 4;
     public const int VolumeSet = 2;
 
@@ -102,81 +99,131 @@ public static class ShaderSet
         return macros.ToArray();
     }
 
+    /// <summary>The shader of a permutation that <see cref="Usable"/>, <see cref="Resolve"/> or <see cref="Ready"/> said is there.</summary>
+    public static MyPixelShaders.Id Pixel(int variant, bool dry) => pixelShaders[variant + (dry ? Plain : 0)];
+
     /// <summary>
-    /// Render thread, no waiting: true once the DRY_ROOMS shader of this permutation is there. The first call starts its
-    /// compile on a thread of its own; until then the plain one draws.
+    /// Render thread, no waiting: true once the shader of this very permutation is there. The first call starts it on a thread
+    /// of its own.
     /// </summary>
-    public static bool DryReady(int variant)
+    public static bool Ready(int variant, bool dry)
     {
-        int state = System.Threading.Volatile.Read(ref dryState[variant]);
-        if (state != 0)
-            return state == 2;
-        dryState[variant] = 1;
-        new System.Threading.Thread(() =>
+        if (Volatile.Read(ref common) != 2)
+            return false;
+        int i = variant + (dry ? Plain : 0);
+        int now = Volatile.Read(ref state[i]);
+        if (now != 0)
+            return now == 2;
+        state[i] = 1;
+        Start("shader " + i, () =>
         {
+            var watch = Stopwatch.StartNew();
             try
             {
-                lock (dryLock)
-                {
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    DryPixelShaders[variant] = MyPixelShaders.Create(Path.Combine(StorageDirectory, "Shaders", "WaterPS.flat.hlsl"), MacrosOf(variant, true));
-                    if (DryPixelShaders[variant] == MyPixelShaders.Id.NULL)
-                        throw new InvalidOperationException("no shader came back");
-                    Log.Info($"Dry rooms: shader {variant} ready in {watch.ElapsedMilliseconds} ms");
-                }
-                System.Threading.Volatile.Write(ref dryState[variant], 2);
+                var macros = MacrosOf(variant, dry);
+                ShippedShaders.Offer(sourceDir, pixelFlat, MyShaderProfile.ps_5_0, macros);
+                pixelShaders[i] = MyPixelShaders.Create(pixelFlat, macros);
+                if (pixelShaders[i] == MyPixelShaders.Id.NULL)
+                    throw new InvalidOperationException("no shader came back");
+                Log.Info($"Shader {i} ({string.Join(" ", Array.ConvertAll(macros, m => m.Name + (string.IsNullOrEmpty(m.Definition) ? "" : "=" + m.Definition)))}) ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
+                Volatile.Write(ref state[i], 2);
             }
             catch (Exception e)
             {
-                System.Threading.Volatile.Write(ref dryState[variant], 3);
-                Log.Error(e, "Dry rooms: a shader did not compile; the sea shows inside watertight rooms");
+                Volatile.Write(ref state[i], 3);
+                Log.Error(e, $"Shader {i} did not compile" + (dry ? "; the sea shows inside watertight rooms" : ""));
             }
-        }) { IsBackground = true, Name = "WaterModShader dry rooms" }.Start();
+        });
         return false;
     }
 
-    private static bool attempted;
-    private static bool ok;
+    /// <summary>
+    /// The permutation to draw with now: this one, or while it is on its way another that is there and shows nearly the same
+    /// (other shadow filter; for the opaque sea also the refracting one). -1: none. Never one with shadows in place of one
+    /// without, whose shadow maps are not there.
+    /// </summary>
+    public static int Resolve(int variant)
+    {
+        if (Ready(variant, false))
+            return variant;
+        int shadow = variant % ShadowVariants, set = variant / ShadowVariants;
+        for (int s = set; s <= Math.Max(set, 1); s++)
+        for (int near = shadow == 0 ? 0 : ShadowVariants - 1; near >= 0; near--)
+            if (Volatile.Read(ref state[near + s * ShadowVariants]) == 2)
+                return near + s * ShadowVariants;
+        return -1;
+    }
+
+    private static int common;                  // the sources and the vertex shaders: 0 not asked for, 1 on their way, 2 ready, 3 failed
+    private static string sourceDir, pixelFlat;
+
+    /// <summary>The sources or a shader without which there is no sea did not compile.</summary>
+    public static bool Failed { get; private set; }
+
+    /// <summary>
+    /// Render thread, every frame, no waiting: true when the sea can be drawn with these settings, above and below water. The
+    /// first call starts what is missing.
+    /// </summary>
+    public static bool Usable(WaterQualitySettings settings)
+    {
+        int now = Volatile.Read(ref common);
+        if (now == 0)
+        {
+            common = 1;
+            Start("sources", Prepare);
+        }
+        if (now != 2)
+        {
+            Failed = now == 3;
+            return false;
+        }
+        int refracting = Variant(true, settings.Preset), surface = Variant(settings.Refraction, settings.Preset);
+        int volume = refracting % ShadowVariants + VolumeSet * ShadowVariants;
+        // All three asked for at once, so that they compile side by side
+        bool usable = (Resolve(surface) >= 0) & (Resolve(refracting) >= 0) & (Resolve(volume) >= 0);
+        if (!usable)
+            Failed = Broken(surface) || Broken(refracting) || Broken(volume);
+        return usable;
+    }
+
+    private static bool Broken(int variant) => Volatile.Read(ref state[variant]) == 3 && Resolve(variant) < 0;
+
+    private static void Prepare()
+    {
+        try
+        {
+            sourceDir = SourceDirectory();
+            pixelFlat = FlatFile("WaterPS.hlsl");
+            string surface = FlatFile("WaterVS.hlsl"), volume = FlatFile("UnderwaterVS.hlsl");
+            ShippedShaders.Offer(sourceDir, surface, MyShaderProfile.vs_5_0, null);
+            VertexShader = MyVertexShaders.Create(surface);
+            ShippedShaders.Offer(sourceDir, volume, MyShaderProfile.vs_5_0, null);
+            VolumeVertexShader = MyVertexShaders.Create(volume);
+            if (VertexShader == MyVertexShaders.Id.NULL || VolumeVertexShader == MyVertexShaders.Id.NULL)
+                throw new InvalidOperationException("no vertex shader came back");
+            Volatile.Write(ref common, 2);
+        }
+        catch (Exception e)
+        {
+            Volatile.Write(ref common, 3);
+            Log.Error(e, "The shaders could not be prepared");
+        }
+    }
+
+    private static void Start(string name, Action work)
+    {
+        new Thread(() =>
+        {
+            cores.Wait();
+            try { work(); }
+            finally { cores.Release(); }
+        }) { IsBackground = true, Name = "WaterModShader " + name }.Start();
+    }
 
     public static string StorageDirectory => Path.Combine(MyFileSystem.UserDataPath, "Storage", Plugin.Name);
 
-    /// <summary>Compiles once per process (render thread). Returns false if compiling failed.</summary>
-    public static bool Ensure()
-    {
-        if (attempted)
-            return ok;
-        attempted = true;
-
-        string sourceDir = SourceDirectory();
-        var flatDir = Path.Combine(StorageDirectory, "Shaders");
-        Directory.CreateDirectory(flatDir);
-
-        var started = DateTime.UtcNow;
-        string vsFlat = Path.Combine(flatDir, "WaterVS.flat.hlsl");
-        string psFlat = Path.Combine(flatDir, "WaterPS.flat.hlsl");
-        Flatten(Path.Combine(sourceDir, "WaterVS.hlsl"), vsFlat);
-        Flatten(Path.Combine(sourceDir, "WaterPS.hlsl"), psFlat);
-        string volumeVsFlat = Path.Combine(flatDir, "UnderwaterVS.flat.hlsl");
-        Flatten(Path.Combine(sourceDir, "UnderwaterVS.hlsl"), volumeVsFlat);
-
-        VertexShader = MyVertexShaders.Create(vsFlat);
-        VolumeVertexShader = MyVertexShaders.Create(volumeVsFlat);
-        ok = VertexShader != MyVertexShaders.Id.NULL && VolumeVertexShader != MyVertexShaders.Id.NULL;
-        for (int i = 0; i < PixelShaders.Length; i++)
-        {
-            PixelShaders[i] = MyPixelShaders.Create(psFlat, MacrosOf(i, false));
-            ok &= PixelShaders[i] != MyPixelShaders.Id.NULL;
-        }
-
-        if (ok)
-            Log.Info($"Shaders compiled from {sourceDir} in {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms");
-        else
-            Log.Warn($"Shader compilation failed (vs {VertexShader != MyVertexShaders.Id.NULL}, ps {string.Join(",", Array.ConvertAll(PixelShaders, p => p != MyPixelShaders.Id.NULL))}); see the game log above for compiler errors");
-        return ok;
-    }
-
     /// <summary>Pulsar's asset folder if it holds the shaders, else the embedded copies extracted to storage.</summary>
-    private static string SourceDirectory()
+    public static string SourceDirectory()
     {
         var assets = Plugin.AssetFolder;
         if (assets != null && File.Exists(Path.Combine(assets, "WaterVS.hlsl")))
@@ -202,50 +249,7 @@ public static class ShaderSet
         var flatDir = Path.Combine(StorageDirectory, "Shaders");
         Directory.CreateDirectory(flatDir);
         string flat = Path.Combine(flatDir, Path.GetFileNameWithoutExtension(file) + ".flat.hlsl");
-        Flatten(Path.Combine(SourceDirectory(), file), flat);
+        File.WriteAllText(flat, ShaderText.Flatten(Path.Combine(SourceDirectory(), file), MyShaderCompiler.ShadersPath));
         return flat;
-    }
-
-    private static void Flatten(string sourcePath, string targetPath)
-    {
-        var output = new StringBuilder(16 * 1024);
-        AppendFlattened(Path.GetFullPath(sourcePath), output, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        File.WriteAllText(targetPath, output.ToString());
-    }
-
-    private static void AppendFlattened(string path, StringBuilder output, HashSet<string> included)
-    {
-        var directory = Path.GetDirectoryName(path);
-        foreach (var line in File.ReadLines(path))
-        {
-            var match = IncludeRegex.Match(line);
-            if (!match.Success)
-            {
-                output.AppendLine(line);
-                continue;
-            }
-
-            bool quoted = match.Groups["quoted"].Success;
-            var name = (quoted ? match.Groups["quoted"].Value : match.Groups["angled"].Value)
-                .Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-
-            string resolved = null;
-            if (quoted && File.Exists(Path.Combine(directory, name)))
-                resolved = Path.GetFullPath(Path.Combine(directory, name));
-            else if (File.Exists(Path.Combine(MyShaderCompiler.ShadersPath, name)))
-                resolved = Path.GetFullPath(Path.Combine(MyShaderCompiler.ShadersPath, name));
-
-            if (resolved == null)
-            {
-                output.AppendLine(line);
-                continue;
-            }
-            if (!included.Add(resolved))
-                continue;
-
-            output.AppendLine($"// [{Plugin.Name}] begin {name}");
-            AppendFlattened(resolved, output, included);
-            output.AppendLine($"// [{Plugin.Name}] end {name}");
-        }
     }
 }

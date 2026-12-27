@@ -31,7 +31,7 @@ namespace FluidBox
             Directory.CreateDirectory(outDir);
             string cmd = args.Length > 0 ? args[0] : "info";
             var opt = Options(args);
-            if (cmd == "compile") return CompileJobs(args[1]);
+            if (cmd == "compile") return CompileJobs(args[1], args.Length > 4 ? args[2] : null, args.Length > 4 ? args[3] : null, args.Length > 4 ? args[4] : null);
             try
             {
                 using (var gpu = new Gpu(Path.Combine(projectDir, "Shaders")))
@@ -61,8 +61,10 @@ namespace FluidBox
         }
 
         /// <summary>tools/compile_shaders.py on Linux: compiles the plugin's flattened shaders with the game's
-        /// d3dcompiler_47, as the game does. One job per line: file, profile, entry, macros (NAME or NAME=VALUE), by tabs.</summary>
-        static int CompileJobs(string list)
+        /// d3dcompiler_47, as the game does. One job per line: file, profile, entry, macros (NAME or NAME=VALUE), by tabs.
+        /// With the folder of the sources, the game's shaders and a folder to ship from: also writes the compiled form there, under the
+        /// name the plugin looks for (ShaderText.Key), without debug and reflection data.</summary>
+        static int CompileJobs(string list, string sources, string gameShaders, string ship)
         {
             var jobs = File.ReadAllLines(list);
             string folder = Path.GetDirectoryName(Path.GetFullPath(list));
@@ -77,14 +79,26 @@ namespace FluidBox
                     int eq = j[i].IndexOf('=');
                     macros.Add(eq < 0 ? new SharpDX.Direct3D.ShaderMacro(j[i], "") : new SharpDX.Direct3D.ShaderMacro(j[i].Substring(0, eq), j[i].Substring(eq + 1)));
                 }
-                string error = null, hash = "";
+                string error = null, hash = "", key = null;
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
-                    using (var r = SharpDX.D3DCompiler.ShaderBytecode.Compile(File.ReadAllText(Path.Combine(folder, j[0])), j[2], j[1],
+                    string text = sources == null ? File.ReadAllText(Path.Combine(folder, j[0])) : ClientPlugin.Render.ShaderText.Flatten(Path.Combine(sources, j[0]), gameShaders);
+                    using (var r = SharpDX.D3DCompiler.ShaderBytecode.Compile(text, j[2], j[1],
                                SharpDX.D3DCompiler.ShaderFlags.None, SharpDX.D3DCompiler.EffectFlags.None, macros.ToArray(), null, j[0]))
                         if (r.HasErrors || r.Bytecode == null) error = r.Message;
-                        else using (var sha = System.Security.Cryptography.SHA256.Create()) hash = " " + BitConverter.ToString(sha.ComputeHash(r.Bytecode.Data), 0, 6).Replace("-", "") + $" {r.Bytecode.Data.Length / 1024} KB {watch.ElapsedMilliseconds} ms";
+                        else
+                        {
+                            using (var sha = System.Security.Cryptography.SHA256.Create()) hash = " " + BitConverter.ToString(sha.ComputeHash(r.Bytecode.Data), 0, 6).Replace("-", "") + $" {r.Bytecode.Data.Length / 1024} KB {watch.ElapsedMilliseconds} ms";
+                            if (ship != null)
+                            {
+                                key = ClientPlugin.Render.ShaderText.Key(text, j[1], new ArraySegment<string>(j, 3, j.Length - 3));
+                                using (var bare = r.Bytecode.Strip(SharpDX.D3DCompiler.StripFlags.CompilerStripReflectionData | SharpDX.D3DCompiler.StripFlags.CompilerStripDebugInformation | SharpDX.D3DCompiler.StripFlags.CompilerStripTestBlobs | SharpDX.D3DCompiler.StripFlags.CompilerStripPrivateData))
+                                using (var file = new System.IO.Compression.GZipStream(File.Create(Path.Combine(ship, key + ".bin")), System.IO.Compression.CompressionLevel.Optimal))
+                                    file.Write(bare.Data, 0, bare.Data.Length);
+                                hash += " ships as " + key;
+                            }
+                        }
                 }
                 catch (Exception e) { error = e.Message; }
                 if (error != null) Interlocked.Increment(ref failed);

@@ -89,7 +89,8 @@ Configure("Enabled=" + ($on$ ? "true" : "false")); for (int i = 0; i < 90; i++) 
 
 LOOK = """
 Console.Write(string.Join("|", "failed=" + Static("Render.WaterRenderer", "Failed"), "ready=" + Static("Render.WaterRenderer", "ShadersReady"), "patches=" + Static("Render.WaterRenderer", "LastPatchCount"),
-  "ms=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "handled=" + ((Array)Static("Render.WaterRenderer", "handled")).Length, "enabled=" + Get(Settings, "Enabled")));
+  "ms=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "handled=" + ((Array)Static("Render.WaterRenderer", "handled")).Length, "enabled=" + Get(Settings, "Enabled"),
+  "compiled=" + Static("Render.ShippedShaders", "ToCompile"), "shaders=" + Static("Render.ShippedShaders", "Counts")));
 """
 
 # M8: frame rate limit off, so that a cost shows in the frame time too
@@ -293,8 +294,8 @@ def run(mcp, scene, log):
             mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view)
         if scene.dry_room:
             mcp.run(ROOM, timeout=60, place=scene.place)
-        # the shaders compile when the sea is first drawn; the timer reports every 5 s
-        for _ in range(12):
+        # the shaders come when the sea is first drawn, beside the game (13 s when none are shipped); the timer reports every 5 s
+        for _ in range(40):
             mcp.run(WAIT, timeout=60, ticks=60)
             now = _look(mcp)
             if now["failed"] == "True" or now["ready"] == "True" and int(now["patches"]) > 0 and float(now["ms"]) > 0:
@@ -307,6 +308,8 @@ def run(mcp, scene, log):
             faults.append("the renderer switched itself off")
         elif scene.draws and (now["handled"] == "0" or now["patches"] == "0"):
             faults.append(f"the plugin draws no sea here (seas {now['handled']}, patches {now['patches']})")
+        if now["compiled"] != "0" and any((OUT.parents[1] / "ClientPlugin/Shaders/Compiled").glob("*.bin")):
+            faults.append(f"the shipped shaders do not fit ({now['shaders']}): run tools/compile_shaders.py")
         if _dark(with_it):
             faults.append("the picture is one plain colour")
         if scene.most_ms and float(now["ms"]) > scene.most_ms:

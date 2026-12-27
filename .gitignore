@@ -372,3 +372,6 @@ MigrationBackup/
 /tests/out/
 __pycache__/
 /.venv/
+
+# Compiled shaders, written by tools/compile_shaders.py; committed with a release only (docs/milestones/m9-release.md)
+ClientPlugin/Shaders/Compiled/

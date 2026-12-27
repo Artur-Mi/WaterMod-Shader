@@ -9,7 +9,7 @@ Where to look when the sea looks wrong, is missing, or costs too much.
 | Line | Means |
 |---|---|
 | `Initialized (Enabled ..., assets ...)` | The plugin loaded; `assets none` means Pulsar gave no asset folder and the embedded shaders are used |
-| `Shaders compiled from <folder> in N ms` | Which shader sources were used, and the first-load compile time |
+| `Shader N (macros) ready in N ms; so far A from the game's cache, B shipped, C compiled` | How each shader was found. C is 0 unless the shipped files do not fit |
 | `Sea renderer: drawing; handled 1 of 1` (and other states) | Which planets the plugin draws; logged on every change |
 | `Camera above the water` / `under the water` / `at the waterline` | Each crossing of the surface (M6) |
 | `GPU WaterSurface: avg ... ms, max ... ms ...` | `GpuTiming`, every 5 s |
@@ -62,7 +62,7 @@ the surface); `Underwater` and `HullWater` are the exceptions.
   `%APPDATA%\SpaceEngineers\Storage\WaterModShader\Shaders\*.flat.hlsl`. Reproduce it offline with
   `python tools/compile_shaders.py`.
 - The game loads the shaders from `ClientPlugin/Shaders` in this repository. They are flattened and compiled once per
-  game run (`ShaderSet.Ensure`), so a change takes effect at the next game start; a trial edit left in place is what
+  game run (`ShaderSet`), so a change takes effect at the next game start; a trial edit left in place is what
   the game runs.
 
 ## Symptoms seen before, and their cause
