@@ -27,8 +27,11 @@ sides' damping band. 1.5 ms per frame is reached only by stepping at 30 Hz (the 
 1.2 ms per frame on average), whose bow looks different. The user chose (2026-12-14) the cuts with the 55 × 31.5 m
 box at 30 Hz for the next steps; they are now the defaults of `FluidBox.exe follow` (`--p4 1` gives P4's). P5 is
 built (2026-12-14): spray, foam and bubbles as secondary particles classified after Ihmsen et al. 2012, about
-0.45 ms per boat step (0.22 ms per 60 Hz frame), measured offline; the user's look check is pending. Next: the rest
-of P6 (rest, swell, frigate).
+0.45 ms per boat step (0.22 ms per 60 Hz frame), measured offline; the user's look check is pending. The
+rest of P6 is built (2026-12-27): a hull at rest on a swell makes nothing, after two faults of the pressure solve were
+found and fixed, and the frigate runs with a volume at its bow only. P7 is built (2026-12-27): a renderer that draws
+the water as it could look in the game, with pictures and films. The user said of its first pictures that "even the
+surface looks better"; whether the hull scenes look real is still theirs to say. Next: that check, then go or no-go.
 
 ## 1. Why a volume, after the first attempt
 
@@ -144,6 +147,8 @@ each step's look goes into the progress log before the next step.
 5. **P5. Spray, foam and bubbles** (P-F). The same scenes with the classified particles drawn. Look check by the user.
 6. **P6. Rest, swell and cost.** Scene rest with a swell (P-B); the narrow band (P-D); the resolution sweep (P-H)
    and frigate-12. A table of look against cost; the user decides go or no-go.
+7. **P7. The look** (added 2026-12-27; the user asked for dynamic water that looks convincing). A GPU renderer for the
+   same scenes: surface from the particles, see-through water, textured foam, spray, the open sea around the box.
 
 After a go: the milestone plan (renumbering release to M9), written from what the prototype settled.
 
@@ -529,3 +534,65 @@ Naming: the mod has its own `Volumetric` water setting (planets the plugin leave
     cover is 0.02). Limits: the foam is a per-column amount drawn into the surface (no thickness, no texture); spray
     is drawn as soft dots in a plain renderer; crests rarely trigger at 0.5 m cells, so most white comes from trapped air; the foam trail ends where
     the box ends (25 m behind the boat, 2.5 s at 10 m/s), so how it fades further back is for the milestone.
+
+- **2026-12-27, the rest of P6 and P7 (on Linux, FluidBox through Proton's Wine).**
+  - **Rest on a swell (P-B).** `--swell SCALE`: the hull rides seven waves as one piece (the plane that fits the swell
+    under it); in the box it is cut into 2.5 m slices, each at its height over the swell below it (up to 0.13 m at
+    scale 1, 0.40 m at 3). At first this failed in two ways, both there since P3–P4:
+    1. **The level sank** by 0.3 m around the hull in 12 s (with or without the narrow band). A top cell weighed the
+       same with one particle or eight, so any level within one cell was in balance and nothing brought stirred-out
+       water back. Now the air cell above the water gets the pressure that fits the fill of the cell below it, over
+       3 × 3 columns (`--surf`, `K_DIVERGENCE SURFQ`).
+    2. **Jets shot out from under the hull** after 10 s or more (22.6 m/s once). A lifted slice opens a thin layer
+       under its bottom; a cell there that held no particle counted as air at pressure 0, 1.5 m under water. Empty
+       cells right under the hull with no open air beside them are now water (`--roof`, `K_FLUIDMARK ROOF`).
+
+    With both (now defaults of `follow`): fastest water 0.1–0.7 m/s, no white water at scale 1 and 3, level +25 mm
+    after 60 s, not growing.
+  - **The fixes change the moving boat, towards the finer grid.** Boat-10 in a 50 × 31.5 m box, means over the last 4 s
+    of 10 s:
+
+    | Cells | Fixes | Bow | Side | Stern | Spray |
+    |---|---|---|---|---|---|
+    | 0.5 m | without | +1.54 m | +1.05 m | −1.62 / +0.55 m | 192 |
+    | 0.5 m | with | +2.05 m | +1.24 m | −1.63 / +1.02 m | 544 |
+    | 0.25 m, 2 substeps | without | +3.02 m | +1.61 m | −1.58 / +1.04 m | 10472 |
+    | 0.25 m, 2 substeps | with | +2.81 m | +2.06 m | −1.62 / +1.24 m | 15081 |
+
+    The bow at 0.5 m is still about 0.8 m lower than at 0.25 m.
+  - **A limit found:** the sort takes 1 048 576 keys (cells rounded up to tiles). The 55 × 31.5 m box at 0.25 m has more,
+    and its water silently vanished. It is an error now.
+  - **Cost** (game closed, one run at a time, ms per 30 Hz step). The boat without the fixes, P5's own settings, costs
+    3.70 here against 2.84–2.96 logged in P5, so compare these with each other only. Not looked into: Wine, or the
+    desktop, which used 23 % of the GPU.
+
+    | Scene | Cells | ms per step |
+    |---|---|---|
+    | boat-10, without the fixes | 0.5 m | 3.70 |
+    | boat-10 | 0.5 m | 3.73 |
+    | boat-10 | 0.35 m | 10.6 |
+    | boat at rest on a swell (hull faces every step) | 0.5 m | 3.93 |
+    | raft-13 | 0.5 m | 4.08 |
+    | frigate-12, bow only, 38 × 64 m box | 1 m | 1.29 |
+    | frigate-12, same box | 0.5 m | 8.66 |
+
+    At 0.25 m the boat took about 50 ms per step, measured with the game open and two runs at once.
+  - **Frigate-12.** 80 × 20 m, 5 m draft; the box holds the bow and the hull leaves through its back. 1 m cells give a
+    broad white bow wave about 6 m high that wets the deck (7 m above the water). Seen: in a box reaching 14 m to the
+    sides the wave was cut off square; 22 m is better, but its end still shows from above.
+  - **P7, the look** (`Look.cs`, `Shaders/Look.hlsl`; `--look VIEWS`, `--film VIEW`). The panels drew a blurred 0.5 m
+    height field, which hid most of what the simulation does. Now: the surface is the particles' isosurface at 0.25 m,
+    so crests overhang; the sea of long waves and ripples goes on past the box, which fades into it over 5 m; the water
+    absorbs and scatters light, mirrors the sky and the hull, and is paler where bubbles are; foam is a map in world
+    axes (0.125 m), broken up into cells and threads as it thins, which stays behind when the box has moved on; spray
+    is drawn as many small drops with motion blur, and mist. What was tried and left out: more smoothing of the
+    surface (tears thin water). Foam that follows its particles slowly left the front of the bow wave bare (a boat at
+    10 m/s is a metre further after 0.1 s): it now comes at once and goes slowly.
+  - **What drawing costs:** 41 ms for a 960 × 540 picture with 4 samples a pixel (marching the rays 32 ms, spray 4.9,
+    surface 3.2), and 0.55 ms per simulated frame for the foam map. This is a reference for the look, not a renderer
+    for the game: there the surface has to become a mesh or a depth pass drawn by the plugin's own water shader.
+  - **Pictures:** [boat-10](img/proto-p7-boat-10.jpg), [turning](img/proto-p7-boat-10-turn.jpg),
+    [at rest on a swell](img/proto-p7-rest-swell.jpg), [raft-13](img/proto-p7-raft-13.jpg),
+    [frigate-12](img/proto-p7-frigate-12.jpg), [jetski-30](img/proto-p7-jetski-30.jpg). The agent's reading: the bow
+    wave, the wash and the wake read as water; weak are lumps at the edge of thin water, spray on the hull's sides that
+    looks like dots, and the jetski's trail, which is too solid a white.

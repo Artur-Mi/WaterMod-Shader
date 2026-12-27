@@ -188,6 +188,8 @@ namespace FluidBox
             s.OpenSortEvery = (int)F(o, "opensort", 1);
             s.Apron = (int)F(o, "apron", 0);
             s.CullAbove = (int)F(o, "cull", 0);
+            s.HullRoof = F(o, "roof", 0) > 0;
+            s.SurfaceLevel = F(o, "surf", 0) > 0;
             s.FuseMove = F(o, "fusemove", 1) > 0;
             s.PackedPressure = F(o, "packedp", s.Solver == Solver.Sor ? 1 : 0) > 0;
             // P5: white water (the scenes with a hull switch it on by default).

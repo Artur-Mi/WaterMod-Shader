@@ -195,7 +195,7 @@ cbuffer Hull : register(b1)
     int NumPrims;
     int3 HullPad;
     float4 PrimA[MAX_PRIMS];   // xyz: centre in the hull frame (m); w: 0 box, 1 wedge
-    float4 PrimB[MAX_PRIMS];   // xyz: half size (m)
+    float4 PrimB[MAX_PRIMS];   // xyz: half size (m); w: its own speed up (m/s, P6 swell: used when HullPad.x is 1)
     float4 BoxMove;            // P4, K_TRANSFORM: x' = R x + t in cells; xy = (cos, sin) of R about y, zw = t (x, z)
 };
 
@@ -248,7 +248,21 @@ float HullSdf(float3 pm)
 float3 HullVelAt(float3 pm)
 {
     float3 r = pm - HullPos;
-    return HullVel + HullYawRate * float3(-r.z, 0, r.x);
+    float3 v = HullVel + HullYawRate * float3(-r.z, 0, r.x);
+    if (HullPad.x)
+    {
+        // P6: riding a swell, each slice of the hull goes up and down on its own over the flat sea of the box
+        float cs = cos(HullYaw), sn = sin(HullYaw), best = 1e9;
+        float3 l = float3(cs * r.x + sn * r.z, r.y, -sn * r.x + cs * r.z);
+        float up = 0;
+        for (int i = 0; i < NumPrims; i++)
+        {
+            float sd = SdBox(l - PrimA[i].xyz, PrimB[i].xyz);
+            if (sd < best) { best = sd; up = PrimB[i].w; }
+        }
+        v.y += up;
+    }
+    return v;
 }
 
 // The solid's velocity across a face (P6: computed where it is needed; K_SOLID used to store it every step): the walls
@@ -373,17 +387,29 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (Count[i] > 0) { Fluid[i] = 1; return; }
     int3 c = DecodeCell(i);
     if (c.y < BandY) { Fluid[i] = 1; return; }
-    int water = 0, closed = 0;
+    int water = 0, closed = 0, air = 0;
     [unroll] for (int a = 0; a < 3; a++)
     {
         [unroll] for (int side = 0; side < 2; side++)
         {
             if (Open[FaceIndex(a, c + side * E[a])] <= 0) { closed++; continue; }
             int3 nb = side ? c + E[a] : c - E[a];
-            if (CellInside(nb)) { if (Count[CellIndex(clamp(nb, 0, N - 1))] > 0) water++; }
+            if (CellInside(nb))
+            {
+                if (Count[CellIndex(clamp(nb, 0, N - 1))] > 0) water++;
+#if defined(ROOF)
+                else if (Open[FaceIndex(1, nb + E[1])] >= 1 && nb.y >= BandY) air++;
+#endif
+            }
             else if (GhostQ(nb) > 0) water++;
         }
     }
+#if defined(ROOF)
+    // P6: a thin layer under the hull's bottom often holds no particle in some cell. As air, at pressure 0 deep under
+    // the sea, it made water shoot in and out again as a jet. No air can be there: the hull is right above it, it lies
+    // below the calm level, and no neighbour is open air.
+    if (Open[FaceIndex(1, c + E[1])] < 1 && c.y + 1 <= RestY && water >= 1 && air == 0) { Fluid[i] = 1; return; }
+#endif
     Fluid[i] = (water + closed >= 5 && water >= 3) ? 1 : 0;
 }
 #endif
@@ -456,6 +482,30 @@ RWStructuredBuffer<float> Div : register(u0);
 #if !defined(RESIDUAL)
 RWStructuredBuffer<float> P : register(u1);
 #endif
+#if defined(SURFQ)
+// P6: the pressure of the air cell right above the water, from how full the water's top cell is. Without it a top cell
+// weighs the same with one particle or eight: any level within one cell was in balance, and a hull stirring the water
+// let it drain by up to a cell with nothing to bring it back. As in GhostQ, the pressure of a column of level h is
+// g (h + 1/2 - y), so here it is g (fill - 1): exact along the surface too. The fill is the mean over 3 x 3 columns
+// clear of the hull; a drop in the air (nothing under it) gets none.
+StructuredBuffer<int> Raw : register(t3);
+float SurfaceQ(int3 c)
+{
+    if (c.y < 2 || Count[CellIndex(c - int3(0, 1, 0))] == 0 || Count[CellIndex(c - int3(0, 2, 0))] == 0) return 0;
+    float sum = 0, n = 0;
+    [unroll] for (int z = -1; z <= 1; z++) [unroll] for (int x = -1; x <= 1; x++)
+    {
+        int3 b = c + int3(x, -1, z);
+        if (!CellInside(b)) continue;
+        bool clear = true;
+        [unroll] for (int a = 0; a < 3; a++) clear = clear && Open[FaceIndex(a, b)] >= 1 && Open[FaceIndex(a, b + E[a])] >= 1;
+        if (!clear) continue;
+        sum += Count[CellIndex(b + int3(0, 1, 0))] > 0 ? 1 : saturate(Raw[CellIndex(b)] / (float)PPC);
+        n++;
+    }
+    return n > 0 ? Dt * Gravity * Dx * (sum / n - 1) : 0;
+}
+#endif
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -470,7 +520,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #else
         Div[i] = 0;
 #endif
-#if !defined(RESIDUAL)
+#if defined(SURFQ)
+        P[i] = SurfaceQ(DecodeCell(i));
+#elif !defined(RESIDUAL)
         P[i] = 0;
 #endif
         return;
@@ -622,6 +674,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     bool hf = CountAt(c) > 0 || gh > 0;
     if (lf || hf)
     {
+#if defined(SURFQ)
+        lf = hf = true;   // air cells hold 0, or SurfaceQ next to the water
+#endif
         float pl = CellInside(lo) ? (lf ? P[CellIndex(clamp(lo, 0, N - 1))] : 0) : gl;
         float ph = CellInside(c) ? (hf ? P[CellIndex(clamp(c, 0, N - 1))] : 0) : gh;
         Vel[f] -= (ph - pl) / Dx;

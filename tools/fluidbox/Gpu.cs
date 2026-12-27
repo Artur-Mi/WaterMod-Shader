@@ -38,15 +38,31 @@ namespace FluidBox
             foreach (var (n, v) in extra) macros.Add(new ShaderMacro(n, v));
             string path = Path.Combine(shaderDir, file);
             string source = File.ReadAllText(path);
-            using (var result = ShaderBytecode.Compile(source, "__compute_shader", "cs_5_0", ShaderFlags.OptimizationLevel3,
-                       EffectFlags.None, macros.ToArray(), null, path))
+            // Compiling all kernels takes longer than most runs: the bytecode is kept under a hash of the source and macros.
+            string key = source + "|" + string.Join(";", macros.ConvertAll(m => m.Name + "=" + m.Definition));
+            string cached;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                cached = Path.Combine(shaderDir, "..", "obj", "cso", BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key))).Replace("-", "") + ".cso");
+            byte[] code;
+            if (File.Exists(cached)) code = File.ReadAllBytes(cached);
+            else
             {
-                if (result.HasErrors || result.Bytecode == null)
-                    throw new Exception($"{file} {kernel}: {result.Message}");
-                var cs = new ComputeShader(Device, result.Bytecode);
-                owned.Add(cs);
-                return cs;
+                using (var result = ShaderBytecode.Compile(source, "__compute_shader", "cs_5_0", ShaderFlags.OptimizationLevel3,
+                           EffectFlags.None, macros.ToArray(), null, path))
+                {
+                    if (result.HasErrors || result.Bytecode == null)
+                        throw new Exception($"{file} {kernel}: {result.Message}");
+                    code = result.Bytecode.Data;
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(cached));
+                // Written aside and moved, so that a run beside this one never reads half a file
+                string part = cached + "." + System.Diagnostics.Process.GetCurrentProcess().Id;
+                File.WriteAllBytes(part, code);
+                try { File.Move(part, cached); } catch (IOException) { File.Delete(part); }
             }
+            var cs = new ComputeShader(Device, code);
+            owned.Add(cs);
+            return cs;
         }
 
         public string Disassemble(string file, string kernel, params (string, string)[] extra)

@@ -73,3 +73,15 @@ Files: `Gpu.cs` (device, compiling, buffers, timestamp timers), `Fluid.cs` (the 
 `Program.cs` (P1-P2 scenes and measurements), `HullScene.cs` (P3), `FollowScene.cs` (P4), `Render.cs` (software renderer: views, height map,
 slices), `Image.cs` (PNG output), `Shaders/Fluid.hlsl` (the kernels).
 
+P6 fixes (`follow`; on by default, `0` switches them off): `--surf` (the surface's pressure follows how full its cells
+are), `--roof` (no air bubbles under the hull). `--swell SCALE` puts the hull on a swell (with `--speed 0`: scene rest),
+`--levels 1` prints the level and the fastest water every 2 s, `--boat frigate` is the 80 m hull with its box at the bow.
+
+P7 look (`follow`): `--look VIEWS` draws with the GPU renderer in place of the panels: views (commas) `chase`, `bow`,
+`side`, `top`, `wake`, and for the frigate `fbow`, `fside`, `fchase`; at `--shots TIMES` (s, commas; default the end), into
+`out/<name>-look.png`. `--film VIEW` writes every frame after `--from S` (3) as JPEG into `out/film-<name>/`; make a
+film of it with `ffmpeg -framerate 30 -i %04d.jpg film.mp4`. `--width --height` (960 × 540), `--sea` (the waves' scale), `--trail` (s
+until foam behind the box has faded, 7), `--foamgain`, `--spraygain`, `--mist`, `--smooth` (passes over the surface, 2),
+`--r0`, `--calmlow --calmhigh` (m: smaller differences from the calm sea are not shown), `--edge` (m, the box's fade), `--sunx --suny --sunz`.
+
+Compiled kernels are kept in `obj/cso`, by their source.

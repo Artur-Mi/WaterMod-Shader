@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace FluidBox
 {
@@ -39,6 +40,11 @@ namespace FluidBox
                     ahead = 8; behind = 26; side = 10; dxDefault = 0.25f; seconds = 6; depthDefault = 4;
                     substepsDefault = 4;
                     break;
+                case "frigate":
+                    // P6: only the bow is in the box; the hull leaves through the box's back
+                    hull = Hull.Blocky("frigate", 80, 20, 5, bow, 5, 12);
+                    ahead = 14; behind = -56; side = 14; depthDefault = 10; dxDefault = 1;
+                    break;
                 default:
                     hull = Hull.Blocky("boat", 20, 7.5f, 1.5f, bow);
                     if (p4) { ahead = 15; behind = 35; side = 18; }
@@ -49,7 +55,7 @@ namespace FluidBox
             behind = Program.F(o, "behind", behind);
             side = Program.F(o, "side", side);
             seconds = Program.F(o, "seconds", seconds);
-            float depth = Program.F(o, "depth", depthDefault), air = Program.F(o, "air", 4);
+            float depth = Program.F(o, "depth", depthDefault), air = Program.F(o, "air", boat == "frigate" ? 8 : 4);
             if (!o.ContainsKey("dx")) o = new Dictionary<string, string>(o) { ["dx"] = dxDefault.ToString(System.Globalization.CultureInfo.InvariantCulture) };
             if (!p4)
             {
@@ -61,6 +67,7 @@ namespace FluidBox
                 {
                     ["band"] = ((int)Math.Round((jet ? 2f : 3f) / dxNow)).ToString(),
                     ["pbytes"] = "48", ["opensort"] = jet ? "2" : "4", ["apron"] = "1", ["iters"] = "10",
+                    ["surf"] = "1", ["roof"] = "1",   // the swell fixes (P6)
                     ["hz"] = jet ? "60" : "30",
                 };
                 o = new Dictionary<string, string>(o);
@@ -83,6 +90,9 @@ namespace FluidBox
             // The hull, still in the box: its centre `behind + L/2` from the back, in the middle across, at the calm
             // level. In the world it starts at the origin heading +x.
             float hx = behind + L / 2, hz = side + B / 2;
+            // P6, --swell SCALE: the hull rides Look's waves; the box stays a flat sea (P-B)
+            float swell = Program.F(o, "swell", 0);
+            if (swell > 0) hull.Slice(2.5f);
             hull.X = hx; hull.Y = depth; hull.Z = hz; hull.Yaw = 0;
             double wx = 0, wz = 0, heading = 0;
             double boxYaw = heading;
@@ -99,6 +109,18 @@ namespace FluidBox
                               $"{depth} m of water, {(openFloor ? "open" : "solid")} floor), {parts.Length} particles " +
                               $"(pool {fluid.NumParticles}); hull {L} x {B} m, draft {hull.Draft} m; {substeps} substep(s)");
 
+            // P7: --look VIEWS draws with the GPU renderer (Look.cs) instead of the plain panels: a picture of each view at
+            // --shots times (s, commas), or every frame from --from s to the end as JPEG for a film (--film VIEW).
+            bool film = o.TryGetValue("film", out var filmView);
+            bool looking = o.TryGetValue("look", out var lookViews) || film;
+            var look = looking ? new Look(gpu, fluid, o, (int)Program.F(o, "width", 960), (int)Program.F(o, "height", 540)) : null;
+            var shots = (o.TryGetValue("shots", out var sh) ? sh : (seconds - 0.01f).ToString(System.Globalization.CultureInfo.InvariantCulture)).Split(',')
+                .Select(x => (int)Math.Round(float.Parse(x, System.Globalization.CultureInfo.InvariantCulture) * rate)).ToArray();
+            string filmDir = Path.Combine(outDir, "film-" + name);
+            if (film) { Directory.CreateDirectory(filmDir); foreach (var old in Directory.GetFiles(filmDir, "*.jpg")) File.Delete(old); }
+            int filmed = 0, filmFrom = (int)(Program.F(o, "from", 3) * rate);
+
+            float liftMax = 0, push = Program.F(o, "push", 1);
             const float ramp = 1.5f, turnStart = 3, turnRamp = 1;
             int frames = (int)Math.Round(seconds * rate);
             var timer = new StageTimer(gpu);
@@ -136,6 +158,24 @@ namespace FluidBox
                     hull.Moved = true;
                     boxYaw = yaw1; cornerX = nCornerX; cornerZ = nCornerZ;
 
+                    if (swell > 0)
+                    {
+                        // Each slice by its height over the swell below it (the mean across the beam)
+                        var ride = Look.Ride(wx, wz, yaw1, hull, t, swell);
+                        double soft = a;   // from a flat sea to the swell over the first 1.5 s
+                        for (int q = 0; q < hull.Prims.Count; q++)
+                        {
+                            var pr = hull.Prims[q];
+                            double under = 0;
+                            for (int e = -1; e <= 1; e++)
+                                under += Look.Sea(wx + c1 * pr.Cx - s1 * e * B / 3, wz + s1 * pr.Cx + c1 * e * B / 3, t, swell) / 3;
+                            float lift = (float)((ride.heave + ride.ahead * pr.Cx - under) * soft);
+                            pr.LiftSpeed = push * (lift - pr.Lift) / s.Dt;
+                            pr.Lift = lift;
+                            hull.Prims[q] = pr;
+                            liftMax = Math.Max(liftMax, Math.Abs(lift));
+                        }
+                    }
                     // In the box the hull keeps still; its velocity is its world velocity in the box's axes.
                     hull.Vx = v; hull.Vz = 0; hull.YawRate = yawRate;
                     fluid.WantPot = frame == frames && sub == substeps - 1;
@@ -148,6 +188,28 @@ namespace FluidBox
                     var cnt = fluid.Counter.Read<int>();
                     Console.WriteLine($"  t={frame / (int)rate,3} s  living {cnt[0]}  refilled since the sort {cnt[1]}  died: box move {cnt[2]}, " +
                                       $"leaving {cnt[3]}, under the band {cnt[4]}; born from under the band {cnt[5]}");
+                }
+                if (o.ContainsKey("levels") && frame % (int)(2 * rate) == 0)
+                {
+                    var sn = Snapshot.Take(fluid, hull, depth, frame / rate);
+                    double near = 0; int nn = 0;
+                    for (int q = 0; q < s.Nx * s.Nz; q++)
+                        if (!sn.UnderHull[q] && q % s.Nx >= s.SpongeCells && q % s.Nx < s.Nx - s.SpongeCells && q / s.Nx >= s.SpongeCells && q / s.Nx < s.Nz - s.SpongeCells) { near += sn.Height[q] - depth; nn++; }
+                    double fastest = 0;
+                    foreach (var q in sn.Particles) if (q.PadP != 0) fastest = Math.Max(fastest, Math.Sqrt(q.Vx * q.Vx + q.Vy * q.Vy + q.Vz * q.Vz));
+                    Console.WriteLine($"  t={frame / rate,4:0} s  mean level inside the sponge {1000 * near / nn:+0;-0} mm, fastest water {fastest:0.0} m/s, white made {fluid.WCounter.Read<int>()[0]}");
+                }
+                if (looking)
+                {
+                    look.Update(frame / rate, 1 / rate, cornerX, cornerZ, boxYaw, wx, wz);
+                    if (film && frame > filmFrom)
+                    {
+                        var v = Look.Views[filmView];
+                        Look.SaveJpeg(look.Frame(v.eye, v.target, v.fov, null, true), Path.Combine(filmDir, $"{filmed++:0000}.jpg"));
+                    }
+                    else if (!film && Array.IndexOf(shots, frame) >= 0)
+                        rows.Add(lookViews.Split(',').Select(q => { var v = Look.Views[q]; return look.Frame(v.eye, v.target, v.fov, $"{name} {q} t={frame / rate:0.0} s", true); }).ToList());
+                    continue;
                 }
                 bool pic = Array.IndexOf(snapAt, frame) >= 0;
                 bool sample = frame > avgFrom && (frames - frame) % avgEvery == 0;
@@ -164,6 +226,16 @@ namespace FluidBox
                     last = snap;
                 }
             }
+            if (looking)
+            {
+                Console.WriteLine($"GPU time per step:\n{timer.Report()}\nper simulated frame:\n{look.Prepare.Report()}\nper picture ({look.Draw.Frames}):\n{look.Draw.Report()}");
+                if (rows.Count > 0) { Views.Grid(rows).Save(Path.Combine(outDir, name + "-look.png")); Console.WriteLine("Wrote out/" + name + "-look.png"); }
+                if (film) Console.WriteLine($"Wrote {filmed} frames to out/film-{name}");
+                look.Dispose();
+                timer.Dispose();
+                return;
+            }
+            if (swell > 0) Console.WriteLine($"  riding the swell x {swell}: the hull's slices move by up to {liftMax:0.00} m against the water under them");
             HullScene.Measure(last);
             if (avgN > 0)
                 Console.WriteLine($"  mean of {avgN} over the last 4 s: bow wave {avg[0] / avgN:+0.00;-0.00} m, side wash {avg[1] / avgN:+0.00;-0.00} m, " +

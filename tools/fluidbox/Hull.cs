@@ -13,6 +13,7 @@ namespace FluidBox
         {
             public float Cx, Cy, Cz, Hx, Hy, Hz;
             public bool Wedge;
+            public float Lift, LiftSpeed;   // P6: riding a swell, this slice's height over the flat sea against rest, and its speed
         }
 
         public const int MaxPrims = 16;
@@ -28,6 +29,23 @@ namespace FluidBox
         // P4: how the box moved this step (K_TRANSFORM): x' = R x + t in cells, R about y by (MoveCos, MoveSin).
         public bool Moved;
         public float MoveCos = 1, MoveSin, MoveTx, MoveTz;
+
+        /// <summary>P6: slices the hull across its length so that each can follow its own height over the swell.</summary>
+        public void Slice(float length)
+        {
+            Riding = true;
+            var old = Prims.ToArray();
+            Prims.Clear();
+            foreach (var p in old)
+            {
+                int n = p.Wedge ? 1 : Math.Max(1, (int)Math.Round(2 * p.Hx / length));
+                float h = p.Hx / n;
+                for (int i = 0; i < n; i++) { var q = p; q.Hx = h; q.Cx = p.Cx - p.Hx + h * (2 * i + 1); Prims.Add(q); }
+            }
+        }
+
+        /// <summary>P6: riding a swell (its slices move on their own).</summary>
+        public bool Riding;
 
         public void Add(float x0, float x1, float y0, float y1, float z0, float z1, bool wedge = false) =>
             Prims.Add(new Prim
@@ -63,7 +81,7 @@ namespace FluidBox
             float s = 1e9f;
             foreach (var p in Prims)
             {
-                float qx = lx - p.Cx, qy = ly - p.Cy, qz = lz - p.Cz;
+                float qx = lx - p.Cx, qy = ly - p.Cy - p.Lift, qz = lz - p.Cz;
                 float ax = Math.Abs(qx) - p.Hx, ay = Math.Abs(qy) - p.Hy, az = Math.Abs(qz) - p.Hz;
                 float ox = Math.Max(ax, 0), oy = Math.Max(ay, 0), oz = Math.Max(az, 0);
                 float sd = (float)Math.Sqrt(ox * ox + oy * oy + oz * oz) + Math.Min(Math.Max(ax, Math.Max(ay, az)), 0);
@@ -78,19 +96,21 @@ namespace FluidBox
         }
 
         /// <summary>The Hull constant buffer (b1) of Fluid.hlsl.</summary>
-        public float[] Constants()
+        /// <param name="rigid">as the hull looks (in one piece), not as the box's flat sea sees it</param>
+        public float[] Constants(bool rigid = false)
         {
             if (Prims.Count > MaxPrims) throw new Exception("too many hull primitives");
             var c = new float[ConstantFloats];
             c[0] = X; c[1] = Y; c[2] = Z; c[3] = Yaw;
             c[4] = Vx; c[5] = Vy; c[6] = Vz; c[7] = YawRate;
             c[8] = BitConverter.ToSingle(BitConverter.GetBytes(Prims.Count), 0);
+            c[9] = BitConverter.ToSingle(BitConverter.GetBytes(Riding ? 1 : 0), 0);
             for (int i = 0; i < Prims.Count; i++)
             {
                 var p = Prims[i];
                 int a = 12 + 4 * i, b = 12 + 4 * MaxPrims + 4 * i;
-                c[a] = p.Cx; c[a + 1] = p.Cy; c[a + 2] = p.Cz; c[a + 3] = p.Wedge ? 1 : 0;
-                c[b] = p.Hx; c[b + 1] = p.Hy; c[b + 2] = p.Hz;
+                c[a] = p.Cx; c[a + 1] = p.Cy + (rigid ? 0 : p.Lift); c[a + 2] = p.Cz; c[a + 3] = p.Wedge ? 1 : 0;
+                c[b] = p.Hx; c[b + 1] = p.Hy; c[b + 2] = p.Hz; c[b + 3] = p.LiftSpeed;
             }
             int m = 12 + 8 * MaxPrims;
             c[m] = MoveCos; c[m + 1] = MoveSin; c[m + 2] = MoveTx; c[m + 3] = MoveTz;

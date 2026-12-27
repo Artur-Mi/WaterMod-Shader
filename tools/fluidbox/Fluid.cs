@@ -71,6 +71,8 @@ namespace FluidBox
         public int CullAbove;            // the sort keeps at most this many particles per cell (0: no cull)
         public bool FuseMove = true;     // apply the box move in the sort or grid to particles, not in a pass of its own
         public bool PackedPressure = true;   // pressure from per-cell packed coefficients, red-black on half the threads
+        public bool HullRoof;             // empty cells right under the hull, away from open air, are water (K_FLUIDMARK ROOF)
+        public bool SurfaceLevel;         // the air next to the water gets its pressure from the top cell's fill (K_DIVERGENCE SURFQ)
         // P5: white water (secondary particles after Ihmsen et al. 2012). Rates are new secondary particles per water
         // particle and second; the clamps are Ihmsen's tau_min, tau_max.
         public bool White;
@@ -138,6 +140,8 @@ namespace FluidBox
             int tx = (s.Nx + 3) / 4, ty = (s.Ny + 3) / 4, tz = (s.Nz + 3) / 4;
             NumTiles = tx * ty * tz;
             NumKeys = NumTiles * 64;
+            // The sort's prefix sum has two levels of 1024: with more keys the water silently vanished (P7)
+            if (NumKeys > 1024 * 1024) throw new Exception($"the box has {NumKeys} sort keys, the sort takes 1048576: make the box smaller or the cells larger");
             KeyCount = gpu.Structured<int>(NumKeys);
             KeyStart = gpu.Structured<int>(NumKeys);
             Cursor = gpu.Structured<int>(NumKeys);
@@ -164,14 +168,16 @@ namespace FluidBox
             csP2G = gpu.Compile(f, "K_P2G", pf);
             csP2GLoose = gpu.Compile(f, "K_P2G", pf, ("LOOSE", "1"));
             csNormalize = s.BandCells > 0 ? gpu.Compile(f, "K_NORMALIZE", ("BAND", "1")) : gpu.Compile(f, "K_NORMALIZE");
-            csDivergence = s.PackedPressure ? gpu.Compile(f, "K_DIVERGENCE", ("PACKED", "1")) : gpu.Compile(f, "K_DIVERGENCE");
+            if (s.SurfaceLevel && !s.PackedPressure) throw new Exception("--surf needs --packedp 1");
+            csDivergence = s.SurfaceLevel ? gpu.Compile(f, "K_DIVERGENCE", ("PACKED", "1"), ("SURFQ", "1"))
+                : s.PackedPressure ? gpu.Compile(f, "K_DIVERGENCE", ("PACKED", "1")) : gpu.Compile(f, "K_DIVERGENCE");
             csResidual = gpu.Compile(f, "K_DIVERGENCE", ("RESIDUAL", "1"));
             csJacobi = gpu.Compile(f, "K_JACOBI");
             csSorRed = gpu.Compile(f, "K_SOR", ("PARITY", "0"));
             csSorBlack = gpu.Compile(f, "K_SOR", ("PARITY", "1"));
             csSorPRed = gpu.Compile(f, "K_SORP", ("PARITY", "0"));
             csSorPBlack = gpu.Compile(f, "K_SORP", ("PARITY", "1"));
-            csGradient = gpu.Compile(f, "K_GRADIENT");
+            csGradient = s.SurfaceLevel ? gpu.Compile(f, "K_GRADIENT", ("SURFQ", "1")) : gpu.Compile(f, "K_GRADIENT");
             csExtrap = gpu.Compile(f, "K_EXTRAP");
             csG2P = gpu.Compile(f, "K_G2P", pf);
             csSortCount = gpu.Compile(f, "K_SORTCOUNT", pf);
@@ -181,7 +187,7 @@ namespace FluidBox
             csScatter = gpu.Compile(f, "K_SCATTER", pf);
             csP2GTile = gpu.Compile(f, "K_P2G_TILE", pf, ap);
             csSolid = gpu.Compile(f, "K_SOLID");
-            csMark = gpu.Compile(f, "K_FLUIDMARK");
+            csMark = s.HullRoof ? gpu.Compile(f, "K_FLUIDMARK", ("ROOF", "1")) : gpu.Compile(f, "K_FLUIDMARK");
             csSortTotal = gpu.Compile(f, "K_SORTTOTAL");
             csMarkTail = gpu.Compile(f, "K_MARKTAIL", pf);
             csTransform = gpu.Compile(f, "K_TRANSFORM", pf);
@@ -270,7 +276,7 @@ namespace FluidBox
                 t?.Mark("move box");
             }
             SetK();
-            if (float.IsNaN(solidX) || Hull.X != solidX || Hull.Y != solidY || Hull.Z != solidZ || Hull.Yaw != solidYaw)
+            if (Hull.Riding || float.IsNaN(solidX) || Hull.X != solidX || Hull.Y != solidY || Hull.Z != solidZ || Hull.Yaw != solidYaw)
             {
                 Run(csSolid, Groups(NumFaces), new GpuBuffer[0], new[] { Open });
                 solidX = Hull.X; solidY = Hull.Y; solidZ = Hull.Z; solidYaw = Hull.Yaw;
@@ -322,7 +328,7 @@ namespace FluidBox
 
             Run(csNormalize, Groups(NumFaces), S.BandCells > 0 ? new[] { Mom, Wt, Open, VelDeep } : new[] { Mom, Wt, Open },
                 new[] { Vel, Valid });
-            Run(csDivergence, Groups(NumCells), new[] { Vel, Flag, Open }, new[] { S.PackedPressure ? Coef : Div, P });
+            Run(csDivergence, Groups(NumCells), S.SurfaceLevel ? new[] { Vel, Flag, Open, Count } : new[] { Vel, Flag, Open }, new[] { S.PackedPressure ? Coef : Div, P });
             t?.Mark("grid+div");
 
             var p = P;
