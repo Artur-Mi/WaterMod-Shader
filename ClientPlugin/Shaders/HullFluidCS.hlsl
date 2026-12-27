@@ -1665,6 +1665,33 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
 
 //--------------------------------------------------------------------------------------------------------------------
+#if defined(K_TOP) || defined(K_PSPLAT) || defined(K_PATCH) || defined(K_PSMOOTH) || defined(K_PSLOPE)
+// Step 5: the height patch, with the values the user chose the look of (step 2; tools/fluidbox/Look.cs has the same defaults).
+#define PATCH_POOL NumParticles
+#define PATCH_REST BoxSize.w
+#define PATCH_BOX (N.xz * Dx)
+static const float Thin = 1.5, Full = 8;                // cells; particles: fewer than that behind a height lower it
+static const float PatchBias = 0.74 * Dx;               // m: the highest particle lies that much over the true level
+static const float BallR = 0.9 * Dx;                    // m
+static const float CalmLow = 0.02, CalmHigh = 0.14;     // m: the particles' grain on calm water is no wave
+static const float EdgeFade = 5;                        // m: the patch ends in the calm sea
+static const float Fresh = 1 - exp(-Dt / 0.2);          // averaged over 0.2 s in the ship's frame
+#include "HullPatchKernels.hlsli"
+#endif
+
+#if defined(K_PBLEND)
+// Once per frame: the patch between the last two steps, so that 30 steps a second do not show as jumps.
+Texture2D<float4> Before : register(t0);
+Texture2D<float4> Now : register(t1);
+RWTexture2D<float4> Out : register(u0);
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int2)id.xy >= N.xz * 2)) return;
+    Out[id.xy] = lerp(Before[id.xy], Now[id.xy], PatchParams.x) * PatchParams.y;
+}
+#endif
+
 #if defined(K_TEST)
 // P1: a timed test dispatch that writes i * 2 + 1.
 RWStructuredBuffer<int> Out : register(u0);

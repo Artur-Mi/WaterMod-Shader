@@ -11,7 +11,7 @@ public struct HullConstants
 {
     public Vector4 FieldX, FieldY, FieldZ, FieldSize, HullAt0, HullSpin, BoxMove, BoxSize, SwellX, SwellZ, SwellFrac;
     public Vector4I SwellCell;
-    public Vector4 BoxAxisX, BoxAxisY, BoxAxisZ, Pad;
+    public Vector4 BoxAxisX, BoxAxisY, BoxAxisZ, PatchParams;
 }
 
 /// <summary>
@@ -156,7 +156,17 @@ public sealed class HullBox
         H.HullSpin = new Vector4(spin, 0);
     }
 
-    /// <summary>For the debug view: from metres off the camera to the box's metres.</summary>
+    /// <summary>
+    /// Whether a point is over or under the box where <see cref="Place"/> last put it. Its height is left to the caller.
+    /// </summary>
+    public bool Holds(Vector3D point)
+    {
+        Vector3D from = point - Corner;
+        double x = Vector3D.Dot(from, X), z = Vector3D.Dot(from, Z);
+        return x > 0 && z > 0 && x < Nx * Dx && z < Nz * Dx;
+    }
+
+    /// <summary>For the sea's shaders: from metres off the camera to the box's metres.</summary>
     public void SetView(Vector3D camera)
     {
         Vector3D from = camera - Corner;

@@ -84,12 +84,16 @@ static MyCubeGrid Boat { get { return MyEntities.GetEntities().OfType<MyCubeGrid
 [MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
 class Driver : MySessionComponentBase
 {
-    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius; double t, way;
+    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; double t, way;     // Eye, Target: a camera that goes along, in the boat's level frame
     public override void UpdateBeforeSimulation()
     {
         if (Grid == null || Grid.MarkedForClose) { Grid = null; return; }
-        t += 1 / 60.0; way += Speed / 60 * Math.Min(1, t / 2); double a = way / Radius, wild = Math.Min(1, t / 4);
+        t += 1 / 60.0; way += Speed / 60 * Math.Min(1, t / 2); double a = way / Radius, wild = Wild * Math.Min(1, t / 4);
         Grid.PositionComp.SetWorldMatrix(MatrixD.CreateTranslation(-Middle) * MatrixD.CreateRotationX(0.10 * wild * Math.Sin(1.1 * t)) * MatrixD.CreateRotationZ(0.05 * wild * Math.Sin(0.8 * t))
             * MatrixD.CreateRotationY(-a) * MatrixD.CreateTranslation(Radius * Math.Sin(a), 0.4 * wild * Math.Sin(0.9 * t), Radius * (1 - Math.Cos(a))) * Place);
+        if (Eye == null || Target == null) return;
+        var level = MatrixD.CreateRotationY(-a) * MatrixD.CreateTranslation(Radius * Math.Sin(a), 0, Radius * (1 - Math.Cos(a))) * Place;
+        MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, Vector3D.Transform(Eye.Value, level));
+        MySpectatorCameraController.Static.SetTarget(Vector3D.Transform(Target.Value, level), Place.Up);
     }
 }

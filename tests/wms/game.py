@@ -43,6 +43,19 @@ var hull = Static("Bridge.HullShape", "Current");
 Console.Write(string.Join("|", "steps=" + Static("Render.HullFluid", "step"), "hull_failed=" + (((bool)Static("Render.HullFluid", "Failed")) || (bool)Static("Bridge.HullShape", "failed")), "ship=" + (hull == null ? "" : "" + Get(hull, "GridId")), "boat=" + (Boat == null ? "" : "" + Boat.EntityId)));
 """
 
+CRUISE = """
+var driver = new Driver { Grid = Boat, Place = Place($place$), Middle = new Vector3D(8.75, 0.25, 2.5), Speed = 10, Radius = 150, Wild = 0, Eye = $eye$, Target = $target$ };
+MySession.Static.RegisterComponent(driver, MyUpdateOrder.BeforeSimulation, 0); AppDomain.CurrentDomain.SetData("wms-driver", driver); yield return null;
+"""
+
+ALONG = """
+dynamic driver = AppDomain.CurrentDomain.GetData("wms-driver"); driver.Eye = $eye$; driver.Target = $target$; for (int i = 0; i < 30; i++) yield return null;
+"""
+
+WAVES = """
+Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "strength=" + N((float)Static("Render.HullFluid", "strength")), "hull_failed=" + (((bool)Static("Render.HullFluid", "Failed")) || (bool)Static("Bridge.HullShape", "failed"))));
+"""
+
 AIM = """
 Look($place$, $eye$, $target$); yield return null; yield return null; yield return null;
 """
@@ -200,6 +213,54 @@ def _hull_view(mcp, scene, folder):
     return faults, now
 
 
+def _mean(pictures):
+    """The mean of several pictures, small and grey: the swell and the ripples even out, what goes along with the boat stays."""
+    import io
+    from PIL import Image
+    small = [list(Image.open(io.BytesIO(p)).convert("L").resize((160, 90)).getdata()) for p in pictures]
+    return [sum(x) / len(small) for x in zip(*small)]
+
+
+def _bow_wave(mcp, scene, folder):
+    """(faults, numbers): nothing at rest; under way the sea around the boat differs from the plain one by more than it does from itself."""
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(WAVES, timeout=20).split("|"))
+    faults, now = [], {"at_rest": read()["shown"]}
+    if now["at_rest"] == "True":
+        faults.append("a boat at rest makes waves")
+    mcp.run(CRUISE, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
+    for _ in range(15):
+        mcp.run(WAIT, timeout=60, ticks=120)
+        state = read()
+        if state["shown"] == "True" and float(state["strength"]) == 1 or state["hull_failed"] == "True":
+            break
+    if state["shown"] != "True":
+        return faults + ["the boat under way makes no waves"], {**now, **state}
+    mcp.run(WAIT, timeout=60, ticks=480)                     # the wave builds up, and a clean window of the timer
+    cost = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
+    now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"], sea_ms_with=cost["sea"])
+    views = (("side", scene.eye, scene.target), ("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)))
+    means = {}
+    for on in ("true", "false", "again"):
+        mcp.run(SET, timeout=20, pairs="HullWater=" + ("true" if on == "true" else "false"))
+        for name, eye, target in views if on != "again" else views[:1]:
+            mcp.run(ALONG, timeout=30, eye=eye, target=target)
+            shots = []
+            for i in range(4 if name == "side" else 1):
+                shots.append(mcp.picture())
+                mcp.run(WAIT, timeout=60, ticks=40)
+            (folder / f"{name}{'' if on == 'true' else '_' + ('off' if on == 'false' else on)}.jpg").write_bytes(shots[0])
+            if name == "side":
+                means[on] = _mean(shots)
+    apart = lambda a, b: round(sum(abs(x - y) for x, y in zip(means[a], means[b])) / len(means[a]), 2)
+    now["differs"], now["by_itself"] = apart("true", "false"), apart("false", "again")
+    now["hull_failed"] = read()["hull_failed"]
+    if now["hull_failed"] == "True":
+        faults.append("the hull water switched itself off")
+    if now["differs"] < 1.5 * now["by_itself"]:
+        faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
+    return faults, now
+
+
 def _wet(picture, top, bottom):
     """Share of the pixels that the debug view Underwater says lie behind water, between two heights (0..1) of the picture's middle fifth."""
     import io
@@ -312,7 +373,7 @@ def run(mcp, scene, log):
     try:
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
-            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view)
+            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave)
         if scene.dry_room:
             mcp.run(ROOM, timeout=60, place=scene.place)
         # the shaders come when the sea is first drawn, beside the game (13 s when none are shipped); the timer reports every 5 s
@@ -358,6 +419,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.no_black:
             wrong, numbers = _waterline(mcp, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.bow_wave:
+            wrong, numbers = _bow_wave(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.dry_room:

@@ -207,6 +207,7 @@ namespace FluidBox
             for (int i = 0; i < n; i++)
                 if (Math.Abs(a0[2 * i].X) < 1) drift.Add(Math.Abs(a1[2 * i].X - a0[2 * i].X) / dt);
             drift.Sort();
+            PatchCheck.Run(gpu, box, seed, (what, much, most, unit) => Say(what, much, most, unit));
             Say($"boat {seed}: the hull's own velocity against its motion (95 % of {drift.Count} points)", drift[(int)(0.95 * drift.Count)], 0.15, "m/s");
         }
     }

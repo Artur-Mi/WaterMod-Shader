@@ -20,7 +20,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "DryRooms.hlsli" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "DryRooms.hlsli" };
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>

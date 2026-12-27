@@ -70,6 +70,7 @@ public class Config : INotifyPropertyChanged
     private bool gpuTiming = false;
     private bool useModUnderwaterFog = false;
     private bool dryRooms = true;
+    private bool hullWater = false;
     private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
     private float darkDepth = 250f;
@@ -211,6 +212,13 @@ public class Config : INotifyPropertyChanged
     {
         get => dryRooms;
         set => SetField(ref dryRooms, value);
+    }
+
+    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull. In the works, without foam and spray yet; costs a strong GPU's worth")]
+    public bool HullWater
+    {
+        get => hullWater;
+        set => SetField(ref hullWater, value);
     }
 
     [Checkbox(description: "Use the colour below as the deep sea colour instead of the planet's colour from the Water Mod")]

@@ -42,7 +42,7 @@ public sealed class OceanQuadtree
     private double radius;
     private Vector3D tideDir;
     private double tideHeight;
-    private double waveAmplitude;  // |WaveHeight * weather|, metres
+    private double waveAmplitude;  // |WaveHeight * weather| and what a ship's waves add, metres: for culling only
     private double waveTimer;
     private double waveScale;
     private Vector3D cameraDirFromCenter;
@@ -57,9 +57,9 @@ public sealed class OceanQuadtree
     private Vector3 anchorOffset;
 
     public void Select(Vector3D centerRelToCamera, double waterRadius, Vector3D tideDirection, double tideAmplitude,
-        double swellAmplitude, double timer, double scale, ref Matrix viewProjAt0)
+        double swellAmplitude, double timer, double scale, ref Matrix viewProjAt0, double extraHeight = 0)
     {
-        waveAmplitude = Math.Abs(swellAmplitude);
+        waveAmplitude = Math.Abs(swellAmplitude) + extraHeight;
         waveTimer = timer;
         waveScale = scale;
         Count = 0;

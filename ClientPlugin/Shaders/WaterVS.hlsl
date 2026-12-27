@@ -56,6 +56,9 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     // patches gives a shared vertex the same bits in each (M7 fix).
     float3 pos = originRel + (dir - anchorDir) * radius + dir * height;
 
+    // M8 step 5: the water a ship pushes. Taken at the finished point, the same bits for every patch that shares it.
+    pos += dir * HullPatchAt(pos).x;
+
     WaterVertexOut o;
     o.Position = mul(float4(pos, 1), ViewProj);
     o.Normal = dir;

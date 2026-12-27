@@ -25,9 +25,10 @@ cbuffer HullField : register(HULL_REG)
     float4 SwellZ;      // the same along z; w: how fast the noise point moves along each axis (1/s)
     float4 SwellFrac;   // xyz: the noise point at the box's low corner, from the lattice cell; w: 1 / the sea's diameter (1/m)
     int4 SwellCell;     // xyz: the lattice cell
-    float4 BoxAxisX;    // the debug view: world metres from the camera to box metres, as the sea is drawn this frame
+    float4 BoxAxisX;    // for the sea: world metres from the camera to box metres, as the ship is drawn this frame
     float4 BoxAxisY;
     float4 BoxAxisZ;
+    float4 PatchParams; // the height patch (step 5): x: from the last step but one (0) to the last (1); y: strength, 0: none
 };
 
 // Per column of the box: the swell's height over the box's calm level (m), its slope along x and z, how fast it rises (m/s).

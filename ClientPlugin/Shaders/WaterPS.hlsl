@@ -9,10 +9,9 @@
 #ifndef NO_SHADOWS
 #include <Shadows/Csm.hlsli>
 #endif
+#define HULL_SAMPLER LinearSampler
 #include "WaterCommon.hlsli"
 #include "WaterLights.hlsli"
-#define HULL_SAMPLER LinearSampler
-#include "HullField.hlsli"
 #ifdef DRY_ROOMS
 #include "DryRooms.hlsli"
 #endif
@@ -397,7 +396,16 @@ float4 WaterSurfacePS(WaterVertexOut input)
         lostVariance += 0.5 * s * s * (1 - filt * filt);
     }
 
-    // Slope for the refraction shift: swell and chop only, never calmed. The ripples change it from pixel to
+    // M8 step 5: the water a ship pushes. Its shape is known in half a cell; from afar it turns into roughness.
+    float4 hullWater = HullPatchAt(P);
+    [branch] if (any(hullWater.yz != 0))
+    {
+        float filt = exp(-4 * footprint * footprint);
+        grad += (BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z) * filt;
+        lostVariance += 0.5 * dot(hullWater.yz, hullWater.yz) * (1 - filt * filt);
+    }
+
+    // Slope for the refraction shift: swell, chop and a ship's waves only, never calmed. The ripples change it from pixel to
     // pixel and tore submerged objects into fragments; the calming switches off at the outline of anything just
     // under the surface and made the shift jump there (M5 fix). The shift still fades at the shore through depth.
     float3 refractGrad = grad - dot(grad, up) * up;

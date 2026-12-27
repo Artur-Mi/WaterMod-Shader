@@ -306,7 +306,7 @@ public static class WaterRenderer
                 var water = planets[i];
                 var st = cameraStates[i];
                 quadtree.Select(water.Center - cameraPos, water.Radius, water.TideDirection, water.TideHeight,
-                    st.Amplitude, st.Timer, water.WaveScale, ref viewProj);
+                    st.Amplitude, st.Timer, water.WaveScale, ref viewProj, HullFluid.Reach);
                 if (quadtree.Count == 0)
                     continue;
 
@@ -317,13 +317,14 @@ public static class WaterRenderer
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
                     Begin(rc, Drawable(ShaderSet.Variant(refraction, settings.Preset)));
                     begun = true;
-                    if (Config.Current.DebugView == WaterDebugView.HullWater)
-                        HullFluid.BindView(rc, cameraPos);
+                    HullFluid.BindView(rc, cameraPos); // the water a ship pushes, or the debug view; nothing when there is none
                 }
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
                 DrawInstances(rc);
             }
+            if (!begun)
+                HullFluid.Skip();
             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
             if (volumePending && !begun)
             {
@@ -492,6 +493,7 @@ public static class WaterRenderer
         rc.PixelShader.Set(PixelShader(volumeVariant));
         if (dryFrame)
             DryWater.Bind(rc);
+        HullFluid.BindView(rc, volumeCamera);
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
@@ -515,6 +517,7 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
         rc.PixelShader.SetSrv(MainDepthSlot, null);
+        HullFluid.UnbindView(rc);
         if (dryFrame)
             DryWater.Unbind(rc);
         UnbindCommon(rc);
@@ -549,6 +552,8 @@ public static class WaterRenderer
         st.Height = r - (water.Radius + tide + swell);
         double margin = Math.Max(0.5, NearClip() * 8);
         st.Side = st.Height > margin ? 1 : st.Height < -margin ? -1 : 0;
+        if (HullFluid.MayWash(cameraPos, st.Height))
+            st.Side = 0;
     }
 
     private static float NearClip() => Math.Max(MyRender11.Environment.Matrices.NearClipping, 0.001f);

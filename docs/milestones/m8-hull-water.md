@@ -1,7 +1,7 @@
 # M8: Hull water
 
-Status: step 1 built and measured in game 2026-12-27, its gate says go on, with trims; step 2 built offline, waiting for
-the user's word on the look.
+Status (2026-12-27): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
+the sea) built, checked without the game only. The user has not confirmed any of them in game yet.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -12,13 +12,17 @@ room under the waterline shows no water, and with `HullWater` and `DryRooms` off
 
 ## Where it stands
 
-**Step 1 is done:** in the game a step costs 4.5–4.9 ms on the GTX 1050 Ti, about 2.4 ms per frame at 60 frames per
-second, against the 2.0 ms proposed: the middle row of the gate. So the 2 m band comes in now, and the smaller box with
-better open sides becomes a step of its own before step 5. The budget itself is still the user's to settle.
+**Step 1, the cost:** in the game a step costs 4.5–4.9 ms on the GTX 1050 Ti, about 2.4 ms per frame at 60 frames per second,
+against the 2.0 ms proposed: the middle row of the gate. The budget itself is still the user's to settle.
 
-**Step 2 is built, offline:** the boat, the turning boat and the raft drawn from a height patch, a foam map and spray
-quads, beside the ray-marched pictures ([picture](img/m8-look-both-ways.jpg)). It costs 0.5 to 0.8 ms per frame. Gate 2,
-whether it looks real enough, is open: only the user can close it.
+**Step 2, the look:** a height patch, a foam map and spray quads, beside the ray-marched pictures
+([picture](img/m8-look-both-ways.jpg)). Accepted by the user after the bow was calmed.
+
+**Steps 3 and 4:** real ships' hulls, and dry rooms.
+
+**Step 5 is built:** with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
+around it. The gate's trims are **not** in: the band is still 3 m deep and the box 55 × 31.5 m, as in the look the user
+accepted; whether they are needed is decided on the cost the scene `bowwave` reports. There is no foam and no spray yet.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -216,10 +220,10 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | Slot | Contents | Passes |
 |---|---|---|
 | b11 (compute) | the simulation's constants, 224 bytes | hull water |
-| b12 (compute; pixel in the debug view) | the hull and its box, 256 bytes | hull water |
+| b12 (compute; vertex and pixel while a ship makes waves or in the debug view) | the hull and its box, 256 bytes | hull water |
 | t8, t9 (same) | step 3: the swell over the box, the hull's volume | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
-| t5, t6 | from step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both) |
+| t5, t6 | step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both), volume (t5) |
 | b11, t7 (pixel) | step 4: up to 4 grids with dry rooms (272 bytes), and their cells | surface, volume |
 
 Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41 MB); 8 face arrays of 426 190 × 4 bytes
@@ -469,3 +473,15 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     mirrors deeper water: left as it is until the user says.
 - 2026-12-27, **flooding added** at the user's request (D18 to D20, step 7b), with the simulated water and its budget. Planned
   only; whether the simulation holds up in a room is not tried yet.
+- 2026-12-27, **step 5 built**, not run in the game. After each step seven kernels turn the particles into a patch of heights
+  and slopes over the box (`HullPatchKernels.hlsli`, one source with the prototype: compiled, the kernels are byte for byte
+  those of the accepted look, but for a struct's name). Decided on the way:
+  - The patch is kept in the ship's frame and blended between the last two steps each frame, so 30 steps a second do not
+    show as jumps; the sea is therefore up to one step (33 ms) behind the simulation.
+  - Only a ship that moves makes waves: from 2.5 m/s over the sea, until it falls under 1.5 m/s. They come in over 1 s and go
+    in 4 s. At rest nothing runs, and after 30 s the memory is free again.
+  - A camera inside the box near the sea is handled per pixel, as at the waterline: a bow wave can wash over it.
+  - Six of the ten pressure sweeps run in the first half now, not four: the second half also makes the patch.
+  - The sea's shaders are the same with it on or off; with nothing bound the patch reads as zero.
+  Checked by `tools/fluid.py field`: a hill of water of a known shape, on four ships in any position, comes out of the sea's
+  own lookup at the right height (within 4 mm) and slope (within 0.005), is 0 outside the box, and 0 with nothing bound.

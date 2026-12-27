@@ -1,0 +1,123 @@
+// The simulated water as a height patch the sea is drawn with (M8 step 2 and 5): one kernel per define, in this order after
+// a step. One source for the game (HullFluidCS.hlsl) and the prototype (tools/fluidbox/Shaders/Look.hlsl); each says before
+// including it: N, Dx, BandY, PATCH_POOL (particle slots), PATCH_REST (the calm level, m), PATCH_BOX (m, x and z), and the
+// constants Thin, Full, PatchBias, BallR, CalmLow, CalmHigh, EdgeFade, Fresh (the values: HullFluidCS.hlsl).
+//   K_TOP        per column of cells: how high the water reaches without a gap; columns under the hull are left out
+//   K_PSPLAT     water particles near that height -> the highest ball over each texel (half a cell wide)
+//   K_PATCH      heights from them; K_PSMOOTH smooths, with FILL it fills in under the hull
+//   K_PSLOPE     height over the sea and its slopes, averaged over a moment
+#define PN (N.xz * 2)
+#define TOPSCALE 4096.0
+int TIndex(int2 c) { return c.x + N.x * c.y; }
+
+#if defined(K_TOP)
+StructuredBuffer<int> Flag : register(t0);
+StructuredBuffer<float> Open : register(t1);
+RWStructuredBuffer<int> Top : register(u0);       // cells; under the hull: -1 - cells
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= N.xz)) return;
+    int y = (int)BandY;
+    [loop] while (y < N.y && Flag[c.x + N.x * (y + N.y * c.y)] > 0) y++;
+    int lid = (N.x + 1) * N.y * N.z + c.x + N.x * (y + (N.y + 1) * c.y);     // the face over the top cell
+    Top[TIndex(c)] = Open[lid] < 0.5 ? -1 - y : y;
+}
+#endif
+
+#if defined(K_PSPLAT)
+struct PatchParticle { uint4 A; uint4 B; uint4 C; };      // PStore of PFMT 48
+StructuredBuffer<PatchParticle> Particles : register(t0);
+StructuredBuffer<int> Top : register(t1);
+RWStructuredBuffer<int> High : register(u0);
+[numthreads(256, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= PATCH_POOL) return;
+    float4 p = asfloat(Particles[id.x].A);
+    if (p.w == 0) return;
+    int2 cc = clamp((int2)floor(p.xz), 0, N.xz - 1); int top = Top[TIndex(cc)];
+    if (top < 0) return;
+    // An empty cell under the surface ends a column too early and would leave a dent: go by the columns around it, one cell more at most
+    int near = top, higher = 0;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        int o = Top[TIndex(clamp(cc + int2(k == 0 ? 1 : k == 1 ? -1 : 0, k == 2 ? 1 : k == 3 ? -1 : 0), 0, N.xz - 1))];
+        if (o > top) higher++;
+    }
+    if (higher >= 2) near++;
+    if (p.y > near || p.y < top - 1.6) return;
+    float2 t = p.xz * 2; int2 b = (int2)floor(t); float r = BallR / Dx * 2;
+    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++)
+    {
+        int2 c = b + int2(i, j);
+        if (any(c < 0) || any(c >= PN)) continue;
+        float2 d = c + 0.5 - t; float q = r * r - dot(d, d);
+        if (q <= 0) continue;
+        int at = 2 * (c.x + PN.x * c.y);
+        InterlockedMax(High[at], (int)((p.y + 0.5 * sqrt(q)) * TOPSCALE));
+        InterlockedAdd(High[at + 1], (int)(q / (r * r) * 256));        // how much water there is behind that height
+    }
+}
+#endif
+
+#if defined(K_PATCH)
+StructuredBuffer<int> High : register(t0);
+StructuredBuffer<int> Top : register(t1);
+RWTexture2D<float4> Out : register(u0);           // height over the calm level (m), known (0 or 1)
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    int top = Top[TIndex(c / 2)], high = High[2 * (c.x + PN.x * c.y)];
+    // A few particles at a breaking edge are not a wall of water: the less there is, the lower
+    float y = high > 0 ? high / TOPSCALE - Thin * (1 - saturate(High[2 * (c.x + PN.x * c.y) + 1] / 256.0 / Full)) : top - 1;
+    Out[c] = top < 0 ? 0 : float4(y * Dx - PATCH_REST - PatchBias, 1, 0, 0);
+}
+#endif
+
+#if defined(K_PSMOOTH)
+Texture2D<float4> In : register(t0);
+RWTexture2D<float4> Out : register(u0);
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    float s = 0, w = 0;
+    [unroll] for (int j = -1; j <= 1; j++) [unroll] for (int i = -1; i <= 1; i++)
+    {
+        float2 q = In[clamp(c + int2(i, j), 0, PN - 1)].xy; float a = (i == 0 ? 2 : 1) * (j == 0 ? 2 : 1) * q.y;
+        s += a * q.x; w += a;
+    }
+    float2 own = In[c].xy;
+#if defined(FILL)
+    if (own.y > 0) { Out[c] = float4(own, 0, 0); return; }
+#endif
+    Out[c] = w > 0 ? float4(s / w, 1, 0, 0) : 0;
+}
+#endif
+
+#if defined(K_PSLOPE)
+Texture2D<float4> In : register(t0);
+Texture2D<float4> Before : register(t1);          // the last step's
+RWTexture2D<float4> Out : register(u0);           // height over the sea (m), its slope along the box's x and z, height with the calm sea's grain
+// The box goes with the ship, so its bow wave stands still in it: averaging over a moment keeps that and calms what boils
+float Steady(int2 c) { c = clamp(c, 0, PN - 1); return lerp(Before[c].w, In[c].x, Fresh); }
+float Over(int2 c)
+{
+    c = clamp(c, 0, PN - 1);
+    float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, PATCH_BOX.x - b.x), min(b.y, PATCH_BOX.y - b.y));
+    float h = Steady(c);
+    return h * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
+}
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    Out[c] = float4(Over(c), (Over(c + int2(1, 0)) - Over(c - int2(1, 0))) / Dx, (Over(c + int2(0, 1)) - Over(c - int2(0, 1))) / Dx, Steady(c));
+}
+#endif

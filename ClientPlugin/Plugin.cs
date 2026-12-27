@@ -69,7 +69,7 @@ public class Plugin : IPlugin
             // the sea back to the mod at once and turning it on takes it again.
             WaterModBridge.Update();
             WaterTakeover.Update();
-            HullShape.Update(Config.Current.Enabled && Config.Current.DebugView == WaterDebugView.HullWater);
+            HullShape.Update(Config.Current.Enabled && (Config.Current.HullWater || Config.Current.DebugView == WaterDebugView.HullWater));
             DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
