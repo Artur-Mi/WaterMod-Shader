@@ -199,13 +199,13 @@ def _hull_view(mcp, scene, folder):
 
 
 def _wet(picture, top, bottom):
-    """Share of the pixels that the debug view Underwater says lie behind water, between two heights (0..1) of the picture's middle third."""
+    """Share of the pixels that the debug view Underwater says lie behind water, between two heights (0..1) of the picture's middle fifth."""
     import io
     from PIL import Image
     image = Image.open(io.BytesIO(picture)).convert("RGB")
     w, h = image.size
-    pixels = list(image.crop((w // 3, int(top * h), 2 * w // 3, int(bottom * h))).getdata())
-    return round(sum(1 for r, g, b in pixels if max(r, g) > 70 and b < 0.6 * max(r, g)) / len(pixels), 3)
+    pixels = list(image.crop((2 * w // 5, int(top * h), 3 * w // 5, int(bottom * h))).getdata())
+    return round(sum(1 for r, g, b in pixels if max(r, g) > 40 and b < 0.6 * max(r, g)) / len(pixels), 3)
 
 
 def _dry_room(mcp, scene, folder):

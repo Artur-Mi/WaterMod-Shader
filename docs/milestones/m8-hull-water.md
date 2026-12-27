@@ -400,3 +400,11 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     reflections on the sea. An open boat stays as it was.
   - The scene `dryroom` looks at a window across the waterline, at a wall below it, from outside, and opens the door. It also
     measures the cost.
+- 2026-12-27, **step 4 tested in the game** (scene `dryroom`, one room of 5 x 5 x 5 large blocks without an air
+  vent), not yet confirmed by the user. Inside: no water in front of a wall below the sea; in the window nothing above the
+  waterline and water below it; with the door open the whole view is under water again. The run itself reported one fault,
+  "no water below the waterline in the window": the check looked for a brighter red than the debug view draws. Corrected, it
+  passes on that run's saved pictures (95 % marked below the line, 0 % above); the scene has not been played again since.
+  - At the window the sea cost 1.7 ms with dry rooms and 2.4 ms without (less water on the screen). The cost with a dry room
+    seen from outside is not measured.
+  - The two dry shaders took 15.0 s and 2.5 s to compile, beside the game; until then the water shows inside.

@@ -78,12 +78,13 @@ namespace FluidBox
                     macros.Add(eq < 0 ? new SharpDX.Direct3D.ShaderMacro(j[i], "") : new SharpDX.Direct3D.ShaderMacro(j[i].Substring(0, eq), j[i].Substring(eq + 1)));
                 }
                 string error = null, hash = "";
+                var watch = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
                     using (var r = SharpDX.D3DCompiler.ShaderBytecode.Compile(File.ReadAllText(Path.Combine(folder, j[0])), j[2], j[1],
                                SharpDX.D3DCompiler.ShaderFlags.None, SharpDX.D3DCompiler.EffectFlags.None, macros.ToArray(), null, j[0]))
                         if (r.HasErrors || r.Bytecode == null) error = r.Message;
-                        else using (var sha = System.Security.Cryptography.SHA256.Create()) hash = " " + BitConverter.ToString(sha.ComputeHash(r.Bytecode.Data), 0, 6).Replace("-", "");
+                        else using (var sha = System.Security.Cryptography.SHA256.Create()) hash = " " + BitConverter.ToString(sha.ComputeHash(r.Bytecode.Data), 0, 6).Replace("-", "") + $" {r.Bytecode.Data.Length / 1024} KB {watch.ElapsedMilliseconds} ms";
                 }
                 catch (Exception e) { error = e.Message; }
                 if (error != null) Interlocked.Increment(ref failed);

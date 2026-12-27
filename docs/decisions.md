@@ -63,3 +63,15 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
   ([M7, still to do](milestones/m7-local-lights.md#still-to-do)).
 - The final name, and the manifest values, for the PluginHub release (M9).
 - What hull water may cost: 2.6 ms per frame on a GTX 1050 Ti is proposed ([M8, section 2](milestones/m8-hull-water.md#2-the-cost)).
+- **The first start compiles for 67 s, and the game stands still meanwhile** (studied 2026-12-27, nothing changed yet). All 12
+  pixel shaders compile one after another, though a frame uses one or two: the four `WATER_REFRACTION` ones take about 12.7 s
+  each, the others about 2 s. It happens again after every change of a shader or of the game's own; else the game's cache
+  (`ShaderCache2`) has them. What could be done:
+  - *Compile only the shaders the preset needs, on another thread* (as the dry ones already are): about 13 s, with the mod's
+    sea until then.
+  - *Ship them compiled*: the game's cache is keyed by the MD5 of the preprocessed source, without any path, and compares the
+    whole source. So the plugin can preprocess, look for a shipped file of that name, and `MyShaderCache.Store` it; after a
+    game update the name no longer fits and it compiles as today. Stripped and packed, 14 shaders are 265 KB (9.9 MB with the
+    debug data the game's compiler adds). To check: that Windows preprocesses to the same text.
+  - *Make the slow shader smaller*: the local lights are half of its compile time, the part seen from below a quarter; no other
+    piece stands out.
