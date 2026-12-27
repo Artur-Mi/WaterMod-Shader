@@ -112,8 +112,11 @@ namespace FluidBox
             // P7: --look VIEWS draws with the GPU renderer (Look.cs) instead of the plain panels: a picture of each view at
             // --shots times (s, commas), or every frame from --from s to the end as JPEG for a film (--film VIEW).
             bool film = o.TryGetValue("film", out var filmView);
+            string draw = o.TryGetValue("draw", out var dr) ? dr : "march";      // march, game, both
             bool looking = o.TryGetValue("look", out var lookViews) || film;
-            var look = looking ? new Look(gpu, fluid, o, (int)Program.F(o, "width", 960), (int)Program.F(o, "height", 540)) : null;
+            var look = looking ? new Look(gpu, fluid, o, (int)Program.F(o, "width", 960), (int)Program.F(o, "height", 540), draw == "game") : null;
+            // --draw both: the same moments drawn both ways, the reference above
+            var look2 = looking && draw == "both" ? new Look(gpu, fluid, o, (int)Program.F(o, "width", 960), (int)Program.F(o, "height", 540), true) : null;
             var shots = (o.TryGetValue("shots", out var sh) ? sh : (seconds - 0.01f).ToString(System.Globalization.CultureInfo.InvariantCulture)).Split(',')
                 .Select(x => (int)Math.Round(float.Parse(x, System.Globalization.CultureInfo.InvariantCulture) * rate)).ToArray();
             string filmDir = Path.Combine(outDir, "film-" + name);
@@ -202,13 +205,18 @@ namespace FluidBox
                 if (looking)
                 {
                     look.Update(frame / rate, 1 / rate, cornerX, cornerZ, boxYaw, wx, wz);
+                    look2?.Update(frame / rate, 1 / rate, cornerX, cornerZ, boxYaw, wx, wz);
                     if (film && frame > filmFrom)
                     {
                         var v = Look.Views[filmView];
-                        Look.SaveJpeg(look.Frame(v.eye, v.target, v.fov, null, true), Path.Combine(filmDir, $"{filmed++:0000}.jpg"));
+                        var img = look.Frame(v.eye, v.target, v.fov, null, true);
+                        if (look2 != null) img = Views.Grid(new List<List<Image>> { new List<Image> { img, look2.Frame(v.eye, v.target, v.fov, null, true) } });
+                        Look.SaveJpeg(img, Path.Combine(filmDir, $"{filmed++:0000}.jpg"));
                     }
                     else if (!film && Array.IndexOf(shots, frame) >= 0)
                         rows.Add(lookViews.Split(',').Select(q => { var v = Look.Views[q]; return look.Frame(v.eye, v.target, v.fov, $"{name} {q} t={frame / rate:0.0} s", true); }).ToList());
+                    if (look2 != null && !film && Array.IndexOf(shots, frame) >= 0)
+                        rows.Add(lookViews.Split(',').Select(q => { var v = Look.Views[q]; return look2.Frame(v.eye, v.target, v.fov, $"the game's way, {q}", true); }).ToList());
                     continue;
                 }
                 bool pic = Array.IndexOf(snapAt, frame) >= 0;
@@ -229,6 +237,7 @@ namespace FluidBox
             if (looking)
             {
                 Console.WriteLine($"GPU time per step:\n{timer.Report()}\nper simulated frame:\n{look.Prepare.Report()}\nper picture ({look.Draw.Frames}):\n{look.Draw.Report()}");
+                if (look2 != null) { Console.WriteLine($"the game's way, per simulated frame:\n{look2.Prepare.Report()}\nper picture:\n{look2.Draw.Report()}"); look2.Dispose(); }
                 if (rows.Count > 0) { Views.Grid(rows).Save(Path.Combine(outDir, name + "-look.png")); Console.WriteLine("Wrote out/" + name + "-look.png"); }
                 if (film) Console.WriteLine($"Wrote {filmed} frames to out/film-{name}");
                 look.Dispose();

@@ -1,6 +1,7 @@
 # M8: Hull water
 
-Status: step 1 built and measured in game 2026-12-27; its gate says go on, with trims.
+Status: step 1 built and measured in game 2026-12-27, its gate says go on, with trims; step 2 built offline, waiting for
+the user's word on the look.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -13,8 +14,11 @@ room under the waterline shows no water, and with `HullWater` and `DryRooms` off
 
 **Step 1 is done:** in the game a step costs 4.5–4.9 ms on the GTX 1050 Ti, about 2.4 ms per frame at 60 frames per
 second, against the 2.0 ms proposed: the middle row of the gate. So the 2 m band comes in now, and the smaller box with
-better open sides becomes a step of its own before step 5. Next: step 2, the look with the game's way of drawing,
-offline. The budget itself is still the user's to settle.
+better open sides becomes a step of its own before step 5. The budget itself is still the user's to settle.
+
+**Step 2 is built, offline:** the boat, the turning boat and the raft drawn from a height patch, a foam map and spray
+quads, beside the ray-marched pictures ([picture](img/m8-look-both-ways.jpg)). It costs 0.5 to 0.8 ms per frame. Gate 2,
+whether it looks real enough, is open: only the user can close it.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -74,7 +78,7 @@ reference does not meet). GTX 1050 Ti, 60 frames per second, one hull:
 | Part | Average per frame | Worst frame |
 |---|---|---|
 | Simulation | 2.0 ms | 2.5 ms |
-| Drawing it: patch, foam map, spray | 0.6 ms (a target, nothing measured) | 0.8 ms |
+| Drawing it: patch, foam map, spray | 0.6 ms (offline at 1080p: boat 0.51, raft 0.80) | 0.8 ms |
 | **Hull water in all** | **2.6 ms** | **3.3 ms** |
 | No moving hull near the camera | 0.02 ms | |
 
@@ -148,6 +152,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   spray stands in for it. Whether that is good enough is gate 2, judged offline before any of it is built in the game.
 - **D6. Foam is a map in world axes** (512 × 512 texels of 0.25 m), fed by the foam particles, so the trail stays where the
   ship was. Spray is drawn as small lit quads from a compact list of living spray (about 4 000 at 10 m/s, of 262 144 slots).
+  They are drawn at half the picture's size: full size costs 3.6 times as much (step 2).
 - **D7. One volume.** The hull with the highest speed × width / distance from the camera within 200 m, kept for at least 3 s.
   A second volume doubles the cost.
 - **D8. The box follows the hull's size, under a cap of 140 000 cells.** Cells are 0.5 m when the box fits; else the box
@@ -305,3 +310,32 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     looks like a frame rate held by something else than the GPU, and a GPU that raises its clock when it gets more to do.
     The clock was not recorded. The third row of the gate is therefore not answered by this run.
   - Not checked: that the picture is the same with the probe on (the scene's pictures are taken before it starts).
+- 2026-12-27, **step 2 built, offline** (`follow --look VIEWS --draw both`: `Look.hlsl` with `GAME`, `GameLook.cs`). Both
+  ways draw the same moment of the same run. [Picture](img/m8-look-both-ways.jpg): reference left, the game's way right.
+  - **Height patch:** 220 × 126 texels of 0.25 m. Per column of cells, how high the water reaches without a gap; the
+    highest particle near that; lowered where there is little water behind it; two smoothing passes; filled in under the
+    hull. The sea's 0.5 m mesh takes the height, the pixels the slope. A 0.25 m mesh looked no better.
+  - **Three faults found and fixed:** loose particles at a breaking edge made a row of scallops (now lowered by how much
+    water there is); the highest particle lies 0.37 m over the true level, which lifted the whole patch (measured on
+    calm water, `--patchlevels 1`, now taken off); dark humps where water curls over (steep faces below a white crest
+    are now white).
+  - **Spray:** quads from a list, 16 pictures of strands of drops and torn mist, drawn out along their way. Water that has
+    left the surface goes into the same list.
+  - **Cost**, GTX 1050 Ti, 1920 × 1080, bow and side views:
+
+    | | Boat, 10 m/s | Raft, 13 m/s |
+    |---|---|---|
+    | Per step: foam map, height patch, spray list | 0.15 + 0.27 + 0.23 ms | 0.16 + 0.30 + 0.26 ms |
+    | Per frame: spray quads at half size (full size) | 0.18 ms (0.64) | 0.44 ms (1.57) |
+    | Per frame at 60 fps, 30 steps a second | **0.51 ms** | **0.80 ms** |
+
+    Not in it: what the sea's own shaders pay to read the patch and the foam map, and laying the half-size spray over the
+    picture. Both are only known in the game.
+  - **What it loses**, by the agent's reading: single drops (half-size spray turns them to mist), water that curls over,
+    seeing through a thin crest. The turning boat is closest to the reference, the raft furthest from it.
+  - **Not like the game yet:** lighting, reflections and ripples are the prototype's, not the plugin's sea; the hull's
+    mirror image is traced, where the game has a screen-space one. The patch changes 30 times a second; what that looks
+    like at 60 frames was not looked at.
+  - A boat at rest on a swell: no foam and no waves of its own, the same as the reference.
+  - The user sent two photos on the way, without words, taken here as references for the look: a motor yacht (low, dense
+    white wash with a ragged edge) and a landing hovercraft (hardly any bow wave, much fine mist).

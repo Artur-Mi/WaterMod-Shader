@@ -44,12 +44,33 @@ namespace FluidBox
 
         public ComputeShader Compile(string file, string kernel, params (string, string)[] extra)
         {
+            var cs = new ComputeShader(Device, Code(file, kernel, "__compute_shader", "cs_5_0", extra));
+            owned.Add(cs);
+            return cs;
+        }
+
+        public VertexShader CompileVertex(string file, string define)
+        {
+            var vs = new VertexShader(Device, Code(file, define, "__vertex_shader", "vs_5_0"));
+            owned.Add(vs);
+            return vs;
+        }
+
+        public PixelShader CompilePixel(string file, string define)
+        {
+            var ps = new PixelShader(Device, Code(file, define, "__pixel_shader", "ps_5_0"));
+            owned.Add(ps);
+            return ps;
+        }
+
+        byte[] Code(string file, string kernel, string entry, string profile, params (string, string)[] extra)
+        {
             var macros = Macros(kernel);
             foreach (var (n, v) in extra) macros.Add(new ShaderMacro(n, v));
             string path = Find(file);
             string source = File.ReadAllText(path);
             // Compiling all kernels takes longer than most runs: the bytecode is kept under a hash of the source and macros.
-            string key = source + "|" + string.Join(";", macros.ConvertAll(m => m.Name + "=" + m.Definition));
+            string key = source + "|" + string.Join(";", macros.ConvertAll(m => m.Name + "=" + m.Definition)) + (profile == "cs_5_0" ? "" : "|" + profile);
             string cached;
             using (var sha = System.Security.Cryptography.SHA256.Create())
                 cached = Path.Combine(shaderDir, "..", "obj", "cso", BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key))).Replace("-", "") + ".cso");
@@ -57,7 +78,7 @@ namespace FluidBox
             if (File.Exists(cached)) code = File.ReadAllBytes(cached);
             else
             {
-                using (var result = ShaderBytecode.Compile(source, "__compute_shader", "cs_5_0", ShaderFlags.OptimizationLevel3,
+                using (var result = ShaderBytecode.Compile(source, entry, profile, ShaderFlags.OptimizationLevel3,
                            EffectFlags.None, macros.ToArray(), null, path))
                 {
                     if (result.HasErrors || result.Bytecode == null)
@@ -70,9 +91,7 @@ namespace FluidBox
                 File.WriteAllBytes(part, code);
                 try { File.Move(part, cached); } catch (IOException) { File.Delete(part); }
             }
-            var cs = new ComputeShader(Device, code);
-            owned.Add(cs);
-            return cs;
+            return code;
         }
 
         public string Disassemble(string file, string kernel, params (string, string)[] extra)

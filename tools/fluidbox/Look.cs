@@ -35,10 +35,13 @@ namespace FluidBox
             public float Heave, SlopeX, SlopeZ, Top;
             public Vec3 HullVel; public float SprayGain;
             public float HullX, HullZ, MistGain, EdgeFade;
+            public float Thin, Full, SprayDiv, GamePad;
+            public float PatchBias, BallR, MeshStep, QuadGain;
         }
 
-        const int FoamSize = 1280;
-        const float Texel = 0.125f;
+        readonly bool game;                     // the game's way of drawing (M8 step 2): height patch, coarse foam map, quads
+        readonly int FoamSize;
+        readonly float Texel;
         readonly Gpu gpu;
         readonly Fluid fluid;
         readonly int w, h;                      // of the finished picture; drawn at twice that
@@ -54,10 +57,13 @@ namespace FluidBox
         bool started;
         double foamX, foamZ;
         readonly int smooths;
+        readonly bool levels;                   // --patchlevels 1: print the patch's heights
         public readonly StageTimer Prepare, Draw;
+        readonly GameLook quads;
 
-        public Look(Gpu gpu, Fluid fluid, Dictionary<string, string> o, int width, int height)
+        public Look(Gpu gpu, Fluid fluid, Dictionary<string, string> o, int width, int height, bool game = false)
         {
+            this.game = game; FoamSize = game ? 512 : 1280; Texel = game ? 0.25f : 0.125f;
             this.gpu = gpu; this.fluid = fluid; w = width; h = height;
             var s = fluid.S;
             if (s.ParticleBytes != 48 || !s.White) throw new Exception("--look needs --pbytes 48 and the white water");
@@ -72,9 +78,12 @@ namespace FluidBox
                 Sun = new Vec3(Program.F(o, "sunx", -0.35f), Program.F(o, "suny", 0.55f), Program.F(o, "sunz", 0.75f)).Normalized, SeaScale = Program.F(o, "sea", Program.F(o, "swell", 1)),
                 R0 = Program.F(o, "r0", 0.5f) * s.Dx / 2, Isolated = Program.F(o, "isolated", 0.35f), CalmLow = Program.F(o, "calmlow", 0.02f), CalmHigh = Program.F(o, "calmhigh", 0.14f),
                 SprayGain = Program.F(o, "spraygain", 1) * share, MistGain = Program.F(o, "mist", 0.05f) * share, EdgeFade = Program.F(o, "edge", 5),
+                Thin = Program.F(o, "thin", 1.5f), Full = Program.F(o, "full", 8), SprayDiv = Program.F(o, "spraydiv", 1),
+                PatchBias = Program.F(o, "patchbias", 0.37f), BallR = Program.F(o, "ball", 0.45f), MeshStep = Program.F(o, "mesh", 0.5f), QuadGain = Program.F(o, "quadgain", 0.55f),
             };
             k.Top = s.Ny * s.Dx - s.RestLevel + 0.2f;
             smooths = (int)Program.F(o, "smooth", 2);
+            levels = o.ContainsKey("patchlevels");
             sum = gpu.Structured<int>(4 * k.Fx * k.Fy * k.Fz);
             foamSum = gpu.Structured<int>(2 * FoamSize * FoamSize);
             foamA = gpu.StructuredStride(8, FoamSize * FoamSize, null);
@@ -99,10 +108,11 @@ namespace FluidBox
             });
             const string f = "Look.hlsl";
             csSplat = gpu.Compile(f, "K_SPLAT"); csField = gpu.Compile(f, "K_FIELD"); csSmooth = gpu.Compile(f, "K_SMOOTH");
-            csFoamSplat = gpu.Compile(f, "K_FOAMSPLAT"); csFoam = gpu.Compile(f, "K_FOAM"); csMarch = gpu.Compile(f, "K_MARCH");
-            csSpray = gpu.Compile(f, "K_SPRAY", ("SOURCE", "0")); csSprayWater = gpu.Compile(f, "K_SPRAY", ("SOURCE", "1")); csCompose = gpu.Compile(f, "K_COMPOSE");
+            csFoamSplat = game ? gpu.Compile(f, "K_FOAMSPLAT", ("GAME", "1")) : gpu.Compile(f, "K_FOAMSPLAT"); csFoam = gpu.Compile(f, "K_FOAM"); csMarch = game ? gpu.Compile(f, "K_MARCH", ("GAME", "1")) : gpu.Compile(f, "K_MARCH");
+            csSpray = gpu.Compile(f, "K_SPRAY", ("SOURCE", "0")); csSprayWater = gpu.Compile(f, "K_SPRAY", ("SOURCE", "1")); csCompose = game ? gpu.Compile(f, "K_COMPOSE", ("GAME", "1")) : gpu.Compile(f, "K_COMPOSE");
             cb = gpu.Constants<Constants>();
             hullCb = gpu.ConstantsBytes(Hull.ConstantFloats * 4);
+            if (game) quads = new GameLook(gpu, s);
             Prepare = new StageTimer(gpu); Draw = new StageTimer(gpu);
         }
 
@@ -178,8 +188,38 @@ namespace FluidBox
             Run(csFoam, G(FoamSize, 8), G(FoamSize, 8), 1, new[] { foamSum.Srv, foamA.Srv }, foamB.Uav);
             (foamA, foamB) = (foamB, foamA);
             Prepare.Mark("foam map");
+            if (game)
+            {
+                var q = quads;
+                q.High.Clear();
+                Run(q.CsTop, G(k.Nx, 8), G(k.Nz, 8), 1, new[] { fluid.Flag.Srv, fluid.Open.Srv }, q.Top.Uav);
+                Run(q.CsSplat, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, q.Top.Srv }, q.High.Uav);
+                int px = G(2 * k.Nx, 8), pz = G(2 * k.Nz, 8), at = 0;
+                Run(q.CsPatch, px, pz, 1, new[] { q.High.Srv, q.Top.Srv }, q.Uavs[0]);
+                for (int i = 0; i < smooths + 4; i++) { Run(i < smooths ? q.CsSmooth : q.CsFill, px, pz, 1, new[] { q.Srvs[at] }, q.Uavs[1 - at]); at = 1 - at; }
+                Run(q.CsSlope, px, pz, 1, new[] { q.Srvs[at] }, q.Uavs[2]);
+                Prepare.Mark("height patch");
+                if (levels) Console.WriteLine($"  t={time:0.0} " + q.Levels(at));
+                q.ResetArgs();
+                Run(q.CsList, G(k.NumDiffuse, 256), 1, 1, new[] { fluid.Diffuse.Srv }, q.List.Uav, q.ArgsUav);
+                Run(q.CsListWater, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, q.Top.Srv }, q.List.Uav, q.ArgsUav);
+                Prepare.Mark("spray list");
+            }
             Prepare.End();
             started = true;
+        }
+
+        void March(ShaderResourceView surface)
+        {
+            const int strip = 96;               // the driver gives up on one dispatch that takes seconds
+            for (int y = 0; y < k.H; y += strip)
+            {
+                k.RowStart = y;
+                gpu.SetConstants(cb, ref k);
+                Run(csMarch, G(k.W, 8), G(Math.Min(strip, k.H - y), 8), 1, new[] { surface, foamA.Srv }, picture.Uav);
+                gpu.Ctx.Flush();
+            }
+            Draw.Mark("march (4 a pixel)");
         }
 
         /// <summary>A picture. The camera is given from the hull's place on the calm sea, in the hull's axes (x ahead, y up, z to
@@ -195,6 +235,15 @@ namespace FluidBox
             k.RowStart = 0;
             gpu.SetConstants(cb, ref k);
             Draw.Begin();
+            if (game)
+            {
+                March(quads.Srvs[2]);
+                quads.Draw(cb, linear, picture.Srv, (int)(k.W / k.SprayDiv), (int)(k.H / k.SprayDiv));
+                Draw.Mark("spray quads");
+                Run(csCompose, G(w, 8), G(h, 8), 1, new[] { picture.Srv, quads.AccumSrv }, output.Uav);
+                Draw.End();
+                return Finish(label);
+            }
             sum.Clear();
             Run(csSplat, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, fluid.Flag.Srv }, sum.Uav);
             Draw.Mark("surface: splat");
@@ -202,15 +251,7 @@ namespace FluidBox
             Run(csField, gx, gy, gz, new[] { sum.Srv, fluid.Flag.Srv }, uav[0]);
             for (int i = 0; i < smooths; i++) { Run(csSmooth, gx, gy, gz, new[] { srv[at] }, uav[1 - at]); at = 1 - at; }
             Draw.Mark("surface: field");
-            const int strip = 96;               // the driver gives up on one dispatch that takes seconds
-            for (int y = 0; y < k.H; y += strip)
-            {
-                k.RowStart = y;
-                gpu.SetConstants(cb, ref k);
-                Run(csMarch, G(k.W, 8), G(Math.Min(strip, k.H - y), 8), 1, new[] { srv[at], foamA.Srv }, picture.Uav);
-                gpu.Ctx.Flush();
-            }
-            Draw.Mark("march (4 a pixel)");
+            March(srv[at]);
             accum.Clear();
             Run(csSpray, G(fluid.S.WhitePool, 64), 1, 1, new[] { fluid.Diffuse.Srv, picture.Srv }, accum.Uav);
             Run(csSprayWater, G(k.Pool, 64), 1, 1, new[] { fluid.Particles.Srv, picture.Srv, fluid.Count.Srv }, accum.Uav);
@@ -218,6 +259,11 @@ namespace FluidBox
             Run(csCompose, G(w, 8), G(h, 8), 1, new[] { picture.Srv, accum.Srv }, output.Uav);
             Draw.Mark("compose");
             Draw.End();
+            return Finish(label);
+        }
+
+        Image Finish(string label)
+        {
             var img = new Image(w, h);
             Array.Copy(output.Read<uint>(), img.Px, w * h);
             if (label != null) img.Text(label);
@@ -259,7 +305,7 @@ namespace FluidBox
 
         public void Dispose()
         {
-            Prepare.Dispose(); Draw.Dispose(); linear.Dispose();
+            Prepare.Dispose(); Draw.Dispose(); linear.Dispose(); quads?.Dispose();
             for (int i = 0; i < 2; i++) { srv[i].Dispose(); uav[i].Dispose(); tex[i].Dispose(); }
         }
     }

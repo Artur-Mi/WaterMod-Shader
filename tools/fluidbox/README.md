@@ -85,4 +85,10 @@ film of it with `ffmpeg -framerate 30 -i %04d.jpg film.mp4`. `--width --height` 
 until foam behind the box has faded, 7), `--foamgain`, `--spraygain`, `--mist`, `--smooth` (passes over the surface, 2),
 `--r0`, `--calmlow --calmhigh` (m: smaller differences from the calm sea are not shown), `--edge` (m, the box's fade), `--sunx --suny --sunz`.
 
+M8 step 2, the game's way of drawing: `--draw game` draws from a height patch, a 0.25 m foam map and spray quads
+(`GameLook.cs`), `--draw both` the same moments both ways, the reference first. `--spraydiv` draws the spray at a part of the
+picture's size: pictures are drawn at twice their size, so 2 gives the cost of half-size spray at 1080p and 4 its look.
+`--mesh` (m, 0.5), `--ball --thin --full` (how heights come from particles), `--patchbias` (m, 0.37; `--patchlevels 1` prints
+what it should be on calm water), `--quadgain`.
+
 Compiled kernels are kept in `obj/cso`, by their source.

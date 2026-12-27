@@ -10,6 +10,14 @@
 //   K_SPRAY      spray particles as many small drops with motion blur, and mist, added up per pixel behind the depth
 //   K_COMPOSE    spray over the picture, tone mapping
 //
+// The game's way of drawing (M8 step 2, --draw game): the same picture from what the plugin can afford.
+//   K_TOP        per column of cells: how high the water reaches without a gap; columns under the hull are left out
+//   K_PSPLAT     water particles near that height -> the highest ball over each 0.25 m texel
+//   K_PATCH      heights from them; K_PSMOOTH smooths, and fills in under the hull; K_PSLOPE: height over the sea, slopes
+//   K_SPRAYLIST  the living spray, and water that left the surface, packed into a list
+//   SPRAYQUADS   vertex and pixel shader: one lit, textured quad for each
+//   GAME         in K_FOAMSPLAT (0.25 m texels) and K_MARCH (the height patch on a 0.5 m mesh instead of the field)
+//
 // World axes: x, z along the sea, y up from the calm level, metres. The box is turned by BoxYaw, its corner at BoxCorner.
 
 cbuffer LookCb : register(b0)
@@ -30,6 +38,8 @@ cbuffer LookCb : register(b0)
     float4 HullHeave;               // the hull on the swell: height, slope along world x and z; w: the water's highest point
     float3 HullVelBox; float SprayGain;
     float2 HullWorld; float MistGain; float EdgeFade;
+    float Thin; float Full; float SprayDiv; float GamePad;   // cells; particles; the spray is drawn at 1 / SprayDiv of the picture's size
+    float PatchBias; float BallR; float MeshStep; float QuadGain;   // m; m; m; -
 };
 
 #define MAX_PRIMS 16
@@ -223,6 +233,111 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 //--------------------------------------------------------------------------------------------------------------------
 struct Diff { float4 PosLife; float4 VelKind; };
 
+// ---- the game's way: height patch
+#define PN (N.xz * 2)
+#define TOPSCALE 4096.0
+int TIndex(int2 c) { return c.x + N.x * c.y; }
+
+#if defined(K_TOP)
+StructuredBuffer<int> Flag : register(t0);
+StructuredBuffer<float> Open : register(t1);
+RWStructuredBuffer<int> Top : register(u0);       // cells; under the hull: -1 - cells
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= N.xz)) return;
+    int y = (int)BandY;
+    [loop] while (y < N.y && Flag[CIndex(int3(c.x, y, c.y))] > 0) y++;
+    int lid = (N.x + 1) * N.y * N.z + c.x + N.x * (y + (N.y + 1) * c.y);     // the face over the top cell
+    Top[TIndex(c)] = Open[lid] < 0.5 ? -1 - y : y;
+}
+#endif
+
+#if defined(K_PSPLAT)
+struct PStore { uint4 A; uint4 B; uint4 C; };
+StructuredBuffer<PStore> Particles : register(t0);
+StructuredBuffer<int> Top : register(t1);
+RWStructuredBuffer<int> High : register(u0);
+[numthreads(256, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= Pool) return;
+    float4 p = asfloat(Particles[id.x].A);
+    if (p.w == 0) return;
+    int top = Top[TIndex(clamp((int2)floor(p.xz), 0, N.xz - 1))];
+    if (top < 0 || p.y > top || p.y < top - 1.6) return;
+    float2 t = p.xz * 2; int2 b = (int2)floor(t); float r = BallR / Dx * 2;
+    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++)
+    {
+        int2 c = b + int2(i, j);
+        if (any(c < 0) || any(c >= PN)) continue;
+        float2 d = c + 0.5 - t; float q = r * r - dot(d, d);
+        if (q <= 0) continue;
+        int at = 2 * (c.x + PN.x * c.y);
+        InterlockedMax(High[at], (int)((p.y + 0.5 * sqrt(q)) * TOPSCALE));
+        InterlockedAdd(High[at + 1], (int)(q / (r * r) * 256));        // how much water there is behind that height
+    }
+}
+#endif
+
+#if defined(K_PATCH)
+StructuredBuffer<int> High : register(t0);
+StructuredBuffer<int> Top : register(t1);
+RWTexture2D<float4> Out : register(u0);           // height over the calm level (m), known (0 or 1)
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    int top = Top[TIndex(c / 2)], high = High[2 * (c.x + PN.x * c.y)];
+    // A few particles at a breaking edge are not a wall of water: the less there is, the lower
+    float y = high > 0 ? high / TOPSCALE - Thin * (1 - saturate(High[2 * (c.x + PN.x * c.y) + 1] / 256.0 / Full)) : top - 1;
+    Out[c] = top < 0 ? 0 : float4(y * Dx - Rest - PatchBias, 1, 0, 0);
+}
+#endif
+
+#if defined(K_PSMOOTH)
+Texture2D<float4> In : register(t0);
+RWTexture2D<float4> Out : register(u0);
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    float s = 0, w = 0;
+    [unroll] for (int j = -1; j <= 1; j++) [unroll] for (int i = -1; i <= 1; i++)
+    {
+        float2 q = In[clamp(c + int2(i, j), 0, PN - 1)].xy; float a = (i == 0 ? 2 : 1) * (j == 0 ? 2 : 1) * q.y;
+        s += a * q.x; w += a;
+    }
+    float2 own = In[c].xy;
+#if defined(FILL)
+    if (own.y > 0) { Out[c] = float4(own, 0, 0); return; }
+#endif
+    Out[c] = w > 0 ? float4(s / w, 1, 0, 0) : 0;
+}
+#endif
+
+#if defined(K_PSLOPE)
+Texture2D<float4> In : register(t0);
+RWTexture2D<float4> Out : register(u0);           // height over the sea (m), its slope along the box's x and z
+float Over(int2 c)
+{
+    c = clamp(c, 0, PN - 1);
+    float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, BoxSize.x - b.x), min(b.y, BoxSize.y - b.y));
+    float h = In[c].x;
+    return h * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
+}
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    Out[c] = float4(Over(c), (Over(c + int2(1, 0)) - Over(c - int2(1, 0))) / Dx, (Over(c + int2(0, 1)) - Over(c - int2(0, 1))) / Dx, 0);
+}
+#endif
+
 #if defined(K_FOAMSPLAT)
 StructuredBuffer<Diff> Diffuse : register(t0);
 RWStructuredBuffer<int> FoamSum : register(u0);   // 2 per texel: foam, bubbles
@@ -238,6 +353,18 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float depth = Rest - d.PosLife.y * Dx;
     float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
     float r = foam ? 1.0 + 1.1 * Rnd(id.x * 7 + 3) : 2.2 + 1.5 * saturate(depth);
+#if defined(GAME)
+    // Texels of 0.25 m are larger than a fleck of foam: share its area between the four around it. (A fleck covers
+    // about r * r * pi / 2 of the reference's 0.125 m texels.)
+    b = (int2)floor(t - 0.5); float2 f = t - 0.5 - b; a *= r * r * 1.571 / 4 * 256;
+    if (any(b < 0) || any(b >= FoamN - 1)) return;
+    int at = 2 * (b.x + FoamN * b.y) + (foam ? 0 : 1);
+    InterlockedAdd(FoamSum[at], (int)(a * (1 - f.x) * (1 - f.y)));
+    InterlockedAdd(FoamSum[at + 2], (int)(a * f.x * (1 - f.y)));
+    InterlockedAdd(FoamSum[at + 2 * FoamN], (int)(a * (1 - f.x) * f.y));
+    InterlockedAdd(FoamSum[at + 2 * FoamN + 2], (int)(a * f.x * f.y));
+    return;
+#endif
     int R = (int)ceil(r);
     for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++)
     {
@@ -274,7 +401,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 //--------------------------------------------------------------------------------------------------------------------
 #if defined(K_MARCH)
+#if defined(GAME)
+Texture2D<float4> Patch : register(t0);
+#else
 Texture3D<float> Field : register(t0);
+#endif
 StructuredBuffer<float2> Foam : register(t1);
 SamplerState Linear : register(s0);
 RWStructuredBuffer<float4> Picture : register(u0);   // colour, distance
@@ -293,6 +424,24 @@ float3 Sky(float3 d)
     return c;
 }
 
+#if defined(GAME)
+float4 PatchAt(float2 w)
+{
+    float2 u = ToBox(w) / BoxSize;
+    return any(u < 0) || any(u > 1) ? 0 : Patch.SampleLevel(Linear, u, 0);
+}
+// The sea's mesh: points MeshStep apart in the world, two triangles between four of them
+float Mesh(float2 w)
+{
+    float2 b = ToBox(w);
+    if (any(b < -1) || any(b > BoxSize + 1)) return 0;
+    float2 g = w / MeshStep, c = floor(g), f = g - c;
+    float h10 = PatchAt((c + float2(1, 0)) * MeshStep).x, h01 = PatchAt((c + float2(0, 1)) * MeshStep).x;
+    if (f.x + f.y < 1) { float h = PatchAt(c * MeshStep).x; return h + (h10 - h) * f.x + (h01 - h) * f.y; }
+    float k = PatchAt((c + 1) * MeshStep).x; return k + (h01 - k) * (1 - f.x) + (h10 - k) * (1 - f.y);
+}
+float Water(float3 w, out float inBox) { inBox = 1; return w.y - Swell(w.xz) - Mesh(w.xz); }
+#else
 // Distance to the water's surface at a world point: positive in the air
 float Water(float3 w, out float inBox)
 {
@@ -309,6 +458,7 @@ float Water(float3 w, out float inBox)
     float d = calm + e * inBox;
     return abs(y) > far && abs(e) < 1e-3 ? y : d;
 }
+#endif
 float Water(float3 w) { float x; return Water(w, x); }
 
 float HullTrace(float3 o, float3 d, float tmax, int steps)
@@ -355,6 +505,9 @@ float2 FoamAt(float2 w)
 // How much of a point foam covers: thick foam is closed, thinning foam opens into cells and then threads
 float FoamCover(float2 w, float amount, float footprint)
 {
+#if defined(GAME)
+    amount = saturate(amount * 1.45 - 0.10);  // the coarser map spreads a fleck over half a metre: draw its edge in again
+#endif
     float2 warp = NoiseG(w * 0.9).yz * 0.10;
     float big = Cells((w + warp) * 1.5), small = Cells((w + warp) * 4.3 + 31), fine = NoiseG(w * 9).x * 0.5 + 0.5;
     float lace = (1 - smoothstep(0.0, 0.55, big)) * 0.55 + (1 - smoothstep(0.0, 0.5, small)) * 0.35 + fine * 0.10;
@@ -369,8 +522,24 @@ float3 WaterColour(float3 p, float3 v, float dist)
     const float e = 0.16; float x;
     float3 g = float3(Water(p + float3(e, 0, 0)) - Water(p - float3(e, 0, 0)), Water(p + float3(0, e, 0)) - Water(p - float3(0, e, 0)), Water(p + float3(0, 0, e)) - Water(p - float3(0, 0, e)));
     float3 n = normalize(g + float3(0, 1e-4, 0));
+#if defined(GAME)
+    // The slopes come per pixel from the patch, finer than the mesh
+    float4 pa = PatchAt(p.xz); float2 sl = DirToWorld(pa.yz) + SwellSlope(p.xz);
+    n = normalize(float3(-sl.x, 1, -sl.y));
+#endif
     float footprint = dist * TanHalf * 2 / H / max(0.15, dot(n, v)), lost;
-    float2 foam = FoamAt(p.xz);
+    float2 foam = FoamAt(p.xz), at = p.xz;
+#if defined(GAME)
+    // Water that curls over is drawn as a steep front here: it carries the foam of the crest it falls from
+    float steep = length(pa.yz);
+    if (steep > 0.05) 
+    {
+        float2 up = DirToWorld(pa.yz) / steep; at += up * min(steep * 0.9, 1.0);
+        foam = max(foam, FoamAt(at));
+        float2 crestFoam = max(foam, FoamAt(p.xz + up * 2));      // a steep face under a white crest is breaking
+        foam = max(foam, smoothstep(0.35, 1.0, steep) * smoothstep(0.03, 0.25, crestFoam.x) * float2(0.85, 0.6));
+    }
+#endif
     float2 rip = Ripples(p.xz, footprint, lost);
     // Churned water is rough: short steep ripples where foam and bubbles are
     float churn = saturate(foam.x * 0.9 + foam.y * 0.8);
@@ -390,7 +559,11 @@ float3 WaterColour(float3 p, float3 v, float dist)
 
     // What is seen through it: the light's way in the water, until it leaves on the far side of a crest, or meets the hull
     float3 d = refract(-v, n, 0.75); float way = 0.08, air = 0;
+#if defined(GAME)
+    way = 6;            // no way through a crest is known: only what the depth buffer holds is seen in the water
+#else
     [loop] for (int i = 0; i < 12; i++) { if (Water(p + d * way) > 0.02) { air = 1; break; } way *= 1.42; if (way > 5) break; }
+#endif
     float hull = HullTrace(p - n * 0.03, d, min(way, 5), 20); float3 behind = 0;
     if (hull < 1e8) { way = hull; float3 q = p + d * hull; behind = float3(0.10, 0.11, 0.12) * (0.3 + 0.7 * saturate(HullNormal(q).y + 0.4)); }
     else if (air > 0) behind = d.y > 0 ? Sky(d) : lerp(Sky(d), float3(0.03, 0.09, 0.12), saturate(0.45 - 4 * d.y));
@@ -401,6 +574,9 @@ float3 WaterColour(float3 p, float3 v, float dist)
     float3 absorb = float3(0.42, 0.075, 0.052) + 0.10 * foam.y, trans = exp(-absorb * way);
     // Light scattered back in the water: little in clear sea, much and paler where bubbles are, and through a crest against the sun
     float crest = pow(saturate(dot(d, Sun) * 0.5 + 0.55), 3) * saturate((p.y - Swell(p.xz)) * 0.7 + 0.15) * exp(-0.25 * way * (1 - air));
+#if defined(GAME)
+    crest = pow(saturate(dot(d, Sun) * 0.5 + 0.55), 3) * saturate(pa.x * 0.7 + 0.15) * 0.8 * saturate(length(pa.yz) * 0.8);
+#endif
     float light = 0.35 + 0.65 * sun;
     float3 body = float3(0.004, 0.034, 0.052) * light + float3(0.05, 0.19, 0.20) * foam.y * light * 0.6 + float3(0.02, 0.20, 0.17) * crest * (0.3 + 0.7 * sun);
     float3 inside = behind * trans + body * (1 - trans);
@@ -430,7 +606,12 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (abs(d.y) > 1e-5) { float a = (top - Eye.y) / d.y, b = (low - Eye.y) / d.y; t0 = max(0, min(a, b)); t1 = min(t1, max(a, b)); }
     t1 = min(t1, th);
     float t = t0, before = t0; bool wasAir = Water(Eye + d * t0) > 0;
-    [loop] for (int i = 0; i < 220 && t < t1; i++)
+#if defined(GAME)
+    const int most = 400;
+#else
+    const int most = 220;
+#endif
+    [loop] for (int i = 0; i < most && t < t1; i++)
     {
         float w = Water(Eye + d * t);
         if (w <= 0 && wasAir)
@@ -440,7 +621,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             tw = b; break;
         }
         wasAir = w > 0; before = t;
+#if defined(GAME)
+        t += max(w * 0.4, 0.03 + 0.0025 * t);     // w is the height over the water, not the distance: steep waves are nearer
+#else
         t += max(w * 0.75, 0.035 + 0.0025 * t);
+#endif
     }
     float3 c; float hit = min(th, tw);
     if (tw < th) c = WaterColour(Eye + d * tw, -d, tw);
@@ -532,9 +717,83 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+struct Drop { float3 Pos; float Strength; float3 Vel; float Size; };    // world, m; m/s against the hull
+
+#if defined(K_SPRAYLIST)
+RWStructuredBuffer<Drop> List : register(u0);
+RWBuffer<uint> Args : register(u1);
+#if SOURCE == 0
+StructuredBuffer<Diff> Diffuse : register(t0);
+#else
+struct PStore { uint4 A; uint4 B; uint4 C; };
+StructuredBuffer<PStore> Particles : register(t0);
+StructuredBuffer<int> Top : register(t1);
+#endif
+[numthreads(256, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    float3 b, v; Drop o;
+#if SOURCE == 0
+    if ((int)id.x >= NumDiffuse) return;
+    Diff q = Diffuse[id.x];
+    if (q.PosLife.w <= 0 || q.VelKind.w > 0.5) return;
+    b = q.PosLife.xyz * Dx; v = q.VelKind.xyz; o.Strength = saturate(q.PosLife.w * 2); o.Size = 0.26 + 0.16 * Rnd(id.x + 5);
+#else
+    if ((int)id.x >= Pool) return;
+    float4 p = asfloat(Particles[id.x].A);
+    if (p.w == 0) return;
+    int2 c = (int2)floor(p.xz);
+    if (any(c < 1) || any(c >= N.xz - 1)) return;
+    // Water over a gap: the patch cannot show it (a lip that breaks, a sheet thrown at the bow)
+    int top = Top[TIndex(c)];
+    if (p.y < (top < 0 ? Rest / Dx + 1 : top + 0.6)) return;
+    b = p.xyz * Dx; v = asfloat(Particles[id.x].B.xyz); o.Strength = 1.0; o.Size = 0.26 + 0.14 * Rnd(id.x + 5);
+#endif
+    float2 w = ToWorld(b.xz); float3 rel = v - HullVelBox; float2 rw = DirToWorld(rel.xz);
+    o.Pos = float3(w.x, b.y - Rest + Swell(w), w.y); o.Vel = float3(rw.x, rel.y, rw.y);
+    uint at; InterlockedAdd(Args[1], 1, at);
+    if (at < 16384) List[at] = o;
+}
+#endif
+
+#if defined(SPRAYQUADS)
+StructuredBuffer<Drop> List : register(t0);
+StructuredBuffer<float4> Picture : register(t1);
+Texture2D<float2> Sprite : register(t2);          // 4 x 4 pictures of drops; r: drops, g: mist
+SamplerState Linear : register(s0);
+struct V { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; nointerpolation float2 Seed : TEXCOORD1; float Z : TEXCOORD2; nointerpolation float A : TEXCOORD3; };
+V __vertex_shader(uint v : SV_VertexID, uint i : SV_InstanceID)
+{
+    V o = (V)0; Drop q = List[i];
+    float2 c = float2(v == 1 || v == 2 || v == 4 ? 1 : -1, v == 2 || v == 4 || v == 5 ? 1 : -1);
+    float3 to = normalize(q.Pos - Eye);
+    // Drawn out along the way it moves on the screen
+    float3 along = q.Vel - to * dot(q.Vel, to); float speed = length(along); along = speed > 0.1 ? along / speed : Right;
+    float3 side = cross(along, to); float longer = q.Size + min(speed, 15) * 0.022;
+    float3 p = q.Pos + along * c.x * longer + side * c.y * q.Size;
+    float3 d = p - Eye; float z = dot(d, Fwd), n = 0.1, f = 4000;
+    o.Pos = q.Size > 0 ? float4(dot(d, Right) / TanHalf * H / W, dot(d, Up) / TanHalf, (z - n) * f / (f - n), z) : float4(2, 2, 2, 1);
+    uint h = Hash(i * 31 + asuint(q.Size)); if (h & 16) c.y = -c.y; if (h & 32) c.x = -c.x;
+    o.Seed = float2(h & 3, (h >> 2) & 3); o.Uv = c * 0.5 + 0.5; o.Z = length(d); o.A = q.Strength * q.Size / longer;
+    return o;
+}
+float __pixel_shader(V i) : SV_Target
+{
+    int2 px = min((int2)(i.Pos.xy * SprayDiv), int2(W, H) - 1);
+    float soft = saturate((Picture[px.x + W * px.y].w - i.Z) / 0.25 + 0.4);
+    float2 t = Sprite.Sample(Linear, (i.Seed + 0.02 + 0.96 * i.Uv) / 4);
+    return (t.r * SprayGain * 1.6 + t.g * MistGain * 3.0) * QuadGain * i.A * soft;
+}
+#endif
+
 #if defined(K_COMPOSE)
 StructuredBuffer<float4> Picture : register(t0);
+#if defined(GAME)
+Texture2D<float> Quads : register(t1);
+SamplerState Linear : register(s0);
+#else
 StructuredBuffer<int> Accum : register(t1);
+#endif
 RWStructuredBuffer<uint> Out : register(u0);
 float3 Film(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
 [numthreads(8, 8, 1)]
@@ -547,7 +806,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     [unroll] for (int k = 0; k < 4; k++)
     {
         int i = 2 * p.x + (k & 1) + W * (2 * p.y + (k >> 1));
+#if defined(GAME)
+        float a = 1 - exp(-Quads.SampleLevel(Linear, (2 * p + int2(k & 1, k >> 1) + 0.5) / float2(W, H), 0));
+#else
         float a = 1 - exp(-Accum[i] / 4096.0);
+#endif
         sum += Film(lerp(Picture[i].rgb, float3(0.93, 0.95, 0.97), a) * 0.92);
     }
     float3 c = pow(sum / 4, 1 / 2.2);
