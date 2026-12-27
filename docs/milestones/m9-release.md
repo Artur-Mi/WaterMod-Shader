@@ -35,4 +35,5 @@ here.
   until now, because every shader change replaces them. The release commit must add them (take the folder out of
   `.gitignore`), made from the released sources and the current game. **First the user decides whether they may be
   published:** they hold no source of Keen's, but the compiled code of Keen's lighting and shadow functions, which our shaders
-  call. Without them the plugin works the same; the first start then compiles for about 13 s beside the game.
+  call. Without them the plugin works the same; the first start then compiles for about 16 s,
+  during which the game stands still on native Linux (Windows not measured).

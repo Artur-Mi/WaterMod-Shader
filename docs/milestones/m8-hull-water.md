@@ -459,5 +459,10 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - New scene `waterline`: eyes at the waterline, six pictures while the waves pass, no black pixels at eye level; `dryroom`
     checks its window the same way. With the first fix `waterline` failed (5 % black at worst); with the second both pass,
     the corrected check of the window included. Not confirmed by the user yet.
+  - **What was left of it, a dark strip under the horizon** (the user saw it again in the next pictures): not black, but 0.66 of
+    the brightness of the water before it. At grazing angles the sea lost its own colour by Fresnel, while the game's table for
+    rough surfaces gave less mirrored sky than that back; and mirrored rays below the horizon read the dark ground of the sky
+    map. Now both use the table, and the ray stays above the water. This changes far water everywhere, and `waterline` checks
+    it (`strip`, at least 0.8). Built 2026-12-27, not yet played.
 - 2026-12-27, **flooding added** at the user's request (D18 to D20, step 7b), with the simulated water and its budget. Planned
   only; whether the simulation holds up in a room is not tried yet.

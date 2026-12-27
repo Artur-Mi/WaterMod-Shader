@@ -578,25 +578,32 @@ float4 WaterSurfacePS(WaterVertexOut input)
         specSurface.albedo = 0;
         specSurface.base_color = 0;
         specSurface.gloss = lerp(saturate(gloss * 0.6), gloss, calm);
-        float3 skyReflection = AmbientSpecular(surface.f0, specSurface.gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
+        // A mirrored ray that dives meets the next wave, which mirrors the sky low over the horizon: keep it above the water
+        // (below the horizon the sky map holds the dark ground).
+        float3 R = reflect(-V, n);
+        R = normalize(R + up * max(0.02 - dot(R, up), 0));
+        float3 nSky = normalize(V + R);
+        float3 skyReflection = AmbientSpecular(surface.f0, specSurface.gloss, nSky, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
+        // What a rough surface really mirrors of the sky, by the game's own table. At grazing angles that is less than Fresnel
+        // says: the body must lose this much and no more, or light goes missing (a dark strip along the horizon).
+        float2 envBrdf = AmbientBRDFTex.Sample(DefaultSampler, float2(specSurface.gloss, saturate(dot(nSky, V))));
+        float mirrored = saturate(0.02 * envBrdf.x + envBrdf.y);
         // Screen-space reflections replace the sky reflection where they hit, blended by confidence.
         float4 ssr = 0;
         // Looking steeply down, Fresnel leaves almost nothing of the reflection: skip the march (M5 cost).
         [branch] if (QualityParams.x > 0 && F > 0.035)
         {
-            float3 R = reflect(-V, n);
-            if (dot(R, up) < 0.02) // keep rays from diving into the water
-                R = normalize(R + up * (0.02 - dot(R, up)));
             ssr = ScreenSpaceReflection(P, R, dist, specSurface.gloss, V);
             ssr.a *= saturate((F - 0.035) / 0.03);
             skyReflection = lerp(skyReflection, ssr.rgb * F, ssr.a);
+            mirrored = lerp(mirrored, F, ssr.a);
         }
         float3 reflection = skyReflection + MainDirectionalLight(specSurface) * shadow;
         // M7: highlights of the local lights, stretched by the waves like the sun's.
         float3 lightSpec = LocalLightsSurfaceAndFoam(specSurface, up, pixelF, localFoam);
         reflection += lightSpec;
         localDebug += lightSpec;
-        shaded = body * (1 - F) + reflection;
+        shaded = body * (1 - mirrored) + reflection;
 
         // Shore foam (PLAN 5.7, 5.9), measured by the vertical water depth at the unshifted point behind, a
         // property of the world point. On a beach that varies slowly; on a vertical face (hull, block, rock) it

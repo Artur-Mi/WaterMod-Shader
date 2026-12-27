@@ -1,6 +1,7 @@
 """Plays one scene in the test world: sets camera, sun and settings, waits for the plugin to draw, measures and takes pictures."""
 import json
 import re
+import time
 from pathlib import Path
 
 from .semcp import GameError
@@ -219,15 +220,35 @@ def _black(picture, left=0.0, top=0.0, right=1.0, bottom=1.0):
     return round(sum(1 for p in pixels if max(p) < 16) / len(pixels), 4)
 
 
+def _strip(picture):
+    """How bright the water just under the horizon is against the water before it: the median of 19 columns. A sea that loses
+    light at grazing angles shows a dark strip there (0.66 before the fix of 2026-12-27)."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("L")
+    width, height = image.size
+    found = []
+    for i in range(5, 96, 5):
+        column = list(image.crop((width * i // 100, 0, width * i // 100 + 1, height)).getdata())
+        horizon = max(range(height // 3, height * 2 // 3), key=lambda y: sum(column[y - 4:y]) - sum(column[y + 1:y + 5]))
+        far, near = sorted(column[horizon + 2:horizon + 22])[4], sorted(column[horizon + 50:horizon + 110])[30]
+        found.append(far / max(near, 1))
+    return round(sorted(found)[9], 2)
+
+
 def _waterline(mcp, folder):
     """(faults, numbers): the worst of several pictures while the waves pass the camera."""
-    shares = []
+    shares, strips = [], []
     for i in range(6):
         picture = mcp.picture()
         (folder / f"waves{i}.jpg").write_bytes(picture)
+        strips.append(_strip(picture))
         shares.append(_black(picture, top=0.45, bottom=0.52))     # eye level
         mcp.run(WAIT, timeout=60, ticks=50)
-    return [f"black pixels at the waterline ({max(shares):.2%})"] if max(shares) > 0.001 else [], {"black": shares}
+    faults = [f"black pixels at the waterline ({max(shares):.2%})"] if max(shares) > 0.001 else []
+    if min(strips) < 0.8:
+        faults.append(f"a dark strip under the horizon ({min(strips)} of the brightness of the water before it)")
+    return faults, {"black": shares, "strip": strips}
 
 
 def _dry_room(mcp, scene, folder):
@@ -295,13 +316,17 @@ def run(mcp, scene, log):
         if scene.dry_room:
             mcp.run(ROOM, timeout=60, place=scene.place)
         # the shaders come when the sea is first drawn, beside the game (13 s when none are shipped); the timer reports every 5 s
+        began, slowest = time.monotonic(), 0
         for _ in range(40):
-            mcp.run(WAIT, timeout=60, ticks=60)
+            before = time.monotonic()
+            mcp.run(WAIT, timeout=120, ticks=60)
+            slowest = max(slowest, time.monotonic() - before)       # a second, unless the game stood still
             now = _look(mcp)
             if now["failed"] == "True" or now["ready"] == "True" and int(now["patches"]) > 0 and float(now["ms"]) > 0:
                 break
+        waited = {"sea_after_s": round(time.monotonic() - began, 1), "slowest_second_s": round(slowest, 1)}
         mcp.run(WAIT, timeout=60, ticks=330)
-        now = _look(mcp)
+        now = {**_look(mcp), **waited}
         with_it = mcp.picture()
         (folder / "on.jpg").write_bytes(with_it)
         if now["failed"] == "True":

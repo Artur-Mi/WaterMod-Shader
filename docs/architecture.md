@@ -92,7 +92,7 @@ ClientPlugin/
     WaveNoiseMirror.cs       C# float mirror of WaveNoise.hlsli, and the double-precision lattice split
     ShaderSet.cs             finds the shaders and creates the permutations in use, on threads of its own; the index
     ShaderText.cs            a shader's whole source and the name its compiled form ships under; the prototype uses it too
-    ShippedShaders.cs        puts shipped compiled shaders into the game's shader cache before a shader is created
+    ShippedShaders.cs        hands the game shipped compiled shaders when its shader cache has none
     WaterQualitySettings.cs  the frame's quality settings: the config, or the CostSweep override
     WaterOptics.cs           the sea's optics, shared by the shader constants, GlareDimming and BeamTint
     WaterLights.cs           M7: the frame's light list (b10), spot shadow maps and reflector masks
@@ -146,12 +146,15 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
-- **Nothing waits for a compile.** Each frame `ShaderSet.Usable(settings)` asks for the three permutations a frame can need
+- **Our code waits for no compile, but on native Linux the game does.** LinuxCompat's `libD3DCompiler.so` holds one mutex
+  around every compile and every preprocessing, which the game needs for each shader it loads, cached or not: while one of
+  ours compiles (13 s) the game stands still. Only the shipped files avoid that. Each frame `ShaderSet.Usable(settings)` asks for the three permutations a frame can need
   (surface, surface with refraction, underwater). What is missing starts on a thread of its own (three at once), and the mod
   draws its sea until then. After a change of settings another shadow filter stands in (`ShaderSet.Resolve`).
 - **Compiled shaders ship** in `ClientPlugin/Shaders/Compiled`, written by `tools/compile_shaders.py`: one file each, named
   by a hash of the source with the game's headers, profile and macros (`ShaderText.Key`). `ShippedShaders.Offer` works out the
-  same name with the player's own headers and puts the file into the game's cache (`MyShaderCache.Store`). When the game's
+  same name with the player's own headers; when the game then finds nothing in its own cache, a postfix on
+  `MyShaderCache.TryFetch` hands it the file and stores it there. When the game's
   headers or our source differ, the name does not fit and the game compiles. The files hold machine code only, no source and
   no names, but the code of the game's functions our shaders call is in it. The folder is not in git before the release.
 - `ShaderSet.Files` lists the files extracted from the DLL when Pulsar gives no asset folder: a new shader file must be
