@@ -53,6 +53,9 @@ The hand-off is by immutable objects published with a reference swap:
 
 - `WaterModBridge.Current`: a `WaterFrame` holding one `WaterSnapshot` per water planet, rebuilt every tick.
 - `WaterRenderer.PublishHandled(WaterSnapshot[])`: the planets the plugin draws, set by `WaterTakeover`.
+- `HullShape.Current` (M8): the `HullState` of the ship whose water is simulated: its shape, velocity and matrix of this
+  tick, or null. Where the ship is drawn in the frame comes from the renderer's own object of the grid
+  (`MyIDTracker<MyActor>`, by the id in the state), because the game thread may be a tick ahead of the picture.
 - `Config.Current`: plain fields, read on both sides; the renderer turns them into a `WaterQualitySettings` per frame.
 
 The wave clock is extrapolated on the render side from the snapshot's `WaveTimer` and ticks per second, so waves move
@@ -71,6 +74,9 @@ ClientPlugin/
   Bridge/
     WaterModBridge.cs        the mod's API (message 50271) plus reflection for what it lacks; builds the WaterFrame
     WaterSnapshot.cs         immutable per-planet data for the render side
+    HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
+    HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.
+                             Numbers only: the prototype checks it
     ModSurfaceSuppression.cs hides the mod's sea on handled planets: prefix on the mod's Draw (patched by name per
                              session), or a filter on MyTransparentGeometry.AddBillboards if that fails
   Render/
@@ -86,8 +92,11 @@ ClientPlugin/
     LocalLightSplit.cs       M7: the LBuffer copy taken before the game's sun and sky pass
     GlareDimming.cs          M7: light glare dimmed and tinted by the water between the camera and the light
     BeamTint.cs              M7: light beams tinted and dimmed under water
-    HullFluid.cs             M8, step 1: the hull water simulation, a half step per frame, compute only; so far a probe
-                             that draws nothing (setting HullWaterProbe). Its kernels compile on a thread of their own
+    HullFluid.cs             M8: the hull water simulation, a half step per frame, compute only. Draws nothing yet: it runs
+                             for the debug view HullWater (a real ship) or the setting HullWaterProbe (a made-up boat).
+                             Its kernels compile on a thread of their own
+    HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
+                             Arithmetic only: the prototype checks it
     GpuTimer.cs              D3D11 timestamp queries, the GpuTiming log, the CostSweep
   Patches/
     AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass (postfix), and the ConsumeWork postfix
@@ -110,6 +119,7 @@ ClientPlugin/
     WaterPS.hlsl             pixel shader in three sets (opaque, WATER_REFRACTION, WATER_VOLUME) and the debug views
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
+    HullField.hlsli          M8: the hull's volume, the swell over the box and b12, for the kernels and the debug view
 tools/compile_shaders.py     offline compile check of every permutation (d3dcompiler_47)
 WaterModShader.xml           PluginHub manifest; AssetFolder = ClientPlugin/Shaders
 Directory.Build.props        build settings; reads Bin64 from Directory.Build.props.user (local, not committed)
@@ -123,7 +133,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   recompile after device resets.
 - Pixel shader permutations: 3 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`. 14 in all, and 25 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`. 14 in all, and 26 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -149,7 +159,9 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t22 | the main depth, with the sea in it | `DrawVolume` | volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
-| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull (576 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
+| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 256 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
+| t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
+| b12, t8, t9 (pixel stage) | the same three, only while `DebugView` is `HullWater` | `HullFluid.BindView`, `UnbindView` | surface |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |
 | s15 | shadow comparison sampler | `BindLighting` (with shadows) and `WaterLights.Bind` | all |

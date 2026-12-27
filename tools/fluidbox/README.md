@@ -12,6 +12,7 @@ tools/fluidbox/bin/Release/net48/FluidBox.exe still [opts]    P2: a box of still
 tools/fluidbox/bin/Release/net48/FluidBox.exe hump [opts]     P2: a 1.5 m hump of water released (default 8 s)
 tools/fluidbox/bin/Release/net48/FluidBox.exe sweep           P2: both scenes over the pressure solvers
 tools/fluidbox/bin/Release/net48/FluidBox.exe hull [opts]     P3: a hull moving through a closed box of water
+tools/fluidbox/bin/Release/net48/FluidBox.exe field           M8 step 3: the plugin's code for real hulls against plain arithmetic
 tools/fluidbox/bin/Release/net48/FluidBox.exe follow [opts]   P4: the box follows the hull, open sides
 tools/fluidbox/bin/Release/net48/FluidBox.exe disasm K_SOR PARITY=0   a kernel's assembly, to out/
 tools/fluidbox/bin/Release/net48/FluidBox.exe ptest           P6: the packed pressure solve against the plain one
@@ -77,6 +78,9 @@ own, `ClientPlugin/Shaders/HullFluidCS.hlsl` (M8): a change there changes both.
 P6 fixes (`follow`; on by default, `0` switches them off): `--surf` (the surface's pressure follows how full its cells
 are), `--roof` (no air bubbles under the hull). `--swell SCALE` puts the hull on a swell (with `--speed 0`: scene rest),
 `--levels 1` prints the level and the fastest water every 2 s, `--boat frigate` is the 80 m hull with its box at the bow.
+
+M8 (`follow`): `--field 4` gives the boat as the volume of distances the game uses (4 cells per block); `--offset 0.12`
+moves it off the cells' borders, where a real ship always is.
 
 P7 look (`follow`): `--look VIEWS` draws with the GPU renderer in place of the panels: views (commas) `chase`, `bow`,
 `side`, `top`, `wake`, and for the frigate `fbow`, `fside`, `fchase`; at `--shots TIMES` (s, commas; default the end), into

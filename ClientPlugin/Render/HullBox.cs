@@ -1,0 +1,184 @@
+using System;
+using System.Runtime.InteropServices;
+using ClientPlugin.Bridge;
+using VRageMath;
+
+namespace ClientPlugin.Render;
+
+/// <summary>The constants of HullField.hlsli.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct HullConstants
+{
+    public Vector4 FieldX, FieldY, FieldZ, FieldSize, HullAt0, HullSpin, BoxMove, BoxSize, SwellX, SwellZ, SwellFrac;
+    public Vector4I SwellCell;
+    public Vector4 BoxAxisX, BoxAxisY, BoxAxisZ, Pad;
+}
+
+/// <summary>
+/// M8: where the simulation's box lies around a ship, and what the kernels need to know about it. The box goes with the
+/// ship but stays level: x along the ship, y up from the calm sea, z to starboard. Its sea is flat; the real one has the
+/// swell on it, which the constants describe (D10).
+///
+/// Only arithmetic, so that tools/fluidbox checks it without the game (command "field"). <see cref="HullFluid"/> uses it
+/// on the render side: no allocation.
+/// </summary>
+public sealed class HullBox
+{
+    private const float Ahead = 10, Behind = 25, Beside = 12, Above = 4, LeastDepth = 6, MostDepth = 12;    // m
+    private const float UsefulLength = 55;      // m: a box this long shows a bow and some wake; shorter ones get bigger cells
+    private const int MaxCells = 140000;        // D8
+    private const double TicksPerSecond = 60;   // of game time: the simulation's steps are counted in game time
+    private static readonly float[] CellSizes = { 0.5f, 0.75f, 1 };
+
+    public HullConstants H;
+    public int Nx, Ny, Nz;
+    /// <summary>Cell size and the calm sea's height over the floor (m).</summary>
+    public float Dx, Rest;
+    /// <summary>From the hull's middle to the box's, along the ship (m).</summary>
+    public float Shift;
+
+    /// <summary>The box's low corner in the world and its axes.</summary>
+    public Vector3D Corner, X, Y, Z;
+    private Vector3D lastCorner, lastX;
+    private bool haveLast;
+
+    /// <summary>The whole hull at 0.5 m if it fits, else the bow part of it; bigger cells when that would be too short.</summary>
+    public bool LayOut(float length, float beam, float draft)
+    {
+        haveLast = false;
+        foreach (float dx in CellSizes)
+        {
+            int rest = Cells(MathHelper.Clamp(draft + 3, LeastDepth, MostDepth), dx);
+            Dx = dx;
+            Rest = rest * dx;
+            Ny = rest + Cells(Above, dx);
+            Nz = Cells(beam + 2 * Beside, dx);
+            float whole = length + Ahead + Behind;
+            Nx = Math.Min(Cells(whole, dx), MaxCells / (Ny * Nz));
+            Shift = length / 2 + Ahead - Nx * dx / 2;
+            H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
+            if (Nx * dx >= Math.Min(whole, UsefulLength))
+                return true;
+        }
+        return false;
+    }
+
+    private static int Cells(float metres, float dx) => (int)Math.Ceiling(metres / dx - 1e-3f);
+
+    /// <summary>For a ship at world (its grid's matrix, as drawn). False when it stands on end.</summary>
+    public bool LayOut(HullState ship, WaterSnapshot water, in MatrixD world, out float length, out float beam, out float draft)
+    {
+        Vector3 size = ship.Field.Max - ship.Field.Min;
+        length = Vector3.Dot(size, Vector3.Abs(new Vector3(ship.Ahead)));
+        float height = Vector3.Dot(size, Vector3.Abs(new Vector3(ship.Up)));
+        beam = size.X + size.Y + size.Z - length - height;
+        Vector3D middle = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world) - water.Center;
+        double r = middle.Normalize();
+        draft = (float)(water.Radius + Vector3D.Dot(middle, water.TideDirection) * water.TideHeight - r + height / 2);
+        return LayOut(length, beam, draft);
+    }
+
+    /// <summary>Puts the box around the ship as it lies now. False when the ship stands on end.</summary>
+    public bool Place(HullState ship, WaterSnapshot water, in MatrixD world)
+    {
+        Vector3D middle = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world);
+        Vector3D up = Vector3D.Normalize(middle - water.Center), ahead = Vector3D.TransformNormal(new Vector3(ship.Ahead), world);
+        ahead -= up * Vector3D.Dot(ahead, up);
+        if (ahead.Normalize() < 0.3)
+            return false;
+        Y = Vector3D.Normalize(middle + ahead * Shift - water.Center);
+        X = Vector3D.Normalize(ahead - Y * Vector3D.Dot(ahead, Y));
+        Z = Vector3D.Cross(X, Y);
+        double level = water.Radius + Vector3D.Dot(Y, water.TideDirection) * water.TideHeight;
+        Corner = water.Center + Y * (level - Rest) - (X * Nx + Z * Nz) * (0.5 * Dx);
+        return true;
+    }
+
+    /// <summary>
+    /// The constants for a step with the box where <see cref="Place"/> put it, and its move since the last step.
+    /// waveTimer: the swell's phase now (<see cref="WaterSnapshot.WaveTimerAt"/>).
+    /// </summary>
+    public void Step(HullState ship, WaterSnapshot water, in MatrixD world, double waveTimer)
+    {
+        MatrixD back = MatrixD.Transpose(world);
+        Vector3D arm = Corner - world.Translation;
+        PlaceField(ship.Field, (Vector3)Vector3D.TransformNormal(X, back), (Vector3)Vector3D.TransformNormal(Y, back),
+            (Vector3)Vector3D.TransformNormal(Z, back), (Vector3)Vector3D.TransformNormal(arm, back));
+        Vector3D v0 = (Vector3D)ship.Velocity + Vector3D.Cross(ship.Spin, arm);
+        SetMotion(InBox(v0), InBox(ship.Spin));
+
+        // The swell, as WaterRenderer hands it to the sea's shaders
+        bool waves = water.HasWaveTimer && water.WaveHeight != 0;
+        double perMetre = water.WaveScale * WaveNoiseMirror.Frequency;
+        var cell = Vector3I.Zero;
+        var frac = Vector3.Zero;
+        if (waves)
+            WaveNoiseMirror.Split(Y, water.Radius, waveTimer, water.WaveScale, out cell, out frac);
+        frac -= (Vector3)((X * Nx + Z * Nz) * (0.5 * Dx * perMetre));
+        H.SwellX = new Vector4((Vector3)(X * perMetre), waves ? water.WaveHeight * water.WaveHeightMultiplier : 0);
+        H.SwellZ = new Vector4((Vector3)(Z * perMetre), (float)(water.WaveSpeed * TicksPerSecond * perMetre));
+        H.SwellFrac = new Vector4(frac, (float)(0.5 / water.Radius));
+        H.SwellCell = new Vector4I(cell.X, cell.Y, cell.Z, 0);
+
+        if (!haveLast)
+        {
+            lastCorner = Corner;
+            lastX = X;
+        }
+        // A point at p in the old box is at R p + t in the new one
+        double c = Vector3D.Dot(lastX, X), s = Vector3D.Dot(lastX, Z), n = Math.Sqrt(c * c + s * s);
+        Vector3D moved = lastCorner - Corner;
+        H.BoxMove = new Vector4((float)(c / n), (float)(s / n), (float)(Vector3D.Dot(moved, X) / Dx), (float)(Vector3D.Dot(moved, Z) / Dx));
+        lastCorner = Corner;
+        lastX = X;
+        haveLast = true;
+    }
+
+    /// <summary>The next step takes no move: the box was out of view, or is new (D12).</summary>
+    public void DropMove() => haveLast = false;
+
+    /// <summary>Where the hull lies: the box's axes and low corner in the grid's frame.</summary>
+    public void PlaceField(HullField f, Vector3 x, Vector3 y, Vector3 z, Vector3 corner)
+    {
+        float s = 1 / f.Cell;
+        Vector3 o = (corner - f.Origin) * s;
+        H.FieldX = new Vector4(x.X * s, y.X * s, z.X * s, o.X);
+        H.FieldY = new Vector4(x.Y * s, y.Y * s, z.Y * s, o.Y);
+        H.FieldZ = new Vector4(x.Z * s, y.Z * s, z.Z * s, o.Z);
+        H.FieldSize = new Vector4(f.Size.X, f.Size.Y, f.Size.Z, f.Cell);
+        H.HullAt0.W = HullField.Range * f.Cell;
+    }
+
+    /// <summary>Box axes: the velocity of the hull at the box's low corner (m/s), its turning (rad/s).</summary>
+    public void SetMotion(Vector3 at0, Vector3 spin)
+    {
+        H.HullAt0 = new Vector4(at0, H.HullAt0.W);
+        H.HullSpin = new Vector4(spin, 0);
+    }
+
+    /// <summary>For the debug view: from metres off the camera to the box's metres.</summary>
+    public void SetView(Vector3D camera)
+    {
+        Vector3D from = camera - Corner;
+        H.BoxAxisX = new Vector4((Vector3)X, (float)Vector3D.Dot(from, X));
+        H.BoxAxisY = new Vector4((Vector3)Y, (float)Vector3D.Dot(from, Y));
+        H.BoxAxisZ = new Vector4((Vector3)Z, (float)Vector3D.Dot(from, Z));
+    }
+
+    private Vector3 InBox(Vector3D v) => new Vector3((float)Vector3D.Dot(v, X), (float)Vector3D.Dot(v, Y), (float)Vector3D.Dot(v, Z));
+
+    /// <summary>The test boat: 20 x 7.5 x 5 m in 2.5 m blocks, the lowest block row ahead a slope (the prototype's boat). sub: cells per block.</summary>
+    public static HullField TestBoat(int sub = 4)
+    {
+        var whole = new[] { new Vector3(-1, -1, -1), new Vector3(1, -1, -1), new Vector3(-1, 1, -1), new Vector3(1, 1, -1),
+            new Vector3(-1, -1, 1), new Vector3(1, -1, 1), new Vector3(-1, 1, 1), new Vector3(1, 1, 1) };
+        var slope = new[] { whole[0], whole[2], whole[3], whole[4], whole[6], whole[7] };     // no corners below ahead
+        byte[] full = HullField.CoverageOf(whole, sub), bow = HullField.CoverageOf(slope, sub);
+        var blocks = new System.Collections.Generic.List<HullField.Block>();
+        for (int x = 0; x < 8; x++)
+        for (int y = 0; y < 2; y++)
+        for (int z = 0; z < 3; z++)
+            blocks.Add(new HullField.Block { Min = new Vector3I(x, y, z), Max = new Vector3I(x, y, z), Coverage = x == 7 && y == 0 ? bow : full });
+        return new HullField(blocks, 2.5f, sub, 1);
+    }
+}

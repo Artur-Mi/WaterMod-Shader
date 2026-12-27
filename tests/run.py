@@ -64,6 +64,13 @@ def water():
     return judge_water(text)
 
 
+def hulls():
+    """The code that puts a real ship into the simulation, against plain arithmetic (tools/fluidbox/FieldCheck.cs)."""
+    command, env = fluid.windows_command(fluid.FLUIDBOX, "field")
+    text = subprocess.run(command, env=env, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+    return [] if "field: ok" in text else [x[5:] for x in text.splitlines() if x.startswith("FAIL")] or ["it did not run to its end: " + text.strip()[-400:]]
+
+
 def judge_water(text):
     rows = [(float(a), float(b), float(c)) for a, b, c in re.findall(r"t=\s*([0-9.]+) s\s+surface\s+([0-9.]+) mm\s+volume\s+([+-]?[0-9.]+) %", text)]
     if not rows or rows[-1][0] < 5:
@@ -75,7 +82,7 @@ def offline(verbose):
     fluid.build_fluidbox()                    # before the others: two of them use it
     if not fluid.WINDOWS:
         fluid.windows_command(fluid.FLUIDBOX)
-    checks = {"shaders": shaders, "build": build, "scripts of the game tests": scripts, "links in the docs": docs, "still water": water}
+    checks = {"shaders": shaders, "build": build, "scripts of the game tests": scripts, "links in the docs": docs, "still water": water, "hull shapes": hulls}
 
     def timed(check):
         begin = time.time()

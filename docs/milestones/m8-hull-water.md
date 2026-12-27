@@ -112,7 +112,7 @@ Game 1.211.019, decompiled `VRage.Render11` and `Sandbox.Game`, read 2026-12-27.
 4. **Free slots.** The game's shader headers use no b11 to b13. t5 to t7 are free in the surface pass (the first attempt
    used them there).
 5. **`GetObjectCB(size)` gives one buffer per size** (M7 16.2 (7)). The simulation's constants are 224 bytes, the hull's
-   576: neither may equal the size of b8, b9 or b10.
+   576 (256 since step 3): neither may equal the size of b8, b9 or b10.
 6. **Block shapes.** `MyBlockVerticesCache.GetBlockVertices(topology, orientation)` gives the corners of every armour
    shape as the collision code uses them, in block units (−1 to 1). The class is internal to `Sandbox.Game`. Publicizing
    that assembly makes `MySession.OnLoading` ambiguous in `WaterModBridge.cs`, so take the method once by reflection. The
@@ -158,10 +158,12 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D8. The box follows the hull's size, under a cap of 140 000 cells.** Cells are 0.5 m when the box fits; else the box
   covers the bow only, then 0.75 or 1 m cells (the frigate: 1.3 ms per step at 1 m). Hulls under about 6 m get none:
   the jetski needs 0.25 m cells and about 28 ms per frame.
-- **D9. The hull is a bit volume, not a list of boxes.** The game thread samples the grid's blocks at a quarter of a large
-  block (0.625 m; small blocks whole) with the shapes of fact 6; cells closed off from the sides count as solid, layer by
-  layer, so an open boat stays dry. The GPU looks the bits up in the grid's own frame. Any hull costs the same, and it is
-  uploaded only when the grid changes. The prototype's limit of 16 boxes goes.
+- **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
+  works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
+  6; cells closed off from the sides count as solid, layer by layer, so an open boat stays dry. The GPU looks it up in
+  the grid's own frame. Any hull costs the same, and it is uploaded only when the grid changes. The prototype's limit of
+  16 boxes goes. *Changed in step 3:* each cell holds its distance to the hull's surface instead of a solid bit, in a 3D
+  texture. The kernels need distances and the way out of the hull, and with bits a sloped bow would be a staircase.
 - **D10. The swell stays out of the simulation**, as in the prototype (P-B): a map of the drawn swell's height and rise over
   the box shifts the hull's sample points and its speed, using `WaveNoise.hlsli`, so it is the same swell.
 - **D11. It fails alone.** `HullWater` catches its own errors, logs once and switches only itself off.
@@ -185,7 +187,8 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | Slot | Contents | Passes |
 |---|---|---|
 | b11 (compute) | the simulation's constants, 224 bytes | hull water |
-| b12 (compute) | the hull and the box's move, 576 bytes | hull water |
+| b12 (compute; pixel in the debug view) | the hull and its box, 256 bytes | hull water |
+| t8, t9 (same) | step 3: the swell over the box, the hull's volume | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
 | t5, t6 | from step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both) |
 | t7 | from step 4: the dry bits of up to 4 grids; their transforms go into b8 | surface, volume (pixel) |
@@ -353,3 +356,23 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - Raft, turning, and a boat at rest on a swell looked at again: no false waves or foam at rest.
   - The cost stays: 0.16 + 0.28 + 0.27 ms per step and 0.18 ms per frame, 0.53 ms per frame in all for the boat.
   - **Open:** the 80 m ship (1 m cells) has less foam than the photos, and in streaks.
+- 2026-12-27, **step 2's look accepted** by the user, with the pointed bow. Gate 2 is passed.
+- 2026-12-27, **step 3 built**, not run in the game yet. `HullShape` picks the ship (D7) and reads its blocks, `HullField`
+  is the volume (D9), `HullBox` the box (D8) and the swell (D10); the debug view `HullWater` shows them on the sea.
+  - Blocks that are not armour count as the box around their model inside their own cells, so a lamp is a small box.
+    Blocks without collision are left out. Doors, damage and half-built blocks are not looked at.
+  - The box is 0.5 m cells for hulls that leave it at least 55 m long (up to about 20 x 7.5 m whole), else 0.75 or 1 m;
+    long hulls get the bow part. Its floor goes down to 3 m under the keel, 12 m at most.
+  - A ship at rest is picked too when nothing moves, so that the view can be checked on it. Whether it should be
+    simulated is for step 5.
+  - **Checked without the game** (`python3 tools/fluid.py field`, now part of `tests/run.py`): flat sides exact, the sloped
+    bow within 11 mm; on four boats that list, pitch, turn and heave on a swell the GPU has the hull within 4 mm and the
+    swell within 2 mm, and a point carried by the hull's velocity stays on the hull. The last check fails, as it should,
+    with the swell's rise, its slope or the turning broken on purpose.
+  - The same boat as boxes and as a volume, 8 s at 10 m/s: calm at rest in both, the cost the same (4.2 ms a step).
+  - **Found on the way:** the prototype's boat lies exactly on the cells' borders, and that makes its bow wilder. Moved
+    off them by a quarter or half a cell, as a real ship is, the boxes give about 340 drops of spray
+    in place of 650, the volume 280 to 320, with the side wash the same. So step 2's pictures probably show more spray
+    than the game will.
+  - Not known before the in-game check: how long reading a big ship's blocks holds up the game thread (the volume of
+    300 x 60 x 60 m took 0.4 s on its own thread), and whether the hull lies on the drawn ship while it turns.

@@ -18,7 +18,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli" };
 
     private static readonly Regex IncludeRegex = new Regex(
         @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",

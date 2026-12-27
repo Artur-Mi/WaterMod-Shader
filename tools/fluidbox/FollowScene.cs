@@ -96,7 +96,9 @@ namespace FluidBox
             // P6, --swell SCALE: the hull rides Look's waves; the box stays a flat sea (P-B)
             float swell = Program.F(o, "swell", 0);
             if (swell > 0) hull.Slice(2.5f);
-            hull.X = hx; hull.Y = depth; hull.Z = hz; hull.Yaw = 0;
+            // --offset M: the hull off the cells' borders, as a real ship always is
+            float offset = Program.F(o, "offset", 0);
+            hull.X = hx + offset; hull.Y = depth + offset; hull.Z = hz + offset; hull.Yaw = 0;
             double wx = 0, wz = 0, heading = 0;
             double boxYaw = heading;
             double cornerX = wx - (Math.Cos(boxYaw) * hx - Math.Sin(boxYaw) * hz);
@@ -104,6 +106,14 @@ namespace FluidBox
 
             int bandBottom = s.BandCells > 0 ? Math.Max(0, (int)Math.Round(depth / s.Dx) - s.BandCells) : 0;
             var parts = Seed(s, depth, hull, bandBottom);
+            // --field 4: the same boat as a volume of distances with 4 cells per block, as the game gives a real ship (M8 step 3)
+            if (Program.F(o, "field", 0) != 0)
+            {
+                if (boat != "boat" || !bow || prow > 0 || swell > 0) throw new Exception("--field knows the plain boat only");
+                hull.AsField(new ClientPlugin.Render.HullBox(), s, (int)Program.F(o, "field", 4));
+                gpu.FieldMode = true;
+                gpu.Field = new FieldOnGpu(gpu, hull.Field, s.Nx * s.Nz);
+            }
             var fluid = new Fluid(gpu, s, parts, hull);
             string name = $"p4-{boat}{(bow ? "" : "-box")}{(prow > 0 ? $"-prow{prow:0.#}" : "")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
                           $"-{(openFloor ? "openfloor" : "floor")}{depth:0.#}-dx{s.Dx:0.##}" +

@@ -21,6 +21,7 @@ class Scene:
     parity: bool = False               # also the wave heights against the mod's own (WaveParityProbe)
     toggles: bool = False              # off, on, off, on while it is watched
     hull_ms: float = 0.0               # M8: runs the hull water probe; most ms for a step, the slower half a bit over half
+    hull_view: bool = False            # M8 step 3: the simulated hull must lie on the real boat, at rest and turning
     groups: tuple = field(default=())
 
 
@@ -35,5 +36,6 @@ SCENES = [
     Scene("night", "a boat's lights on dark water", (-20, 6, 18), (6, 0, 0), sun=NIGHT, boat=True, settings="LocalLights=Full", groups=("ships",)),
     Scene("toggle", "switched off and on again while it is watched", (0, 12, 0), (60, 0, 0), toggles=True, groups=("quick", "safety")),
     Scene("hullcost", "what the hull water simulation costs, nothing drawn (M8 step 1)", (0, 12, 0), (60, 0, 0), hull_ms=5.5, groups=("cost",)),
+    Scene("hullshape", "the simulated hull on the real boat, turning and rolling (M8 step 3)", (-18, 45, 20), (0, 0, 20), boat=True, settings="DebugView=HullWater", hull_view=True, groups=("hull",)),
 ]
 GROUPS = sorted({g for s in SCENES for g in s.groups})

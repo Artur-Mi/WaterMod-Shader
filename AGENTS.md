@@ -41,7 +41,7 @@ Code comments cite old section numbers such as `PLAN 5.4` or `PLAN 16.2 (7)`. Th
    in-game check, and wait for their report before the next step ([docs/workflow.md](docs/workflow.md)).
 3. Render-side code (`WaterRenderer`, `OceanQuadtree`, `WaterLights.Select`, the renderer patches) runs every frame,
    often on a worker thread: no LINQ, no allocation, no locks, and never touch mod or game-thread objects. It reads
-   `WaterSnapshot` and `Config.Current` only.
+   `WaterSnapshot`, `HullState` and `Config.Current` only.
 4. Fail safe: the first error switches the renderer off for the session and gives the sea back to the mod. A new
    optional feature that can fail on its own switches only itself off.
 5. Unbind everything you bind; keep the constant-buffer sizes of b8, b9 and b10 different; take new slots from the

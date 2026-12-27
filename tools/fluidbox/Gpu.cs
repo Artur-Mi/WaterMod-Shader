@@ -39,8 +39,30 @@ namespace FluidBox
             return File.Exists(own) ? own : Path.Combine(shaderDir, "..", "..", "..", "ClientPlugin", "Shaders", file);
         }
 
-        static List<ShaderMacro> Macros(string kernel) => new List<ShaderMacro>
-            { new ShaderMacro(kernel, "1"), new ShaderMacro("SIM_REG", "b0"), new ShaderMacro("HULL_REG", "b1") };
+        /// <summary>Compile the kernels for a hull given as a volume (HULL_FIELD), as the game does. Else a list of boxes.</summary>
+        public bool FieldMode;
+        /// <summary>The hull's volume and the swell map, bound for every kernel (t8, t9, s2).</summary>
+        public FieldOnGpu Field;
+
+        List<ShaderMacro> Macros(string kernel)
+        {
+            var m = new List<ShaderMacro> { new ShaderMacro(kernel, "1"), new ShaderMacro("SIM_REG", "b0"), new ShaderMacro("HULL_REG", "b1") };
+            if (FieldMode) m.Add(new ShaderMacro("HULL_FIELD", "1"));
+            return m;
+        }
+
+        /// <summary>The source with its own includes put in, each once (the plugin does the same: ShaderSet.Flatten).</summary>
+        string Source(string file, HashSet<string> seen)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (var line in File.ReadAllLines(Find(file)))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(line, "^\\s*#\\s*include\\s+\"([^\"]+)\"");
+                if (!m.Success) text.Append(line).Append('\n');
+                else if (seen.Add(m.Groups[1].Value)) text.Append(Source(m.Groups[1].Value, seen));
+            }
+            return text.ToString();
+        }
 
         public ComputeShader Compile(string file, string kernel, params (string, string)[] extra)
         {
@@ -68,7 +90,7 @@ namespace FluidBox
             var macros = Macros(kernel);
             foreach (var (n, v) in extra) macros.Add(new ShaderMacro(n, v));
             string path = Find(file);
-            string source = File.ReadAllText(path);
+            string source = Source(file, new HashSet<string>());
             // Compiling all kernels takes longer than most runs: the bytecode is kept under a hash of the source and macros.
             string key = source + "|" + string.Join(";", macros.ConvertAll(m => m.Name + "=" + m.Definition)) + (profile == "cs_5_0" ? "" : "|" + profile);
             string cached;
@@ -147,8 +169,15 @@ namespace FluidBox
             c.SetConstantBuffer(1, cb1);
             for (int i = 0; i < srvs.Length; i++) c.SetShaderResource(i, srvs[i].Srv);
             for (int i = 0; i < uavs.Length; i++) c.SetUnorderedAccessView(i, uavs[i].Uav);
+            if (Field != null)
+            {
+                c.SetShaderResource(8, Field.Swell.Srv);
+                c.SetShaderResource(9, Field.Srv);
+                c.SetSampler(2, Field.Linear);
+            }
             Ctx.Dispatch(Math.Max(1, groups), 1, 1);
             for (int i = 0; i < srvs.Length; i++) c.SetShaderResource(i, null);
+            c.SetShaderResource(8, null);
             for (int i = 0; i < uavs.Length; i++) c.SetUnorderedAccessView(i, null);
         }
 

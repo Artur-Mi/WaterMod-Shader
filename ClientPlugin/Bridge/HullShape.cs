@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using ClientPlugin.Render;
+using Sandbox.Game.Components;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Cube;
+using Sandbox.ModAPI;
+using VRage.Collections;
+using VRage.Game;
+using VRage.Game.Entity;
+using VRageMath;
+
+namespace ClientPlugin.Bridge;
+
+/// <summary>
+/// M8 step 3, game thread: picks the ship whose water is simulated (D7: the fastest, widest, nearest one that touches the
+/// sea) and reads its blocks into a <see cref="HullField"/> (D9). Only the list of blocks is taken on the game thread; the
+/// volume is worked out on another one. Runs only while something wants it. Fails alone: an error switches it off for the
+/// session.
+/// </summary>
+public static class HullShape
+{
+    private const double MaxDistance = 200;         // m from the camera (D7)
+    private const float LeastLength = 6;            // m: smaller hulls need finer cells than there is time for (D8)
+    private const int KeepTicks = 180, LookEvery = 30, RebuildEvery = 60;
+    private const float SwitchScore = 1.25f;        // another ship must be this much more worth it
+
+    private static volatile HullState current;
+    public static HullState Current => current;
+
+    private static bool failed;
+    private static int tick, chosenAt, builtAt;
+    private static MyCubeGrid grid;
+    private static long planetId;
+    private static Vector3I up, ahead;
+    private static MatrixD lastWorld;
+    private static bool haveLast;
+    private static uint renderId;
+
+    // The volume being built. Everything a build needs goes in with it, so a late one of another ship is recognised.
+    private sealed class Build
+    {
+        public MyCubeGrid Grid;
+        public int Blocks, UpAxis;
+        public HullField Field;
+        public Exception Error;
+        public volatile bool Done;
+    }
+    private static Build building, built;
+
+    private static readonly List<MyEntity> found = new List<MyEntity>();
+    private static Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>> corners;
+    private static readonly Dictionary<(MyCubeTopology, Base6Directions.Direction, Base6Directions.Direction, int), byte[]> coverages =
+        new Dictionary<(MyCubeTopology, Base6Directions.Direction, Base6Directions.Direction, int), byte[]>();
+
+    public static void Clear()
+    {
+        Drop();
+        failed = false;
+        tick = 0;
+    }
+
+    private static void Drop()
+    {
+        current = null;
+        grid = null;
+        building = built = null;
+        haveLast = false;
+        renderId = uint.MaxValue;
+    }
+
+    /// <summary>Every tick, after the bridge.</summary>
+    public static void Update(bool wanted)
+    {
+        if (failed)
+            return;
+        try
+        {
+            tick++;
+            if (!wanted)
+            {
+                if (grid != null || current != null) Drop();
+                return;
+            }
+            UpdateInternal();
+        }
+        catch (Exception e)
+        {
+            Drop();
+            failed = true;
+            Log.Error(e, "Reading the ship's hull failed; hull water has no ship for this session");
+        }
+    }
+
+    private static void UpdateInternal()
+    {
+        var camera = MyAPIGateway.Session?.Camera;
+        var waters = WaterModBridge.Current.Waters;
+        if (camera == null || waters.Count == 0)
+        {
+            Drop();
+            return;
+        }
+        Vector3D eye = camera.Position;
+        if (grid != null && (grid.Closed || grid.MarkedForClose || !Touches(grid, waters, out _) || Score(grid, eye) <= 0))
+            Drop();
+        if (tick % LookEvery == 0 && (grid == null || tick - chosenAt >= KeepTicks))
+            Choose(eye, waters);
+        if (grid == null)
+            return;
+
+        MatrixD world = grid.WorldMatrix;
+        Motion(world, out Vector3 velocity, out Vector3 spin);
+        lastWorld = world;
+        haveLast = true;
+
+        Touches(grid, waters, out var water);
+        planetId = water.PlanetId;
+        Vector3D seaUp = Vector3D.Normalize(world.Translation - water.Center);
+        TurnAxes(world, seaUp, velocity);
+        UpdateField();
+        if (renderId == uint.MaxValue || tick % LookEvery == 0)
+            renderId = RenderRoot(grid);
+        current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up);
+    }
+
+    // ---- which ship (D7)
+
+    private static void Choose(Vector3D eye, IReadOnlyList<WaterSnapshot> waters)
+    {
+        found.Clear();
+        var sphere = new BoundingSphereD(eye, MaxDistance);
+        MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, found);
+        MyCubeGrid best = null;
+        double most = grid == null ? 0 : Score(grid, eye) * SwitchScore;
+        foreach (var e in found)
+        {
+            if (!(e is MyCubeGrid g) || g == grid || g.Closed || g.MarkedForClose || g.IsPreview || g.BlocksCount == 0)
+                continue;
+            double score = Score(g, eye);
+            if (score <= most || !Touches(g, waters, out _))
+                continue;
+            most = score;
+            best = g;
+        }
+        found.Clear();
+        if (best == null)
+            return;
+        Drop();
+        grid = best;
+        chosenAt = tick;
+        up = ahead = Vector3I.Zero;
+        Log.Info($"Hull water: ship '{grid.DisplayName}', {grid.BlocksCount} blocks");
+    }
+
+    /// <summary>Speed x width / distance. A ship at rest counts as a very slow one. 0: too small or too far.</summary>
+    private static double Score(MyCubeGrid g, Vector3D eye)
+    {
+        double distance = Math.Sqrt(g.PositionComp.WorldAABB.DistanceSquared(eye));
+        Vector3 size = g.PositionComp.LocalAABB.Size;
+        if (distance > MaxDistance || size.Max() < LeastLength)
+            return 0;
+        double width = size.X + size.Y + size.Z - size.Max() - size.Min();
+        double speed = g.Physics == null || g.IsStatic ? 0 : g.Physics.LinearVelocity.Length();
+        return Math.Max(speed, 0.5) * width / Math.Max(distance, 5);
+    }
+
+    private static bool Touches(MyCubeGrid g, IReadOnlyList<WaterSnapshot> waters, out WaterSnapshot water)
+    {
+        Vector3D centre = g.PositionComp.WorldAABB.Center;
+        MatrixD m = g.WorldMatrix;
+        Vector3 half = g.PositionComp.LocalAABB.HalfExtents;
+        foreach (var w in waters)
+        {
+            Vector3D dir = centre - w.Center;
+            double r = dir.Normalize();
+            double height = r - w.Radius - Vector3D.Dot(dir, w.TideDirection) * w.TideHeight;
+            double reach = Math.Abs(Vector3D.Dot(m.Right, dir)) * half.X + Math.Abs(Vector3D.Dot(m.Up, dir)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, dir)) * half.Z;
+            double swell = w.HasWaveTimer ? w.WaveHeight * w.WaveHeightMultiplier : 0;
+            if (Math.Abs(height) < reach + Math.Abs(swell) + 0.5)
+            {
+                water = w;
+                return true;
+            }
+        }
+        water = null;
+        return false;
+    }
+
+    // ---- how it moves and which way it points
+
+    private static void Motion(MatrixD world, out Vector3 velocity, out Vector3 spin)
+    {
+        if (grid.Physics != null && !grid.IsStatic)
+        {
+            velocity = grid.Physics.GetVelocityAtPoint(world.Translation);
+            spin = grid.Physics.AngularVelocity;
+            return;
+        }
+        // Moved by something else than the physics: what it did in this tick
+        velocity = spin = Vector3.Zero;
+        if (!haveLast)
+            return;
+        double rate = MyEngineConstants.UPDATE_STEPS_PER_SECOND;
+        velocity = (Vector3)((world.Translation - lastWorld.Translation) * rate);
+        spin = (Vector3)((Vector3D.Cross(lastWorld.Right, world.Right) + Vector3D.Cross(lastWorld.Up, world.Up) +
+                          Vector3D.Cross(lastWorld.Backward, world.Backward)) * (0.5 * rate));
+        if (velocity.LengthSquared() > 300 * 300)
+            velocity = spin = Vector3.Zero;         // put somewhere else
+    }
+
+    /// <summary>The upper side, and the bow: along the way it moves, else the long way. Kept until clearly wrong.</summary>
+    private static void TurnAxes(MatrixD world, Vector3D seaUp, Vector3 velocity)
+    {
+        Vector3 localUp = (Vector3)Vector3D.TransformNormal(seaUp, MatrixD.Transpose(world));
+        if (up == Vector3I.Zero || Vector3.Dot(localUp, new Vector3(up)) < 0.6f)
+        {
+            up = Vector3I.Round(Vector3.DominantAxisProjection(localUp) / localUp.AbsMax());
+            ahead = Vector3I.Zero;
+        }
+        Vector3 v = (Vector3)Vector3D.TransformNormal(velocity, MatrixD.Transpose(world));
+        v -= new Vector3(up) * Vector3.Dot(v, new Vector3(up));
+        float speed = v.Length();
+        if (ahead != Vector3I.Zero && (speed < 3 || Vector3.Dot(v, new Vector3(ahead)) > 0.5f * speed))
+            return;
+        if (speed > 2)
+            ahead = Vector3I.Round(Vector3.DominantAxisProjection(v) / v.AbsMax());
+        else if (ahead == Vector3I.Zero)
+        {
+            Vector3 size = grid.PositionComp.LocalAABB.Size * (Vector3.One - Vector3.Abs(new Vector3(up)));
+            ahead = size.X >= size.Y && size.X >= size.Z ? new Vector3I(1, 0, 0) : size.Y >= size.Z ? new Vector3I(0, 1, 0) : new Vector3I(0, 0, -1);
+        }
+    }
+
+    // ---- its shape (D9)
+
+    private static void UpdateField()
+    {
+        int upAxis = up.X != 0 ? 0 : up.Y != 0 ? 1 : 2;
+        if (building != null && building.Done)
+        {
+            var b = building;
+            building = null;
+            if (b.Error != null)
+                throw new InvalidOperationException("the hull's volume could not be built", b.Error);
+            if (b.Grid == grid)
+            {
+                built = b;
+                Log.Info($"Hull water: volume {b.Field.Size.X} x {b.Field.Size.Y} x {b.Field.Size.Z} cells of {b.Field.Cell} m from {b.Blocks} blocks");
+            }
+        }
+        if (building != null || built != null && (built.Blocks == grid.BlocksCount && built.UpAxis == upAxis || tick - builtAt < RebuildEvery))
+            return;
+        builtAt = tick;
+        float size = grid.GridSize;
+        int sub = grid.GridSizeEnum == MyCubeSize.Large ? 4 : 1;    // large blocks in quarters, small ones whole
+        var blocks = Blocks(sub);
+        if (blocks.Count == 0)
+            return;
+        var job = building = new Build { Grid = grid, Blocks = grid.BlocksCount, UpAxis = upAxis };
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { job.Field = new HullField(blocks, size, sub, upAxis); }
+            catch (Exception e) { job.Error = e; }
+            job.Done = true;
+        });
+    }
+
+    private static List<HullField.Block> Blocks(int sub)
+    {
+        var list = new List<HullField.Block>(grid.BlocksCount);
+        foreach (MySlimBlock block in grid.CubeBlocks)
+        {
+            if (!block.BlockDefinition.HasPhysics)
+                continue;
+            var b = new HullField.Block { Min = block.Min, Max = block.Max };
+            var topology = block.BlockDefinition.CubeDefinition?.CubeTopology;
+            if (topology != null && block.Min == block.Max)
+                b.Coverage = Coverage(topology.Value, block.Orientation, sub);
+            else
+            {
+                // Anything else as the box around its model, inside its own cells: a lamp is a small box
+                float cell = grid.GridSize;
+                Vector3 lo = new Vector3(block.Min) * cell - cell / 2, hi = new Vector3(block.Max) * cell + cell / 2;
+                var model = block.FatBlock?.Model;
+                if (model != null)
+                {
+                    var box = model.BoundingBox.Transform(block.FatBlock.PositionComp.LocalMatrixRef);
+                    lo = Vector3.Max(lo, box.Min);
+                    hi = Vector3.Min(hi, box.Max);
+                }
+                b.Lo = lo;
+                b.Hi = Vector3.Max(lo, hi);
+            }
+            list.Add(b);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// The armour shapes as the game's collisions use them. The game's class for them is internal to an assembly this
+    /// plugin does not open up, so its method is taken by name, once.
+    /// </summary>
+    private static byte[] Coverage(MyCubeTopology topology, MyBlockOrientation orientation, int sub)
+    {
+        var key = (topology, orientation.Forward, orientation.Up, sub);
+        if (coverages.TryGetValue(key, out var table))
+            return table;
+        if (corners == null)
+        {
+            var method = typeof(MyCubeGrid).Assembly.GetType("Sandbox.Game.Entities.Cube.MyBlockVerticesCache", true).GetMethod("GetBlockVertices");
+            corners = (Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>>)Delegate.CreateDelegate(
+                typeof(Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>>), method);
+        }
+        table = HullField.CoverageOf(corners(topology, orientation).ToArray(), sub);
+        coverages[key] = table;
+        return table;
+    }
+
+    /// <summary>The renderer's root object of the grid: the parent of all its armour, placed as the grid is.</summary>
+    private static uint RenderRoot(MyCubeGrid g)
+    {
+        if (g.Render is MyRenderComponentCubeGrid render)
+            foreach (var cell in render.RenderData.Cells)
+                if (cell.Value.ParentCullObject != uint.MaxValue)
+                    return cell.Value.ParentCullObject;
+        return uint.MaxValue;
+    }
+}

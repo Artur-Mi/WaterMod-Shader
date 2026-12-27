@@ -2,8 +2,12 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using ClientPlugin.Bridge;
 using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
 using SharpDX.Mathematics.Interop;
+using VRage.Render.Scene;
 using VRage.Render11.Common;
 using VRage.Render11.RenderContext;
 using VRage.Render11.Resources;
@@ -17,15 +21,19 @@ namespace ClientPlugin.Render;
 /// step is cut into two halves that go to different frames, so that no frame pays for all of it
 /// (docs/milestones/m8-hull-water.md).
 ///
-/// Step 1, the probe: the hull is the prototype's 20 m boat at 10 m/s, in a box that is nowhere in the world, and nothing
-/// is drawn. It only shows what the simulation costs inside the game (setting HullWaterProbe).
+/// The hull is a volume of distances (<see cref="HullField"/>), the box goes with the ship: in it the hull stands almost
+/// still and the water moves back. Two ways to run it so far, neither of which draws water:
+/// - Debug view HullWater (step 3): the ship <see cref="HullShape"/> picked, in its place in the world; the view shows on
+///   the sea where the simulation has the hull.
+/// - Setting HullWaterProbe (step 1): a made-up 20 m boat at 10 m/s in a box that is nowhere, to measure the cost.
 ///
 /// Runs on the transparent stage's context, on a worker thread (<see cref="WaterRenderer"/>). It fails alone: an error
 /// switches only this off for the session.
 /// </summary>
 public static class HullFluid
 {
-    private const int SimSlot = 11, HullSlot = 12;      // b11, b12 (compute stage only)
+    private const int SimSlot = 11, HullSlot = 12;      // b11, b12 (compute; the debug view reads b12 too)
+    private const int SwellSlot = 8, FieldSlot = 9, LinearSlot = 2;  // t8, t9, s2 (HullField.hlsli)
     private const double StepSeconds = 1.0 / 30;
     private const int Sweeps = 10, SweepsInFirstHalf = 4, SortEvery = 4;
     private const int WhitePool = 1 << 18;
@@ -33,7 +41,7 @@ public static class HullFluid
     public enum Kernel
     {
         Fill, Solid, SortCount, Scan1, Scan2, Scan3, Scatter, SortTotal, MarkTail, DeepAdvect, P2GTile, P2GLoose, Mark,
-        Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Count
+        Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell, Count
     }
 
     private static readonly ShaderMacro Pf = new ShaderMacro("PFMT", 48), Surf = new ShaderMacro("SURFQ", 1);
@@ -45,12 +53,14 @@ public static class HullFluid
         M("K_NORMALIZE", new ShaderMacro("BAND", 1)), M("K_DIVERGENCE", new ShaderMacro("PACKED", 1), Surf),
         M("K_SORP", new ShaderMacro("PARITY", 0)), M("K_SORP", new ShaderMacro("PARITY", 1)), M("K_GRADIENT", Surf),
         M("K_EXTRAP"), M("K_G2P", Pf), M("K_SEED", Pf), M("K_WHITEPHI"), M("K_WHITENORMAL"), M("K_DIFFUSE"), M("K_WHITEEMIT"),
+        M("K_SWELL"),
     };
     private static ShaderMacro[] M(string kernel, params ShaderMacro[] more)
     {
-        var all = new ShaderMacro[more.Length + 1];
-        all[0] = new ShaderMacro(kernel, 1);
-        more.CopyTo(all, 1);
+        var all = new ShaderMacro[more.Length + 2];
+        all[0] = new ShaderMacro("HULL_FIELD", 1);
+        all[1] = new ShaderMacro(kernel, 1);
+        more.CopyTo(all, 2);
         return all;
     }
 
@@ -103,10 +113,10 @@ public static class HullFluid
     }
 
     private static SimConstants k;
+    private static readonly HullBox box = new HullBox();
     private static int numCells;
     private static ISrvUavBuffer particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid,
-        vel2, valid2, p, open, flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter;
-    private static readonly Vector4[] hull = new Vector4[36];   // the Hull buffer of HullFluidCS.hlsl
+        vel2, valid2, p, open, flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap;
     private static bool secondHalfPending;
     private static int step, seedsSinceSort, loosePerStep;
 
@@ -115,6 +125,7 @@ public static class HullFluid
     private static void Allocate(int nx, int ny, int nz, float dx, float rest, int bandCells)
     {
         numCells = nx * ny * nz;
+        int sponge = Math.Max(4, (int)Math.Round(3 / dx));
         int offV = (nx + 1) * ny * nz, offW = offV + nx * (ny + 1) * nz, faces = offW + nx * ny * (nz + 1);
         int tx = (nx + 3) / 4, ty = (ny + 3) / 4, tz = (nz + 3) / 4, tiles = tx * ty * tz, keys = tiles * 64;
         int pool = (int)(nx * nz * bandCells * 8 * 1.3f);
@@ -123,7 +134,7 @@ public static class HullFluid
         {
             Nx = nx, Ny = ny, Nz = nz, NumParticles = pool, OffV = offV, OffW = offW, NumFaces = faces, Dx = dx, Dt = (float)StepSeconds,
             Gravity = 9.81f, Omega = 1.7f, PPC = 8, RestY = rest / dx, NumKeys = keys, NumTiles = tiles, TilesX = tx, TilesY = ty, TilesZ = tz,
-            Boundary = 3, SpongeCells = 6, SpongeRate = 4, BandY = rest / dx - bandCells, AccMove = new Vector4(1, 0, 0, 0), NumDiffuse = WhitePool,
+            Boundary = 3, SpongeCells = sponge, SpongeRate = 4, BandY = rest / dx - bandCells, AccMove = new Vector4(1, 0, 0, 0), NumDiffuse = WhitePool,
             WhiteK = new Vector4(10, 20, 10, 0.1f), WhiteTauA = new Vector4(10, 30, 0.2f, 1), WhiteTauB = new Vector4(5, 30, 0.5f, 5),
             WhiteMisc = new Vector4(8, 0.3f, 10, 0.25f), WhitePhi = new Vector4(0.2f, 0.8f, 0, 0),
         };
@@ -135,6 +146,7 @@ public static class HullFluid
         count = Make("Count", numCells, 4); p = Make("P", numCells, 4); flag = Make("Flag", numCells, 4); coef = Make("Coef", numCells, 16);
         cellV = Make("CellV", numCells, 16); cellN = Make("CellN", numCells, 16);
         diffuse = Make("Diffuse", WhitePool, 32); whiteCounter = Make("WhiteCounter", 8, 4);
+        swellMap = Make("Swell", nx * nz, 16);
     }
 
     /// <summary>New buffers hold anything: all to 0, then the calm sea.</summary>
@@ -144,16 +156,15 @@ public static class HullFluid
             Clear(rc, b);
         step = seedsSinceSort = 0;
         secondHalfPending = false;
-        travelled = 0;
-        WriteHull(rc);
-        WriteConstants(rc);
+        BeginHalf(rc);
+        MapSwell(rc);
         Run(rc, Kernel.Fill, Groups(k.NumParticles), particles, counter);
     }
 
     private static ISrvUavBuffer[] All() => new[]
     {
         particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid, vel2, valid2, p, open,
-        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter,
+        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap,
     };
 
     private static int Groups(int n) => (n + 255) / 256;
@@ -183,22 +194,39 @@ public static class HullFluid
 
     private static void WriteHull(MyRenderContext rc)
     {
-        IConstantBuffer cb = rc.GetObjectCB(hull.Length * 16);
+        IConstantBuffer cb = rc.GetObjectCB(Marshal.SizeOf(typeof(HullConstants)));
         var m = MyMapping.MapDiscard(rc, cb);
-        m.WriteAndPosition(hull, hull.Length);
+        m.WriteAndPosition(ref box.H);
         m.Unmap();
         rc.DeviceContext.ComputeShader.SetConstantBuffer(HullSlot, cb.Buffer);
+    }
+
+    /// <summary>What every kernel of a half reads. GetObjectCB's buffers may have been written since the last half.</summary>
+    private static void BeginHalf(MyRenderContext rc)
+    {
+        WriteHull(rc);
+        WriteConstants(rc);
+        rc.ComputeShader.SetSampler(LinearSlot, MySamplerStateManager.Linear);
+        rc.ComputeShader.SetSrv(FieldSlot, fieldTexture);
+        rc.ComputeShader.SetSrv(SwellSlot, swellMap);
+    }
+
+    private static void MapSwell(MyRenderContext rc)
+    {
+        rc.ComputeShader.SetSrv(SwellSlot, null);
+        Run(rc, Kernel.Swell, Groups(k.Nx * k.Nz), swellMap);
+        rc.ComputeShader.SetUav(0, null);
+        rc.ComputeShader.SetSrv(SwellSlot, swellMap);
     }
 
     private static void FirstHalf(MyRenderContext rc)
     {
         bool sort = step % SortEvery == 0;
-        MoveBox();
         k.Frame = step;
         k.LooseCount = sort ? 0 : loosePerStep * seedsSinceSort;
         k.SeedLimit = loosePerStep * (sort ? 1 : seedsSinceSort + 1);
-        WriteHull(rc);
-        WriteConstants(rc);
+        BeginHalf(rc);
+        MapSwell(rc);
         Run(rc, Kernel.Solid, Groups(k.NumFaces), open);
         if (sort)
         {
@@ -241,9 +269,7 @@ public static class HullFluid
 
     private static void SecondHalf(MyRenderContext rc)
     {
-        // The constants of the first half again: GetObjectCB's buffers may have been written since.
-        WriteHull(rc);
-        WriteConstants(rc);
+        BeginHalf(rc);
         Solve(rc, Sweeps - SweepsInFirstHalf);
         Run(rc, Kernel.Gradient, Groups(k.NumFaces), vel, valid, null, p, flag, open);
         Run(rc, Kernel.Extrap, Groups(k.NumFaces), vel2, valid2, null, vel, valid);
@@ -263,48 +289,178 @@ public static class HullFluid
         cs.Set(null);
         for (int i = 0; i < 3; i++) cs.SetUav(i, null);
         for (int i = 0; i < 5; i++) cs.SetSrv(i, null);
+        cs.SetSrv(SwellSlot, null);
+        cs.SetSrv(FieldSlot, null);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, null);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(HullSlot, null);
     }
 
-    // ---- the probe's hull: the prototype's boat (Hull.Blocky), 25 m from the box's back, driven along +x
+    // ---- the hull's volume on the GPU
 
-    private const float ProbeLength = 20, ProbeBeam = 7.5f, ProbeDraft = 1.5f, ProbeHeight = 5, ProbeBow = 2.5f, ProbeSpeed = 10;
-    private const float ProbeBehind = 25, ProbeSide = 12, Depth = 6, CellSize = 0.5f;
-    private const int BandCells = 6;
+    /// <summary>A 3D texture made here: the game has no manager for them, so a new device means a new one.</summary>
+    private sealed class FieldTexture : ISrvBindable, IDisposable
+    {
+        public readonly HullField Field;
+        public readonly SharpDX.Direct3D11.Device Device;
+        private readonly Texture3D texture;
+
+        public FieldTexture(HullField field)
+        {
+            Field = field;
+            Device = MyRender11.DeviceInstance;
+            var data = GCHandle.Alloc(field.Distance, GCHandleType.Pinned);
+            try
+            {
+                texture = new Texture3D(Device, new Texture3DDescription
+                {
+                    Width = field.Size.X, Height = field.Size.Y, Depth = field.Size.Z, MipLevels = 1, Format = Format.R16_SNorm,
+                    Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
+                }, new[] { new SharpDX.DataBox(data.AddrOfPinnedObject(), field.Size.X * 2, field.Size.X * field.Size.Y * 2) });
+            }
+            finally { data.Free(); }
+            Srv = new ShaderResourceView(Device, texture);
+        }
+
+        public ShaderResourceView Srv { get; }
+        public string Name => "WaterHullField";
+        public SharpDX.Direct3D11.Resource Resource => texture;
+        public Vector3I Size3 => Field.Size;
+        public Vector2I Size => new Vector2I(Field.Size.X, Field.Size.Y);
+
+        public void Dispose()
+        {
+            Srv.Dispose();
+            texture.Dispose();
+        }
+    }
+
+    private static FieldTexture fieldTexture;
+
+    private static void UseField(HullField field)
+    {
+        if (fieldTexture != null && fieldTexture.Field == field && fieldTexture.Device == MyRender11.DeviceInstance)
+            return;
+        var old = fieldTexture;
+        fieldTexture = new FieldTexture(field);
+        old?.Dispose();
+    }
+
+    /// <summary>The box's move of this step (HullBox) on top of those since the last sort.</summary>
+    private static void AddMove()
+    {
+        Vector4 m = box.H.BoxMove, a = k.AccMove;
+        k.AccMove = new Vector4(m.X * a.X - m.Y * a.Y, m.Y * a.X + m.X * a.Y, m.X * a.Z - m.Y * a.W + m.Z, m.Y * a.Z + m.X * a.W + m.W);
+        k.MovePending = 1;
+    }
+
+    // ---- the probe's hull: the prototype's boat, 2.5 m blocks with a sloped bow, driven along +x
+
+    private const float ProbeLength = 20, ProbeBeam = 7.5f, ProbeDraft = 1.5f, ProbeSpeed = 10;
+    private static HullField probeField;
     private static double travelled;     // s since the start, for the run-up
 
-    private static void PlaceProbeHull()
+    private static void PrepareProbe()
     {
-        Array.Clear(hull, 0, hull.Length);
-        float x0 = -ProbeLength / 2, x1 = ProbeLength / 2, y0 = -ProbeDraft, y1 = ProbeHeight - ProbeDraft, z1 = ProbeBeam / 2;
-        hull[0] = new Vector4(ProbeBehind + ProbeLength / 2, Depth, ProbeSide + ProbeBeam / 2, 0);
-        hull[2] = new Vector4(IntBits(3), 0, 0, 0);
-        Prim(0, x0, x1 - ProbeBow, y0, y1, z1, 0);
-        Prim(1, x1 - ProbeBow, x1, y0 + ProbeBow, y1, z1, 0);
-        Prim(2, x1 - ProbeBow, x1, y0, y0 + ProbeBow, z1, 1);
-        hull[35] = new Vector4(1, 0, 0, 0);
+        probeField ??= HullBox.TestBoat();
+        box.LayOut(ProbeLength, ProbeBeam, ProbeDraft);
+        Ready(probeField);
+        // The hull's middle at the waterline, in the box and in the blocks' frame
+        var inBox = new Vector3(box.Nx * box.Dx / 2 - box.Shift, box.Rest, box.Nz * box.Dx / 2);
+        var inGrid = new Vector3(8.75f, ProbeDraft - 1.25f, 2.5f);
+        box.PlaceField(probeField, Vector3.Right, Vector3.Up, Vector3.Backward, inGrid - inBox);
+        box.H.SwellX = box.H.SwellZ = box.H.SwellFrac = Vector4.Zero;
     }
 
-    private static void Prim(int i, float x0, float x1, float y0, float y1, float z, float wedge)
-    {
-        hull[3 + i] = new Vector4((x0 + x1) / 2, (y0 + y1) / 2, 0, wedge);
-        hull[3 + 16 + i] = new Vector4((x1 - x0) / 2, (y1 - y0) / 2, z, 0);
-    }
-
-    private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
-
-    /// <summary>The box follows the hull: in it the hull stands still and the water moves back.</summary>
-    private static void MoveBox()
+    private static void MoveProbe()
     {
         travelled += StepSeconds;
         float a = Math.Min((float)travelled / 1.5f, 1);
         float speed = ProbeSpeed * a * a * (3 - 2 * a);
-        float move = (float)(-speed * StepSeconds / CellSize);
-        hull[1] = new Vector4(speed, 0, 0, 0);
-        hull[35] = new Vector4(1, 0, move, 0);
-        k.MovePending = 1;
-        k.AccMove = new Vector4(1, 0, k.AccMove.Z + move, 0);
+        box.SetMotion(new Vector3(speed, 0, 0), Vector3.Zero);
+        box.H.BoxMove = new Vector4(1, 0, (float)(-speed * StepSeconds / k.Dx), 0);
+        AddMove();
+    }
+
+    // ---- a real ship
+
+    private static HullState ship;
+    private static WaterSnapshot shipWater;
+    private static MatrixD shipWorld;
+    private static long laidOutFor;
+    private static Vector3I laidOutAhead, laidOutUp;
+    private static Vector3 laidOutSize;
+    private static bool tooWide;
+
+    /// <summary>
+    /// The ship and its box as they are drawn in this frame. The place comes from the renderer's own object of the grid:
+    /// the game thread may already be a tick further than what is on the screen. False: no ship to simulate.
+    /// </summary>
+    private static bool PrepareShip(WaterSnapshot[] waters)
+    {
+        ship = HullShape.Current;
+        shipWater = null;
+        if (ship == null)
+            return false;
+        foreach (var w in waters)
+            if (w.PlanetId == ship.PlanetId)
+                shipWater = w;
+        if (shipWater == null)
+            return false;
+        shipWorld = ship.World;
+        var drawn = MyIDTracker<MyActor>.FindByID(ship.RenderId);
+        if (drawn != null && Vector3D.DistanceSquared(drawn.LastWorldMatrix.Translation, ship.World.Translation) < 50 * 50)
+            shipWorld = drawn.LastWorldMatrix;
+
+        var f = ship.Field;
+        Vector3 size = f.Max - f.Min;
+        if (laidOutFor != ship.GridId || laidOutAhead != ship.Ahead || laidOutUp != ship.Up || (size - laidOutSize).AbsMax() > 2)
+        {
+            tooWide = !box.LayOut(ship, shipWater, shipWorld, out float length, out float beam, out float draft);
+            laidOutFor = ship.GridId;
+            laidOutAhead = ship.Ahead;
+            laidOutUp = ship.Up;
+            laidOutSize = size;
+            Release();
+            Log.Info(tooWide ? $"Hull water: a hull of {length:F0} x {beam:F0} m is too wide to simulate"
+                : $"Hull water: hull {length:F0} x {beam:F0} m, {draft:F1} m deep; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m");
+        }
+        return !tooWide && box.Place(ship, shipWater, shipWorld);
+    }
+
+    private static void MoveShip(long now)
+    {
+        box.Step(ship, shipWater, shipWorld, shipWater.WaveTimerAt(now));
+        AddMove();
+    }
+
+    // ---- the debug view (step 3)
+
+    private static bool viewReady, viewBound;
+
+    /// <summary>For WaterPS.hlsl's HullWaterView, on the sea's pixel stage. The box where the ship is drawn in this frame.</summary>
+    public static void BindView(MyRenderContext rc, Vector3D camera)
+    {
+        if (!viewReady || Failed)
+            return;
+        box.SetView(camera);
+        IConstantBuffer cb = rc.GetObjectCB(Marshal.SizeOf(typeof(HullConstants)));
+        var m = MyMapping.MapDiscard(rc, cb);
+        m.WriteAndPosition(ref box.H);
+        m.Unmap();
+        rc.DeviceContext.PixelShader.SetConstantBuffer(HullSlot, cb.Buffer);
+        rc.PixelShader.SetSrv(SwellSlot, swellMap);
+        rc.PixelShader.SetSrv(FieldSlot, fieldTexture);
+        viewBound = true;
+    }
+
+    public static void UnbindView(MyRenderContext rc)
+    {
+        if (!viewBound)
+            return;
+        viewBound = false;
+        rc.DeviceContext.PixelShader.SetConstantBuffer(HullSlot, null);
+        rc.PixelShader.SetSrv(SwellSlot, null);
+        rc.PixelShader.SetSrv(FieldSlot, null);
     }
 
     // ---- once per frame
@@ -320,41 +476,85 @@ public static class HullFluid
     {
         failed = false;
         lastStamp = 0;
+        laidOutFor = 0;
     }
 
-    /// <summary>Runs what is due. Binds and unbinds only the compute stage.</summary>
-    public static void Update(MyRenderContext rc)
+    /// <summary>The buffers for this layout and the hull's volume.</summary>
+    private static void Ready(HullField field)
     {
+        if (particles != null && (particles.Buffer == null || particles.Buffer.IsDisposed))
+            particles = null;                   // a new device: the game has already thrown all of them away
+        if (particles != null && k.Nx == box.Nx && k.Ny == box.Ny && k.Nz == box.Nz && k.Dx == box.Dx)
+        {
+            UseField(field);
+            return;
+        }
+        Release();
+        UseField(field);
+        CheckConstantSizes();
+        Allocate(box.Nx, box.Ny, box.Nz, box.Dx, box.Rest, Math.Max(4, (int)Math.Round(3 / box.Dx)));
+        starting = true;
+        halves = 0;
+        lastStamp = 0;
+        travelled = 0;
+        box.DropMove();
+        Log.Info($"Hull water: {k.Nx} x {k.Ny} x {k.Nz} cells of {k.Dx} m, {k.NumParticles} particle slots, {Megabytes()} MB");
+    }
+
+    private static bool starting;
+
+    /// <summary>Runs what is due. Binds and unbinds only the compute stage.</summary>
+    public static void Update(MyRenderContext rc, WaterSnapshot[] waters)
+    {
+        viewReady = false;
         if (Failed)
             return;
-        if (!Config.Current.HullWaterProbe)
+        bool real = Config.Current.DebugView == WaterDebugView.HullWater;
+        if (!real && !Config.Current.HullWaterProbe)
         {
             Release();
+            laidOutFor = 0;
             return;
         }
         try
         {
             if (!Compiled())
                 return;
-            bool started = false;
-            if (particles == null || particles.Buffer == null || particles.Buffer.IsDisposed)
+            if (real)
             {
-                CheckConstantSizes();
-                PlaceProbeHull();
-                Allocate(110, 20, 63, CellSize, Depth, BandCells);
-                Start(rc);
-                started = true;
-                lastStamp = 0;
-                Log.Info($"Hull water probe: {k.Nx} x {k.Ny} x {k.Nz} cells of {CellSize} m, {k.NumParticles} particle slots, {Megabytes()} MB");
+                if (!PrepareShip(waters))
+                    return;
+                Ready(ship.Field);
+            }
+            else
+            {
+                PrepareProbe();
+                laidOutFor = 0;
             }
             long now = Stopwatch.GetTimestamp();
             double seconds = lastStamp == 0 ? 0 : (now - lastStamp) / (double)Stopwatch.Frequency;
             lastStamp = now;
+            if (seconds > 0.5)
+                box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
+            if (real)
+                seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
+            if (starting)
+            {
+                if (real) MoveShip(now); else MoveProbe();
+                k.MovePending = 0;
+                k.AccMove = new Vector4(1, 0, 0, 0);
+                Start(rc);
+                starting = false;
+            }
             // Two halves at most are owed: a slow frame rate makes slow water, never a pile of steps.
-            halves = started ? 0 : Math.Min(halves + seconds * 2 / StepSeconds, 2);
+            halves = Math.Min(halves + seconds * 2 / StepSeconds, 2);
             for (; halves >= 1; halves--)
             {
                 bool second = secondHalfPending;
+                if (!second)
+                {
+                    if (real) MoveShip(now); else MoveProbe();
+                }
                 GpuTimer.HullBegin(rc, second);
                 if (second)
                     SecondHalf(rc);
@@ -364,6 +564,7 @@ public static class HullFluid
                 secondHalfPending = !second;
             }
             Unbind(rc);
+            viewReady = real;
         }
         catch (Exception e)
         {
@@ -383,7 +584,7 @@ public static class HullFluid
     /// </summary>
     public static string TakeCounts()
     {
-        if (Failed || !Config.Current.HullWaterProbe || particles?.Buffer == null)
+        if (Failed || particles?.Buffer == null)
         {
             readPending = false;
             return "";
@@ -415,7 +616,9 @@ public static class HullFluid
             return;
         MyManagers.Buffers.Dispose(All());
         particles = null;
-        Log.Info("Hull water probe: off, its memory is free again");
+        fieldTexture?.Dispose();
+        fieldTexture = null;
+        Log.Info("Hull water: off, its memory is free again");
     }
 
     private static int Megabytes()
@@ -429,7 +632,7 @@ public static class HullFluid
     /// <summary>GetObjectCB has one buffer per size: two of ours with the same size would overwrite each other.</summary>
     private static void CheckConstantSizes()
     {
-        foreach (int own in new[] { Marshal.SizeOf(typeof(SimConstants)), hull.Length * 16 })
+        foreach (int own in new[] { Marshal.SizeOf(typeof(SimConstants)), Marshal.SizeOf(typeof(HullConstants)) })
         {
             if (own == WaterRenderer.GlobalsSize || own == WaterRenderer.InstancesSize || own == WaterLights.CbSize)
                 throw new InvalidOperationException($"a constant buffer of {own} bytes is already in use");

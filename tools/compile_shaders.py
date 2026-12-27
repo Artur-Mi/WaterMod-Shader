@@ -10,6 +10,7 @@ Usage (from the repository root):
 Without an argument the game folder is <Bin64>/../Content/Shaders, with Bin64 read from Directory.Build.props.user.
 """
 import ctypes
+import hashlib
 import os
 import re
 import subprocess
@@ -91,7 +92,7 @@ def compile_one(dll, game, file, profile, macros):
 HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "K_SCAN2", "K_SCAN3", "K_SCATTER PFMT=48", "K_SORTTOTAL",
                 "K_MARKTAIL PFMT=48", "K_DEEPADVECT", "K_P2G_TILE PFMT=48 APRON=1", "K_P2G PFMT=48 LOOSE", "K_FLUIDMARK ROOF",
                 "K_NORMALIZE BAND", "K_DIVERGENCE PACKED SURFQ", "K_SORP PARITY=0", "K_SORP PARITY=1", "K_GRADIENT SURFQ", "K_EXTRAP",
-                "K_G2P PFMT=48", "K_SEED PFMT=48", "K_WHITEPHI", "K_WHITENORMAL", "K_DIFFUSE", "K_WHITEEMIT"]
+                "K_G2P PFMT=48", "K_SEED PFMT=48", "K_WHITEPHI", "K_WHITENORMAL", "K_DIFFUSE", "K_WHITEEMIT", "K_SWELL"]
 
 
 def entry_of(profile):
@@ -110,25 +111,43 @@ def permutations():
                 macros.append(("WATER_VOLUME", None))
             yield "WaterPS.hlsl", "ps_5_0", macros
     for kernel in HULL_KERNELS:
-        yield "HullFluidCS.hlsl", "cs_5_0", [(m.split("=")[0], m.split("=")[1] if "=" in m else "1") for m in kernel.split()]
+        yield "HullFluidCS.hlsl", "cs_5_0", [(m.split("=")[0], m.split("=")[1] if "=" in m else "1") for m in ["HULL_FIELD"] + kernel.split()]
 
 
 def compile_all_wine(game):
     """All permutations at once in one Windows program: a line each in jobs.txt, tab-separated."""
     folder = os.path.join(ROOT, "build", "shaders")
     os.makedirs(folder, exist_ok=True)
-    jobs = []
+    # The same source, defines and compiler give the same answer: only what changed since it last compiled runs again.
+    done_file = os.path.join(folder, "compiled.txt")
+    known = set(open(done_file).read().split()) if os.path.exists(done_file) else set()
+    compiler = os.stat(os.path.join(fluid.bin64(), "d3dcompiler_47.dll")) if os.path.exists(os.path.join(fluid.bin64(), "d3dcompiler_47.dll")) else None
+    version = f"{compiler.st_size} {compiler.st_mtime}" if compiler else ""
+    jobs, keys = [], []
     for file, profile, macros in permutations():
+        source = flatten(os.path.join(SRC, file), game, set())
         with open(os.path.join(folder, file), "w", encoding="utf-8") as f:
-            f.write(flatten(os.path.join(SRC, file), game, set()))
-        jobs.append("\t".join([file, profile, entry_of(profile)] + [k if v is None else f"{k}={v}" for k, v in macros]))
+            f.write(source)
+        job = "\t".join([file, profile, entry_of(profile)] + [k if v is None else f"{k}={v}" for k, v in macros])
+        key = hashlib.sha256("\0".join([version, job, source]).encode()).hexdigest()
+        if version and key in known:
+            print("OK   " + " ".join(job.split("\t")[:2]) + " [" + " ".join(job.split("\t")[3:]) + "] unchanged")
+            continue
+        jobs.append(job)
+        keys.append(key)
+    if not jobs:
+        return True
     with open(os.path.join(folder, "jobs.txt"), "w") as f:
         f.write("\n".join(jobs))
     fluid.build_fluidbox()
     command, env = fluid.windows_command(fluid.FLUIDBOX, "compile", "build/shaders/jobs.txt")
     done = subprocess.run(command, env=env, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     print("\n".join(x for x in done.stdout.splitlines() if x.startswith(("OK", "FAIL", " ")) or "rror" in x))
-    return done.returncode == 0 and done.stdout.count("OK  ") == len(jobs)
+    ok = done.returncode == 0 and done.stdout.count("OK  ") == len(jobs)
+    if ok:
+        with open(done_file, "a") as f:
+            f.write("\n".join(keys) + "\n")
+    return ok
 
 
 def main():

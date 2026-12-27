@@ -39,6 +39,7 @@ public class Plugin : IPlugin
             harmony.PatchAll(Assembly.GetExecutingAssembly());
             WaterModBridge.Init();
             WaterTakeover.Init();
+            WaterModBridge.SessionUnloading += HullShape.Clear;
             Log.Info($"Initialized (Enabled {Config.Current.Enabled}, DebugDraw {Config.Current.DebugDraw}, assets {AssetFolder ?? "none"})");
         }
         catch (Exception e)
@@ -50,6 +51,7 @@ public class Plugin : IPlugin
     public void Dispose()
     {
         // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
+        WaterModBridge.SessionUnloading -= HullShape.Clear;
         WaterTakeover.Dispose();
         WaterModBridge.Dispose();
         Instance = null;
@@ -65,6 +67,7 @@ public class Plugin : IPlugin
             // the sea back to the mod at once and turning it on takes it again.
             WaterModBridge.Update();
             WaterTakeover.Update();
+            HullShape.Update(Config.Current.Enabled && Config.Current.DebugView == WaterDebugView.HullWater);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
             WaveParityProbe.Update();

@@ -80,3 +80,16 @@ static MyObjectBuilder_CubeBlock Block(string type, string subtype, int x, int y
     b.Min = new SerializableVector3I(x, y, z); b.BlockOrientation = new SerializableBlockOrientation(forward, up); b.Owner = b.BuiltBy = MySession.Static.LocalPlayerId; return b;
 }
 static MyCubeGrid Boat { get { return MyEntities.GetEntities().OfType<MyCubeGrid>().FirstOrDefault(g => !g.MarkedForClose && g.DisplayName == "WaterShader boat"); } }
+// Drives a grid round a circle through the place's origin, rolling, pitching and heaving: set each tick, whatever the physics say
+[MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
+class Driver : MySessionComponentBase
+{
+    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius; double t, way;
+    public override void UpdateBeforeSimulation()
+    {
+        if (Grid == null || Grid.MarkedForClose) { Grid = null; return; }
+        t += 1 / 60.0; way += Speed / 60 * Math.Min(1, t / 2); double a = way / Radius, wild = Math.Min(1, t / 4);
+        Grid.PositionComp.SetWorldMatrix(MatrixD.CreateTranslation(-Middle) * MatrixD.CreateRotationX(0.10 * wild * Math.Sin(1.1 * t)) * MatrixD.CreateRotationZ(0.05 * wild * Math.Sin(0.8 * t))
+            * MatrixD.CreateRotationY(-a) * MatrixD.CreateTranslation(Radius * Math.Sin(a), 0.4 * wild * Math.Sin(0.9 * t), Radius * (1 - Math.Cos(a))) * Place);
+    }
+}

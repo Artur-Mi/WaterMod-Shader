@@ -67,7 +67,8 @@ def build_fluidbox():
 
 if __name__ == "__main__":
     # python tools/env.py follow --speed 10 ...: builds the prototype when its sources are newer, and runs it
-    newest = max(p.stat().st_mtime for p in (ROOT / "tools/fluidbox").glob("*.cs"))
+    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/WaveNoiseMirror.cs")]      # compiled in
+    newest = max(p.stat().st_mtime for p in [*(ROOT / "tools/fluidbox").glob("*.cs"), *plugin])
     if not FLUIDBOX.exists() or FLUIDBOX.stat().st_mtime < newest:
         build_fluidbox()
     command, environment = windows_command(FLUIDBOX, *(sys.argv[1:] or ["info"]))

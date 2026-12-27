@@ -10,6 +10,7 @@ namespace ClientPlugin.DebugView;
 /// <summary>
 /// Game-thread debug drawing with transparent line/point billboards (the same calls mods use).
 /// Cyan: the water sphere at its radius near the camera. Red: the mod's GetClosestSurfacePoint.
+/// With the debug view HullWater: white, the outline of the simulated hull, layer by layer (M8 step 3).
 /// </summary>
 public static class WaterDebugDraw
 {
@@ -28,11 +29,15 @@ public static class WaterDebugDraw
 
     public static void Draw()
     {
-        if (failed || !Config.Current.DebugDraw)
+        if (failed)
             return;
 
         try
         {
+            if (Config.Current.DebugView == WaterDebugView.HullWater)
+                DrawHull(HullShape.Current);
+            if (!Config.Current.DebugDraw)
+                return;
             var camera = MyAPIGateway.Session?.Camera;
             if (camera == null)
                 return;
@@ -64,6 +69,18 @@ public static class WaterDebugDraw
             failed = true;
             Log.Error(e, "Debug draw failed; debug draw off for this session");
         }
+    }
+
+    private static readonly Vector4 HullColor = new Vector4(1f, 1f, 1f, 1f);
+
+    private static void DrawHull(HullState hull)
+    {
+        if (hull == null)
+            return;
+        var lines = hull.Field.Lines;
+        MatrixD world = hull.World;
+        for (int i = 0; i + 1 < lines.Length; i += 2)
+            Line(Vector3D.Transform(lines[i], world), Vector3D.Transform(lines[i + 1], world), HullColor, 0.03f);
     }
 
     // A line on the sphere: offset 'o' along 'across', spanning the grid along 'along'.

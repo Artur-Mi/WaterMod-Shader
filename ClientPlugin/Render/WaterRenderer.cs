@@ -284,9 +284,11 @@ public static class WaterRenderer
                 if (!begun)
                 {
                     GpuTimer.Begin(rc);
-                    HullFluid.Update(rc); // M8: compute only, before the sea's own state is bound
+                    HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
                     Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
                     begun = true;
+                    if (Config.Current.DebugView == WaterDebugView.HullWater)
+                        HullFluid.BindView(rc, cameraPos);
                 }
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
@@ -317,6 +319,7 @@ public static class WaterRenderer
         {
             if (begun)
             {
+                HullFluid.UnbindView(rc);
                 End(rc);
                 GpuTimer.End(rc);
                 if (!volumePending)

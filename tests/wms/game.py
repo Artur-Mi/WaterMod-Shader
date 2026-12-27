@@ -22,10 +22,28 @@ var grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(t
 grid.GridSizeEnum = MyCubeSize.Large; grid.IsStatic = true; grid.DisplayName = "WaterShader boat"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene;
 for (int x = 0; x < 8; x++) for (int y = 0; y < 2; y++) for (int z = 0; z < 3; z++) if (y == 0 || z != 1 || x == 0 || x == 7) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, y, z));
 grid.CubeBlocks.Add(Block("BatteryBlock", "LargeBlockBatteryBlock", 3, 1, 1)); ((MyObjectBuilder_BatteryBlock)grid.CubeBlocks.Last()).CurrentStoredPower = 1;
-for (int z = 0; z < 3; z += 2) grid.CubeBlocks.Add(Block("ReflectorLight", "LargeBlockFrontLight", 8, 1, z, Base6Directions.Direction.Right));
+// M8 step 3: a pointed bow, its lower row sloped underneath too: slopes both ways at the waterline
+for (int y = 0; y < 2; y++) for (int z = 0; z < 3; z++) if ($pointed$)
+    grid.CubeBlocks.Add(z == 1 && y == 1 ? Block("CubeBlock", "LargeBlockArmorBlock", 8, y, z) : Block("CubeBlock", "LargeBlockArmorSlope", 8, y, z, Base6Directions.Direction.Left,
+        z == 0 ? Base6Directions.Direction.Forward : z == 2 ? Base6Directions.Direction.Backward : Base6Directions.Direction.Down));
+for (int z = 0; z < 3; z += 2) if (!$pointed$) grid.CubeBlocks.Add(Block("ReflectorLight", "LargeBlockFrontLight", 8, 1, z, Base6Directions.Direction.Right));
 var place = Place($place$); grid.PositionAndOrientation = new MyPositionAndOrientation(At($place$, new Vector3D(-8.75, -0.25, -2.5)), place.Forward, place.Up);
 if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the boat");
 for (int i = 0; i < 60; i++) yield return null;
+"""
+
+DRIVE = """
+var driver = new Driver { Grid = Boat, Place = Place($place$), Middle = new Vector3D(8.75, 0.25, 2.5), Speed = 8, Radius = 20 };
+MySession.Static.RegisterComponent(driver, MyUpdateOrder.BeforeSimulation, 0); yield return null;
+"""
+
+SHAPE = """
+var hull = Static("Bridge.HullShape", "Current");
+Console.Write(string.Join("|", "steps=" + Static("Render.HullFluid", "step"), "hull_failed=" + (((bool)Static("Render.HullFluid", "Failed")) || (bool)Static("Bridge.HullShape", "failed")), "ship=" + (hull == null ? "" : "" + Get(hull, "GridId")), "boat=" + (Boat == null ? "" : "" + Boat.EntityId)));
+"""
+
+AIM = """
+Look($place$, $eye$, $target$); yield return null; yield return null; yield return null;
 """
 
 WAIT = """
@@ -100,6 +118,53 @@ def _hull(mcp, most):
     return [f"a step costs {step} ms, {most} are allowed"] if step > most else [], numbers
 
 
+def _colours(picture):
+    """Pixels of the debug view HullWater by colour (WaterPS.hlsl, HullWaterView)."""
+    import io
+    from PIL import Image
+    count = dict.fromkeys(("red", "yellow", "magenta", "green"), 0)
+    for r, g, b in Image.open(io.BytesIO(picture)).convert("RGB").getdata():
+        if r > 90 and r > 2 * g and r > 2 * b: count["red"] += 1
+        elif r > 90 and b > 90 and min(r, b) > 1.8 * g: count["magenta"] += 1
+        elif r > 90 and g > 90 and min(r, g) > 1.8 * b: count["yellow"] += 1
+        elif g > 40 and g > 1.5 * r and g > 1.3 * b: count["green"] += 1
+    return count
+
+
+def _hull_view(mcp, scene, folder):
+    """(faults, numbers): the simulated hull on the real one, at rest and turning. Red may only be where the ship hides it."""
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(SHAPE, timeout=20).split("|"))
+    for _ in range(20):                                      # the kernels compile first
+        now = read()
+        if int(now["steps"]) > 5 or now["hull_failed"] == "True":
+            break
+        mcp.run(WAIT, timeout=60, ticks=180)
+    if now["hull_failed"] == "True" or int(now["steps"]) <= 5:
+        return ["the hull water did not run"], now
+    faults = [] if now["ship"] == now["boat"] else ["another ship than the test boat was picked"]
+    shots = [("rest", scene.eye, scene.target)]
+    pictures = {"rest": mcp.picture()}
+    mcp.run(DRIVE, timeout=20, place=scene.place)
+    mcp.run(WAIT, timeout=60, ticks=400)
+    for name, eye, target in (("turning1", scene.eye, scene.target), ("turning2", scene.eye, scene.target), ("turning_low", (-30, 6, 20), (0, 0, 20))):
+        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=100)
+        pictures[name] = mcp.picture()
+    for name, picture in pictures.items():
+        (folder / f"{name}.jpg").write_bytes(picture)
+        c = now[name] = _colours(picture)
+        if c["yellow"] < 300 or c["green"] < 3000:
+            faults.append(f"{name}: the simulated hull is not in the picture ({c})")
+        elif c["red"] > 0.05 * c["yellow"]:
+            faults.append(f"{name}: the simulated hull sticks out of the ship ({c})")
+        elif c["magenta"] > 0.01 * c["green"]:
+            faults.append(f"{name}: the simulation's swell is off the drawn one ({c})")
+    now["hull_failed"] = read()["hull_failed"]
+    if now["hull_failed"] == "True":
+        faults.append("the hull water switched itself off")
+    return faults, now
+
+
 def run(mcp, scene, log):
     """(faults, numbers). Leaves tests/out/<scene>/."""
     folder = OUT / scene.name
@@ -110,7 +175,7 @@ def run(mcp, scene, log):
     try:
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
-            mcp.run(BOAT, timeout=60, place=scene.place)
+            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view)
         # the shaders compile when the sea is first drawn; the timer reports every 5 s
         for _ in range(12):
             mcp.run(WAIT, timeout=60, ticks=60)
@@ -144,6 +209,10 @@ def run(mcp, scene, log):
                     faults.append(f"switched {'on' if on else 'off'}, but it has {there['handled']} seas")
         if scene.hull_ms:
             wrong, numbers = _hull(mcp, scene.hull_ms)
+            faults += wrong
+            now.update(numbers)
+        if scene.hull_view:
+            wrong, numbers = _hull_view(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         text = log.read_bytes()[size:].decode("utf-8", "replace")

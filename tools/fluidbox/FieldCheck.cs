@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using ClientPlugin.Bridge;
+using ClientPlugin.Render;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+
+namespace FluidBox
+{
+    /// <summary>A hull volume and the swell map as the kernels read them (t8, t9, s2): what HullFluid.cs binds in the game.</summary>
+    public sealed class FieldOnGpu
+    {
+        public readonly HullField Field;
+        public readonly ShaderResourceView Srv;
+        public readonly SamplerState Linear;
+        public readonly GpuBuffer Swell;
+
+        public FieldOnGpu(Gpu gpu, HullField field, int columns)
+        {
+            Field = field;
+            var h = System.Runtime.InteropServices.GCHandle.Alloc(field.Distance, System.Runtime.InteropServices.GCHandleType.Pinned);
+            var texture = new Texture3D(gpu.Device, new Texture3DDescription
+            {
+                Width = field.Size.X, Height = field.Size.Y, Depth = field.Size.Z, MipLevels = 1, Format = Format.R16_SNorm,
+                Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
+            }, new[] { new SharpDX.DataBox(h.AddrOfPinnedObject(), field.Size.X * 2, field.Size.X * field.Size.Y * 2) });
+            h.Free();
+            Srv = new ShaderResourceView(gpu.Device, texture);
+            Linear = new SamplerState(gpu.Device, new SamplerStateDescription
+            {
+                Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp,
+                AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue,
+            });
+            Swell = gpu.StructuredStride(16, columns, null);
+            Swell.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Command "field": the code that puts a real ship into the simulation (the plugin's HullField.cs, HullBox.cs and
+    /// HullField.hlsli), checked against plain arithmetic. No water is simulated.
+    /// </summary>
+    static class FieldCheck
+    {
+        static int faults;
+
+        static void Say(string what, double worst, double allowed, string unit = "m")
+        {
+            bool ok = worst <= allowed;
+            if (!ok) faults++;
+            Console.WriteLine($"{(ok ? "OK  " : "FAIL")} {what}: {worst:0.0000} {unit}, {allowed} allowed");
+        }
+
+        public static int Run(Gpu gpu)
+        {
+            faults = 0;
+            Shapes();
+            for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
+            Console.WriteLine(faults == 0 ? "field: ok" : $"field: {faults} faults");
+            return faults == 0 ? 0 : 1;
+        }
+
+        static void Shapes()
+        {
+            var rnd = new Random(1);
+            var boat = HullBox.TestBoat();
+            // The prototype's boat is the same one, made of exact boxes and a wedge
+            var exact = Hull.Blocky("boat", 20, 7.5f, 1.5f, true);
+            double faces = 0, slope = 0, wrongSide = 0;
+            for (int i = 0; i < 200000; i++)
+            {
+                var p = new Vector3(rnd.Next(-1300, 1300) / 100f, rnd.Next(-400, 600) / 100f, rnd.Next(-600, 600) / 100f);
+                float want = exact.Sdf(p.X, p.Y, p.Z), have = boat.At(p + new Vector3(8.75f, 0.25f, 2.5f));
+                if (Math.Abs(want) > 0.3f && want < 0 != have < 0) wrongSide = Math.Max(wrongSide, Math.Abs(want));
+                if (Math.Abs(want) > 0.05f) continue;
+                // Away from the edges, which cells of 0.625 m round off
+                bool inside = Math.Abs(p.Z) < 3 && p.Y > -0.9f && p.Y < 2.9f && p.X > -9;
+                if (inside && p.X < 6.5f && Math.Abs(p.Z) > 3.4f) faces = Math.Max(faces, Math.Abs(have - want));
+                if (Math.Abs(p.Z) < 3 && p.X > 8.1f && p.X < 9.4f && p.Y < 0.4f) slope = Math.Max(slope, Math.Abs(have - want));
+            }
+            foreach (var y in new[] { 0f, 1f, 2f })
+                foreach (var side in new[] { -3.75f, 3.75f })
+                    faces = Math.Max(faces, Math.Abs(boat.At(new Vector3(0, y, side) + new Vector3(8.75f, 0.25f, 2.5f))));
+            Say("the test boat's flat sides", faces, 0.01);
+            Say("its sloped bow", slope, 0.06);
+            Say("deepest point on the wrong side of its surface", wrongSide, 0.3);
+            Say("its bounds", (boat.Max - boat.Min - new Vector3(20, 5, 7.5f)).AbsMax(), 0.01);
+
+            // An open boat (walls and a floor) is dry inside, layer by layer; with a gap in the side it is not
+            var full = new byte[64];
+            for (int i = 0; i < 64; i++) full[i] = 16;
+            foreach (bool gap in new[] { false, true })
+            {
+                var blocks = new List<HullField.Block>();
+                for (int x = 0; x < 6; x++) for (int y = 0; y < 3; y++) for (int z = 0; z < 4; z++)
+                    if ((y == 0 || x == 0 || x == 5 || z == 0 || z == 3) && !(gap && y > 0 && x == 2 && z == 0))
+                        blocks.Add(new HullField.Block { Min = new Vector3I(x, y, z), Max = new Vector3I(x, y, z), Coverage = full });
+                var open = new HullField(blocks, 2.5f, 4, 1);
+                float middle = open.At(new Vector3(6.25f, 2.5f, 3.75f));
+                Say(gap ? "with a gap in its side the sea comes in" : "an open boat is dry inside", gap ? Math.Max(0, 0.5 - middle) : Math.Max(0, middle + 0.5), 0);
+            }
+
+            // A small lamp's box and a very big ship
+            var lamp = new HullField(new List<HullField.Block> { new HullField.Block { Min = Vector3I.Zero, Max = Vector3I.Zero, Lo = new Vector3(-1.25f), Hi = new Vector3(0, 1.25f, 1.25f) } }, 2.5f, 4, 1);
+            Say("half a block", Math.Abs(lamp.At(Vector3.Zero)), 0.01);
+            var big = new List<HullField.Block>();
+            for (int x = 0; x < 120; x++) for (int y = 0; y < 24; y++) for (int z = 0; z < 24; z++)
+                big.Add(new HullField.Block { Min = new Vector3I(x, y, z), Max = new Vector3I(x, y, z), Coverage = full });
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var ship = new HullField(big, 2.5f, 4, 1);
+            Console.WriteLine($"     a solid block of 300 x 60 x 60 m, {big.Count} blocks: {ship.Size.X} x {ship.Size.Y} x {ship.Size.Z} cells of {ship.Cell} m, {ship.Lines.Length / 2} lines, built in {watch.ElapsedMilliseconds} ms");
+            Say("its side", Math.Abs(ship.At(new Vector3(100, 30, -1.25f))), 0.02);
+        }
+
+        /// <summary>A rolling, pitching and turning boat on a swell: where the GPU has it, and that its velocity carries it there.</summary>
+        static void Placement(Gpu gpu, int seed)
+        {
+            var rnd = new Random(seed);
+            Vector3D Any() => Vector3D.Normalize(new Vector3D(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
+            var field = HullBox.TestBoat();
+            const double radius = 60000;
+            const float speed = 0.1f, scale = 3;     // 2.5 times the usual speed, so that the swell's rise counts
+            var centre = Any() * 1e6;
+            var tide = Any();
+            Vector3D up = Any();
+            var water = new WaterSnapshot(1, centre, radius, 1.5f, speed, scale, 2, 0, tide, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
+            double Surface(Vector3D dir, double t)
+            {
+                WaveNoiseMirror.Split(dir, radius, t, scale, out var cell, out var frac);
+                return radius + Vector3D.Dot(dir, tide) * 2 + 1.5 * WaveNoiseMirror.NoiseGrad(cell, frac).W;
+            }
+
+            // Listing and nose up by a few degrees, on any heading; 12 m/s, turning, rolling and heaving
+            var level = MatrixD.CreateWorld(Vector3D.Zero, Vector3D.CalculatePerpendicularVector(up), up);
+            var turnedBy = MatrixD.CreateRotationX(0.12) * MatrixD.CreateRotationZ(-0.08) * MatrixD.CreateFromAxisAngle(Vector3D.Up, rnd.NextDouble() * 6);
+            MatrixD world0 = turnedBy * level;
+            world0.Translation = centre + up * (Surface(up, water.WaveTimer) - 0.5);
+            Vector3 v = (Vector3)(Vector3D.TransformNormal(new Vector3D(12, 1, 0.5), world0)), spin = (Vector3)(up * 0.35 + world0.Right * 0.2 + world0.Backward * 0.1);
+            const double dt = 1.0 / 30;              // a step: the GPU's filter moves in 1/256 of a cell, 0.07 m/s here
+            Vector3D axis = Vector3D.Normalize(spin);
+            MatrixD world1 = world0;
+            world1.Translation = Vector3D.Zero;
+            world1 *= MatrixD.CreateFromAxisAngle(axis, spin.Length() * dt);
+            world1.Translation = world0.Translation + (Vector3D)v * dt;
+            double timer1 = water.WaveTimer + speed * 60 * dt;
+            var ship = new HullState(1, 1, field, 0, world0, v, spin, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+
+            var box = new HullBox();
+            if (!box.LayOut(ship, water, world0, out _, out _, out _) || !box.Place(ship, water, world0)) { faults++; Console.WriteLine("FAIL no box"); return; }
+            var on = new FieldOnGpu(gpu, field, box.Nx * box.Nz);
+            var test = gpu.Compile("FieldTest.hlsl", "FIELD_TEST");
+            gpu.FieldMode = true;
+            var map = gpu.Compile("HullFluidCS.hlsl", "K_SWELL");
+            gpu.FieldMode = false;
+            var cb = gpu.ConstantsBytes(256);
+
+            const int n = 20000;
+            var points = new Vector4[n];
+            for (int i = 0; i < n; i++)
+                points[i] = new Vector4((float)(0.1 + 0.8 * rnd.NextDouble()) * box.Nx * box.Dx, (float)(box.Rest - 3 + 6 * rnd.NextDouble()),
+                    (float)(0.1 + 0.8 * rnd.NextDouble()) * box.Nz * box.Dx, 0);
+            Vector4[] Ask(Vector4[] at)
+            {
+                gpu.Ctx.UpdateSubresource(ref box.H, cb);
+                gpu.Field = null;
+                gpu.Run(map, null, (box.Nx * box.Nz + 255) / 256, new GpuBuffer[0], new[] { on.Swell }, cb);
+                gpu.Field = on;
+                var from = gpu.StructuredStride(16, n, at);
+                var to = gpu.StructuredStride(16, 2 * n, null);
+                gpu.Run(test, null, (n + 63) / 64, new[] { from }, new[] { to }, cb);
+                gpu.Field = null;
+                return to.Read<Vector4>();
+            }
+
+            box.Step(ship, water, world0, water.WaveTimer);
+            var a0 = Ask(points);
+            double swell = 0, place = 0;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3D q = box.Corner + box.X * points[i].X + box.Y * box.Rest + box.Z * points[i].Z - centre;
+                swell = Math.Max(swell, Math.Abs(Surface(Vector3D.Normalize(q), water.WaveTimer) - q.Length() - a0[2 * i].Y));
+                Vector3D w = box.Corner + box.X * points[i].X + box.Y * (points[i].Y + a0[2 * i].Y) + box.Z * points[i].Z;
+                float want = field.At((Vector3)Vector3D.TransformNormal(w - world0.Translation, MatrixD.Transpose(world0)));
+                if (Math.Abs(want) < 1.5f) place = Math.Max(place, Math.Abs(want - a0[2 * i].X));
+            }
+            double highest = Enumerable.Range(0, n).Max(i => Math.Abs(a0[2 * i].Y));
+            Say($"boat {seed}: the swell over the box (up to {highest:0.00} m high)", swell, 0.02);
+            Say($"boat {seed}: where the GPU has the hull", place, 0.01);
+
+            // A point that moves with the hull keeps its distance to it: right only if the velocity, the turning, the swell's
+            // rise and slope and the box's move all have the right sign and size.
+            box.Place(ship, water, world1);
+            box.Step(ship, water, world1, timer1);
+            var moved = new Vector4[n];
+            var m = box.H.BoxMove;
+            for (int i = 0; i < n; i++)
+            {
+                Vector4 u = a0[2 * i + 1];
+                float x = (points[i].X + u.X * (float)dt) / box.Dx, y = points[i].Y + u.Y * (float)dt, z = (points[i].Z + u.Z * (float)dt) / box.Dx;
+                moved[i] = new Vector4((m.X * x - m.Y * z + m.Z) * box.Dx, y, (m.Y * x + m.X * z + m.W) * box.Dx, 0);
+            }
+            var a1 = Ask(moved);
+            var drift = new List<double>();
+            for (int i = 0; i < n; i++)
+                if (Math.Abs(a0[2 * i].X) < 1) drift.Add(Math.Abs(a1[2 * i].X - a0[2 * i].X) / dt);
+            drift.Sort();
+            Say($"boat {seed}: the hull's own velocity against its motion (95 % of {drift.Count} points)", drift[(int)(0.95 * drift.Count)], 0.15, "m/s");
+        }
+    }
+}

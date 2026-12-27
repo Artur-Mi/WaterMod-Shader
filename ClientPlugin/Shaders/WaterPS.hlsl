@@ -11,6 +11,8 @@
 #endif
 #include "WaterCommon.hlsli"
 #include "WaterLights.hlsli"
+#define HULL_SAMPLER LinearSampler
+#include "HullField.hlsli"
 
 #define DEBUG_NONE 0
 #define DEBUG_LIGHTING 1
@@ -24,6 +26,7 @@
 #define DEBUG_REFLECTIONS 9
 #define DEBUG_UNDERWATER 10
 #define DEBUG_LOCAL_LIGHTS 11
+#define DEBUG_HULL_WATER 12
 
 #ifdef WATER_REFRACTION
 // Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
@@ -290,6 +293,28 @@ float GlossFromVariance(float variance)
     return saturate((exp2(-10.0 / sqrt(n)) - 0.03) / 0.968);
 }
 
+// M8 step 3: the simulated hull and its box on the sea. P: from the camera (m, world axes).
+//   red      the simulation has ship here. The real ship must cover all of it
+//   yellow   within 0.5 m of the simulated hull: must touch the real ship all round
+//   green    the box, a stripe per metre of distance to the hull; paler at the box's edge
+//   magenta  the simulation's swell is more than 0.15 m off the drawn one
+//   grey     the sea outside the box
+float3 HullWaterView(float3 P)
+{
+    float4 q = float4(P, 1);
+    float3 p = float3(dot(BoxAxisX, q), dot(BoxAxisY, q), dot(BoxAxisZ, q));
+    float2 size = BoxSize.xz * BoxSize.y;
+    if (BoxSize.y <= 0 || any(p.xz < 0) || any(p.xz > size))
+        return 0.08;
+    if (abs(p.y - BoxSize.w - SwellAt(p.xz).x) > 0.15)
+        return float3(1, 0, 1);
+    float d = HullSdf(float3(p.x, BoxSize.w, p.z));
+    if (d < 0) return float3(1, 0, 0);
+    if (d < 0.5) return float3(1, 0.8, 0);
+    float2 edge = min(p.xz, size - p.xz);
+    return lerp(float3(0, 0.35, 0.12), float3(0, 0.6, 0.25), frac(d) < 0.5) + (min(edge.x, edge.y) < 0.5 ? 0.4 : 0);
+}
+
 float4 WaterSurfacePS(WaterVertexOut input)
 {
     float3 P = input.ViewPos;
@@ -308,6 +333,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
     [branch] if (abs(UnderwaterParams.x) < 0.5)
         above = DepthBelowSurfaceNearCamera(view_to_world(compute_screen_ray(input.Position.xy / frame_.Screen.resolution)) * CameraFrac.w) <= 0;
     float depth = -world_to_view(P).z; // linear view depth, as compute_depth()
+    [branch] if (debugView == DEBUG_HULL_WATER)
+        return float4(HullWaterView(P), 1);
 
     // Thickness: water along the view ray, from the surface to the scene behind it.
     float thickness = 1e4;

@@ -189,6 +189,11 @@ float Rand(uint seed) { return (Hash(seed) & 0xffffff) / 16777216.0; }
 // The hull (P3): a union of boxes and wedges in the hull's frame (x forward, y up, z to starboard), placed at HullPos
 // (m, box coordinates) and turned by HullYaw about y (forward = (cos, 0, sin)). A wedge is a box with its
 // bottom-front half cut off along the diagonal: a bow slope. The water never pushes the hull.
+#ifdef HULL_FIELD
+// In the game the hull is a real ship: a volume of distances (M8 step 3).
+#include "HullField.hlsli"
+#else
+#define HULL_STEP 0.05
 #define MAX_PRIMS 16
 cbuffer Hull : register(HULL_REG)
 {
@@ -202,6 +207,7 @@ cbuffer Hull : register(HULL_REG)
     float4 PrimB[MAX_PRIMS];   // xyz: half size (m); w: its own speed up (m/s, P6 swell: used when HullPad.x is 1)
     float4 BoxMove;            // P4, K_TRANSFORM: x' = R x + t in cells; xy = (cos, sin) of R about y, zw = t (x, z)
 };
+#endif
 
 // P4/P6: the box's move this step, x' = R x + t (cells), R about y by (BoxMove.x, BoxMove.y) = (cos, sin).
 float3 Turn(float3 v, float c, float s) { return float3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
@@ -224,6 +230,7 @@ void MoveParticle(inout Particle p)
     p.Cz.xyz = Turn(m2, c, s);
 }
 
+#ifndef HULL_FIELD
 float SdBox(float3 p, float3 h)
 {
     float3 q = abs(p) - h;
@@ -269,6 +276,7 @@ float3 HullVelAt(float3 pm)
     }
     return v;
 }
+#endif
 
 // The solid's velocity across a face (P6: computed where it is needed; K_SOLID used to store it every step): the walls
 // are still, a face the hull closes in part moves with the hull, an open face 0.
@@ -757,6 +765,31 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
 
 //--------------------------------------------------------------------------------------------------------------------
+#if defined(K_SWELL)
+// M8 D10: the drawn swell over the box, a value per column (SwellMap in HullField.hlsli), once per step before K_SOLID.
+// The box is flat and the sea is a sphere: the drop towards the box's edges goes in with the swell.
+#include "WaveNoise.hlsli"
+RWStructuredBuffer<float4> SwellOut : register(u0);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 n = (int2)BoxSize.xz;
+    int i = id.x;
+    if (i >= n.x * n.y) return;
+    float2 xz = (float2(i % n.x, i / n.x) + 0.5) * BoxSize.y;
+    float2 out_ = xz - 0.5 * n * BoxSize.y;
+    float4 s = float4(-dot(out_, out_) * SwellFrac.w, -2 * out_ * SwellFrac.w, 0);
+    if (SwellX.w != 0)
+    {
+        float4 noise = WaveNoiseGrad(SwellCell.xyz, SwellFrac.xyz + SwellX.xyz * xz.x + SwellZ.xyz * xz.y) * SwellX.w;
+        s += float4(noise.w, dot(noise.xyz, SwellX.xyz), dot(noise.xyz, SwellZ.xyz), dot(noise.xyz, 1) * SwellZ.w);
+    }
+    SwellOut[i] = s;
+}
+#endif
+
+//--------------------------------------------------------------------------------------------------------------------
 #if defined(K_G2P)
 // Grid to particles (APIC): velocity and affine rows from the faces, then move the particle; the walls stop it.
 // P4: in the band along open sides (and an open floor) velocities are damped (a sponge, so waves leave instead of
@@ -800,7 +833,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         float phi = HullSdf(pm);
         if (phi < margin)
         {
-            float e = 0.05 * Dx;
+            float e = HULL_STEP * Dx;
             float3 g = float3(HullSdf(pm + float3(e, 0, 0)) - HullSdf(pm - float3(e, 0, 0)),
                               HullSdf(pm + float3(0, e, 0)) - HullSdf(pm - float3(0, e, 0)),
                               HullSdf(pm + float3(0, 0, e)) - HullSdf(pm - float3(0, 0, e)));

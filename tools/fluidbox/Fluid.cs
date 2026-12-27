@@ -193,7 +193,7 @@ namespace FluidBox
             csTransform = gpu.Compile(f, "K_TRANSFORM", pf);
             csSeed = gpu.Compile(f, "K_SEED", pf);
             csDeepAdvect = gpu.Compile(f, "K_DEEPADVECT");
-            hullCb = gpu.ConstantsBytes(Hull.ConstantFloats * 4);
+            hullCb = gpu.ConstantsBytes((Hull.Field != null ? 64 : Hull.ConstantFloats) * 4);
             if (s.White)
             {
                 if ((s.WhitePool & (s.WhitePool - 1)) != 0) throw new Exception("--whitepool must be a power of two");

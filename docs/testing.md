@@ -5,7 +5,7 @@ that the sea is drawn, costs what it may and matches the mod's waves; whether it
 
 | | Command | Takes | Shows |
 |---|---|---|---|
-| Without the game | `python3 tests/run.py` | 30 s | Every shader permutation compiles, the plugin builds, the scripts of the game tests compile against the game, links in the docs lead somewhere, the prototype's still water stays still |
+| Without the game | `python3 tests/run.py` | 5 s, 45 s after a shader change | Every shader permutation compiles, the plugin builds, the scripts of the game tests compile against the game, links in the docs lead somewhere, the prototype's still water stays still, a real ship's hull gets into the simulation where it lies (`fluid.py field`) |
 | In the game | `.venv/bin/python tests/run.py game [scene or group]` | 90 s for all scenes, and the start of the game | The plugin draws the sea in a test world made for it: cost, wave heights, log errors, pictures with it on and off |
 
 ## Tests in the game
@@ -27,6 +27,9 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - A scene fails when the renderer switched itself off, draws nothing, looks the same as with the plugin off, costs too
   much, is off the mod's waves by more than 10 mm, or the plugin writes a warning or an error to the log.
 - A new scene is one entry in `tests/wms/scenes.py`.
+- `hullshape` (M8 step 3) drives a boat round a circle, rolling and pitching, and counts the colours of the debug view
+  `HullWater` at rest and in three moments of the turn. `python3 tools/fluid.py field` checks the same code without the
+  game. Built 2026-12-27, not played yet.
 - **State (2026-12-27): all nine scenes played** on native Linux (GTX 1050 Ti, 1440 × 900, preset High): eight pass.
   The drawn waves are within 0.054 mm of the mod's. `noon` fails: the sea costs 7.4–7.8 ms and 6 are allowed; that limit
   was a guess made before the first run, so it is for the user to say what the sea may cost. The others cost 2.6 ms
@@ -42,7 +45,8 @@ the key: it runs any code on this machine.**
 `python3 tests/run.py` does all of it, side by side. On their own:
 
 1. `python tools/compile_shaders.py` from the repository root. It flattens includes like `ShaderSet` and compiles all
-   14 permutations with `d3dcompiler_47`; every line must say OK. It finds the game's `Content/Shaders` from `<Bin64>`
+   40 permutations with `d3dcompiler_47`; every line must say OK. What has not changed since it last compiled is not
+   compiled again (`build/shaders/compiled.txt`; delete it to compile all). It finds the game's `Content/Shaders` from `<Bin64>`
    in `Directory.Build.props.user` or from Steam, or takes the folder as an argument. On Linux it uses the game's own
    copy of the compiler, through the Wine of Steam's Proton and `tools/fluidbox` (`tools/fluid.py`).
 2. `dotnet build WaterModShader.sln -c Release`: 0 errors.

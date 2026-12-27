@@ -21,6 +21,7 @@ public enum WaterDebugView
     Reflections,
     Underwater,
     LocalLights,
+    HullWater,
 }
 
 public enum WaterQuality
