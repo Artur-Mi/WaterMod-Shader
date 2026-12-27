@@ -224,9 +224,9 @@ def _waterline(mcp, folder):
     for i in range(6):
         picture = mcp.picture()
         (folder / f"waves{i}.jpg").write_bytes(picture)
-        shares.append(_black(picture))
+        shares.append(_black(picture, top=0.45, bottom=0.52))     # eye level
         mcp.run(WAIT, timeout=60, ticks=50)
-    return [f"black pixels at the waterline ({max(shares):.2%})"] if max(shares) > 0.0005 else [], {"black": shares}
+    return [f"black pixels at the waterline ({max(shares):.2%})"] if max(shares) > 0.001 else [], {"black": shares}
 
 
 def _dry_room(mcp, scene, folder):

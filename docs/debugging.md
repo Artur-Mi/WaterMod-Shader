@@ -77,7 +77,7 @@ the surface); `Underwater` and `HullWater` are the exceptions.
 | Ghost copies of characters and blocks standing in the water | Refraction shift varying with the depth behind each pixel | M5 |
 | A second, offset shadow without caustics on the seabed | Caustics dimmed by the shadow at the surface point as well as the seabed's own | M5 |
 | Lighting and caustics vanishing "like a wave" near the water | The camera really dipping under passing crests; the mod switches to underwater mode | M5, M6 |
-| A black band at eye level, camera close to the water | Crests above the eye with a normal that points away from it | M8 |
+| A black band at eye level, camera close to the water | The beach's soft edge fades out crests above the eye: no seabed behind them, only sky | M8 |
 | A hard band at the horizon under water | Air haze applied to underwater paths | M6 |
 | Long beams green and too bright on one side, blue and dark on the other | One water loss per light for the whole ray | M7 |
 | Dark ghost bands, then stacked hard slabs, in shadowed beams | Spot shadow taken once per ray, then once per piece | M7 |

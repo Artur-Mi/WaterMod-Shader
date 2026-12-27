@@ -493,9 +493,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float gloss = GlossFromVariance(variance);
 
     // A crest higher than the eye shows its near side, but the smooth normal can still point away from the viewer there.
-    // Then Fresnel is 1 and the mirrored ray runs below the horizon, where the sky probe holds nothing: a black band at eye
-    // level whenever the camera is close to the water. Turn such a normal just far enough to face the viewer. After the
-    // gloss, which must not see the bend.
+    // Then Fresnel is 1 and the mirrored ray runs below the horizon, where there is no sky to mirror. Turn such a normal
+    // just far enough to face the viewer. After the gloss, which must not see the bend.
     if (above)
         n = normalize(n + V * max(0.02 - dot(n, V), 0));
 
@@ -608,7 +607,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
 
         // Soft edge (applied after fog, since the scene copy is already fogged): fade to the unshifted
         // scene at the waterline and where the view-ray thickness goes to zero.
-        float edgeV = smoothstep(0, 0.02, vertical);
+        // A ray that climbs through a crest above the eye has no seabed behind it but the sky, at no depth at all: there the
+        // way through the water counts, or the crest is drawn as clear as the last film on a beach (M8: a black band at eye
+        // level, the raw sky without its air).
+        float edgeV = smoothstep(0, 0.02, max(vertical, path * 0.02));
         float edgeT = saturate(path / WaterParams.y);
         edgeWeight = edgeV * edgeT * edgeT * (3 - 2 * edgeT);
         // What the fade reveals: the refracted scene, going to the unshifted one in the last 10 cm of depth so a

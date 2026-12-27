@@ -410,10 +410,13 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - The two dry shaders took 15.0 s and 2.5 s to compile, beside the game; until then the water shows inside.
 - 2026-12-27, **a black line on the waterline** (seen by the user in the window's picture, and when the head goes under). Two
   things, neither from the dry rooms:
-  - *Pure black, up to 5 pixels at eye level, there with dry rooms off too:* crests higher than the eye. Their smooth normal
-    points away from the viewer, so Fresnel is 1 and the mirrored ray runs below the horizon, where the sky probe is black.
-    Such a normal is now turned to face the viewer (`WaterSurfacePS`). It changes the sea wherever that happens, mostly near
-    the horizon. The cause is read from the pictures and the code; the fix has not been seen in the game yet.
+  - *Pure black, up to 5 pixels at eye level, there with dry rooms off too:* crests higher than the eye. The soft edge of
+    beaches fades the sea out where the point behind it lies at no depth. A ray that climbs through a crest ends in the sky,
+    at no depth: the crest was drawn clear, over the raw sky without its air (stars show in the band). The way through the
+    water now counts there too (`edgeV` in `WaterSurfacePS`). Not seen in the game yet.
+  - A first fix, for normals that point away from the viewer, was not the cause: played in the game, the band stayed. It is
+    kept, because such a crest, once drawn, would mirror the void below the horizon.
   - *The meniscus* drawn on purpose: softened from 55 % to 25 % darker, still about two pixels.
-  - New scene `waterline`: eyes at the waterline, six pictures while the waves pass, no black pixels; `dryroom` checks its
-    window the same way (that check fails on the old picture).
+  - New scene `waterline`: eyes at the waterline, six pictures while the waves pass, no black pixels at eye level; `dryroom`
+    checks its window the same way. Played with the first fix only: `waterline` fails (5 % black at worst), `dryroom` passes in
+    full, its corrected check included; at the window 1.9 ms with dry rooms, 2.3 ms without.
