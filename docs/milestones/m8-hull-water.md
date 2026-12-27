@@ -463,6 +463,9 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     the brightness of the water before it. At grazing angles the sea lost its own colour by Fresnel, while the game's table for
     rough surfaces gave less mirrored sky than that back; and mirrored rays below the horizon read the dark ground of the sky
     map. Now both use the table, and the ray stays above the water. This changes far water everywhere, and `waterline` checks
-    it (`strip`, at least 0.8). Built 2026-12-27, not yet played.
+    it (`strip`, at least 0.8). Tested in game 2026-12-27 (scenes `waterline`, `dryroom`): 0.99 to 1.02 in six pictures, and
+    the strip in the window is gone. Not confirmed by the user yet. The waves did not cover the camera in that run. From just
+    under the surface earlier pictures show a soft line about 20 % darker at eye level, where the underside of the waves
+    mirrors deeper water: left as it is until the user says.
 - 2026-12-27, **flooding added** at the user's request (D18 to D20, step 7b), with the simulated water and its budget. Planned
   only; whether the simulation holds up in a room is not tried yet.
