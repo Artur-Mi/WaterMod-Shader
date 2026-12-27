@@ -31,7 +31,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   `HullWater` at rest and in three moments of the turn. `python3 tools/fluid.py field` checks the same code without the
   game. Played 2026-12-27: passes, no red and no magenta in any picture.
 - `waterline` looks along the sea with the eyes at its level while the waves pass: no black pixels. Played
-  2026-12-27: failed, fixed since, not played again yet.
+  2026-12-27: failed, fixed, passes.
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
   `Underwater`: nothing marked inside, the window marked only below the line, everything marked once the door is open.
   Played 2026-12-27: dry inside, see the milestone's log for the one check that had to be corrected.

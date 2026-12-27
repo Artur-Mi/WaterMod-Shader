@@ -186,6 +186,29 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D16. Dropping pixels gets its own shaders** (`DRY_ROOMS`). `discard` in a shader that writes depth makes the GPU give up
   its early depth test for every sea pixel, so the plain shaders stay as they are and the dry ones are used only on frames
   with a dry room near the camera. They compile on a thread of their own the first time one is needed.
+- **D18. Flooding is simulated water** (asked for by the user, 2026-12-27: "use the magic of the volumetric water", "we already
+  paying the toll"; step 7b). When a block breaks or a door opens to the sea, the water bursts in through the hole, sloshes
+  and fills the room. The simulation of D1 does it, with its box, its particles and its budget; no second one is added.
+  - *One box.* It goes to the breach while the camera is inside the breached ship or base, else it stays with the bow wave.
+    A ship at rest has no simulation running, so there a breach costs what a moving ship costs (section 2), while it fills.
+  - *Walls.* The box lies around the hole and the room, sea outside included. In the hull's volume (D9) the cells of a
+    flooding room are open and only its walls solid; D17 stays for all other rooms. The water outside pushes in by its own
+    pressure, nothing blows it in. Cells are 0.5 m: a hole of a large block is 5 cells wide, one of a small block 1. Small
+    ships therefore get only the level below.
+  - *Other rooms, and before and after.* A room without the box fills as a flat level: per room its volume, its openings (cell
+    faces to the sea or to another room), and 0.6 A √(2 g h) through each, h the difference of the levels. For scale: one
+    large block at 2 m depth lets in 23 m³/s; the test room (420 m³) fills in about 20 s. The same sum tells the simulation's
+    rate from outside whether it is believable. When the simulated room is full or calm, it is handed to the level and the
+    box is free again; at the height of the sea the room is given up and is the sea.
+  - *Open questions, the user's:* does a hole low in the hull leave an air pocket (the simulation knows no air pressure, so its
+    first version fills to the top)? Does a room closed again drain (proposed: in about 30 s, the game has no bilge pump)?
+- **D19. What a flooding room draws.** A cell is dry when it is in a dry room and above that room's water: a room number per
+  cell beside D14's byte, and up to 8 levels in b11. The surface is step 5's height patch, with the room's ceiling over it;
+  the jet, which a height patch cannot show, is step 7's spray, drawn denser; the foam is step 6's map.
+- **D20. Flooding is only drawn.** The Water Mod keeps the physics and is not told: it counts an airtight room as buoyant until
+  the game says it is not one any more, then drops it whole (and only for ships with an air vent). So the ship gets heavy at
+  once while the room still fills, and a character in it swims at once. Each player's game fills the room by itself, from
+  when it sees the hole; who comes later finds it full.
 - **D17. In the simulation airtight cells count as solid** (D9), so no particle is ever inside.
 
 ### 5. Data, slots and files
@@ -215,6 +238,7 @@ Files:
 |---|---|---|---|---|
 | `HullWaterProbe` (step 1, removed in step 8) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
 | `DryRooms` (step 4) | checkbox | on | on on all | "No water inside watertight rooms of ships and bases." |
+| `Flooding` (step 7b) | checkbox | on | on on all; simulated only with `HullWater`, else the level | "Rooms fill with water when their hull breaks, instead of at once. Only what you see: the ship's weight is up to the Water Mod." |
 | `HullWater` (step 5) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
 
 ### 7. Steps
@@ -258,6 +282,17 @@ at the box's edge; off is exactly M7.
 
 **Step 7: spray.** Check: spray at the bow, by day and in a ship's lights at night.
 
+**Step 7b: flooding (gate: cost and look).** D18 to D20, after steps 5 to 7, whose patch, foam and spray it uses.
+
+1. In the prototype: the test room (3 x 3 x 3 blocks inside) with one block out of its wall, below the waterline. Does the water
+   come in through a hole of 5 cells, at the rate of the sum in D18, without leaking through walls? Its cost, beside the
+   boat's. Pictures for the user: the burst, half full, full. If it is dearer than the boat or does not look real: stop, ask.
+2. Rooms, openings and levels, checked in `tools/fluidbox` against volumes worked out by hand, level and rolling.
+3. In the game: the box moved to the breach, the hand-over to the level and back.
+
+Check (scene `flooding`): the test room holed: the water comes in at the hole, rises, never jumps, at the hand-over neither;
+from inside and through the window from outside; two rooms with a door between; the cost while it fills.
+
 **Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the mod's wake sprites hidden on the hull that
 has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a boat scene for the tests, the docs.
 
@@ -279,6 +314,7 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
 | A boat at 5, 10 and 13 m/s, straight and turning | As the prototype's pictures, as far as D5 allows |
 | Inside a watertight room below the waterline | No surface, no haze; water outside the window |
 | Its door opened to the sea, then closed | Wet, then dry again within a second |
+| A block broken out of its wall (step 7b) | Water bursts in at the hole and fills the room in seconds; the sea's cost no higher than beside a moving ship |
 | Camera away from the sea and back | The water resumes without a jump |
 | Screen mode changed (device reset) | The water starts again, no errors |
 | `HullWater` and `DryRooms` off | Exactly M7 |
@@ -289,6 +325,9 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
 - Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
 - Waves end at the box's edge; only foam goes on.
 - On long hulls, the bow only.
+- One breach at a time is simulated, and none on small ships; other rooms fill as a flat level. While the camera is inside a
+  ship with a breach, no ship has a bow wave.
+- Flooding does not change how the ship floats, and is not the same second for second for all players.
 - An open boat is not airtight: the sea still shows inside its hull below the waterline, as before.
 - The mod's own effects (its bubbles, its fog when `UseModUnderwaterFog` is on) are not cut out of dry rooms.
 
@@ -413,10 +452,12 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - *Pure black, up to 5 pixels at eye level, there with dry rooms off too:* crests higher than the eye. The soft edge of
     beaches fades the sea out where the point behind it lies at no depth. A ray that climbs through a crest ends in the sky,
     at no depth: the crest was drawn clear, over the raw sky without its air (stars show in the band). The way through the
-    water now counts there too (`edgeV` in `WaterSurfacePS`). Not seen in the game yet.
+    water now counts there too (`edgeV` in `WaterSurfacePS`). Played in the game: no black pixel left in six pictures.
   - A first fix, for normals that point away from the viewer, was not the cause: played in the game, the band stayed. It is
     kept, because such a crest, once drawn, would mirror the void below the horizon.
   - *The meniscus* drawn on purpose: softened from 55 % to 25 % darker, still about two pixels.
   - New scene `waterline`: eyes at the waterline, six pictures while the waves pass, no black pixels at eye level; `dryroom`
-    checks its window the same way. Played with the first fix only: `waterline` fails (5 % black at worst), `dryroom` passes in
-    full, its corrected check included; at the window 1.9 ms with dry rooms, 2.3 ms without.
+    checks its window the same way. With the first fix `waterline` failed (5 % black at worst); with the second both pass,
+    the corrected check of the window included. Not confirmed by the user yet.
+- 2026-12-27, **flooding added** at the user's request (D18 to D20, step 7b), with the simulated water and its budget. Planned
+  only; whether the simulation holds up in a room is not tried yet.
