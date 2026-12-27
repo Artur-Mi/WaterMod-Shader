@@ -492,6 +492,13 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float variance = ShadingParams.y + lostVariance + pixelVariance;
     float gloss = GlossFromVariance(variance);
 
+    // A crest higher than the eye shows its near side, but the smooth normal can still point away from the viewer there.
+    // Then Fresnel is 1 and the mirrored ray runs below the horizon, where the sky probe holds nothing: a black band at eye
+    // level whenever the camera is close to the water. Turn such a normal just far enough to face the viewer. After the
+    // gloss, which must not see the bend.
+    if (above)
+        n = normalize(n + V * max(0.02 - dot(n, V), 0));
+
     float ambientFarFactor = GetAmbientFarFactor(depth);
     float shadow = SunShadow(P, pixel);
 

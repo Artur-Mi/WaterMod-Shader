@@ -208,6 +208,27 @@ def _wet(picture, top, bottom):
     return round(sum(1 for r, g, b in pixels if max(r, g) > 40 and b < 0.6 * max(r, g)) / len(pixels), 3)
 
 
+def _black(picture, left=0.0, top=0.0, right=1.0, bottom=1.0):
+    """Share of (nearly) black pixels in a part of the picture (0..1): crests above the eye that mirror nothing."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("RGB")
+    w, h = image.size
+    pixels = list(image.crop((int(left * w), int(top * h), int(right * w), int(bottom * h))).getdata())
+    return round(sum(1 for p in pixels if max(p) < 16) / len(pixels), 4)
+
+
+def _waterline(mcp, folder):
+    """(faults, numbers): the worst of several pictures while the waves pass the camera."""
+    shares = []
+    for i in range(6):
+        picture = mcp.picture()
+        (folder / f"waves{i}.jpg").write_bytes(picture)
+        shares.append(_black(picture))
+        mcp.run(WAIT, timeout=60, ticks=50)
+    return [f"black pixels at the waterline ({max(shares):.2%})"] if max(shares) > 0.0005 else [], {"black": shares}
+
+
 def _dry_room(mcp, scene, folder):
     """(faults, numbers): no water in the room, the waterline on its window, the sea back when the door opens."""
     faults = []
@@ -237,7 +258,9 @@ def _dry_room(mcp, scene, folder):
     now["window_top"], now["window_low"] = _wet(line, 0.2, 0.35), _wet(line, 0.63, 0.73)
     for name, eye, target in (("window", inside, window), ("window_low", low, out), ("wall", low, wall), ("outside", outside, (0, -1, 0)), ("above", above, (2, -1, 0))):
         for on in ("true", "false"):
-            shot(name + ("" if on == "true" else "_off"), eye, target, plain + on)
+            picture = shot(name + ("" if on == "true" else "_off"), eye, target, plain + on)
+            if (name, on) == ("window", "true"):
+                now["window_black"] = _black(picture, 0.4, 0.47, 0.6, 0.52)     # eye level, where the crests are
     for on in ("false", "true"):                             # what it costs, at the window
         mcp.run(SET, timeout=20, pairs=plain + on)
         mcp.run(AIM, timeout=20, place=scene.place, eye=low, target=out)
@@ -250,6 +273,7 @@ def _dry_room(mcp, scene, folder):
     if now["wall"] > 0.01: faults.append(f"water between the camera and the wall of a dry room ({now['wall']:.0%} of the picture)")
     if now["window_top"] > 0.01: faults.append(f"water above the waterline in the window ({now['window_top']:.0%})")
     if now["window_low"] < 0.8: faults.append(f"no water below the waterline in the window ({now['window_low']:.0%})")
+    if now["window_black"] > 0.001: faults.append(f"a black line in the window ({now['window_black']:.2%})")
     if now["door"] != "Open": faults.append(f"the door did not open ({now['door']})")
     elif now["wall_door_open"] < 0.8: faults.append("the door is open and the room still dry")
     if now["dry_failed"] == "True": faults.append("dry rooms switched themselves off")
@@ -302,6 +326,10 @@ def run(mcp, scene, log):
                     faults.append(f"switched {'on' if on else 'off'}, but it has {there['handled']} seas")
         if scene.hull_ms:
             wrong, numbers = _hull(mcp, scene.hull_ms)
+            faults += wrong
+            now.update(numbers)
+        if scene.no_black:
+            wrong, numbers = _waterline(mcp, folder)
             faults += wrong
             now.update(numbers)
         if scene.dry_room:

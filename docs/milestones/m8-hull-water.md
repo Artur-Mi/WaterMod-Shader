@@ -408,3 +408,12 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - At the window the sea cost 1.7 ms with dry rooms and 2.4 ms without (less water on the screen). The cost with a dry room
     seen from outside is not measured.
   - The two dry shaders took 15.0 s and 2.5 s to compile, beside the game; until then the water shows inside.
+- 2026-12-27, **a black line on the waterline** (seen by the user in the window's picture, and when the head goes under). Two
+  things, neither from the dry rooms:
+  - *Pure black, up to 5 pixels at eye level, there with dry rooms off too:* crests higher than the eye. Their smooth normal
+    points away from the viewer, so Fresnel is 1 and the mirrored ray runs below the horizon, where the sky probe is black.
+    Such a normal is now turned to face the viewer (`WaterSurfacePS`). It changes the sea wherever that happens, mostly near
+    the horizon. The cause is read from the pictures and the code; the fix has not been seen in the game yet.
+  - *The meniscus* drawn on purpose: softened from 55 % to 25 % darker, still about two pixels.
+  - New scene `waterline`: eyes at the waterline, six pictures while the waves pass, no black pixels; `dryroom` checks its
+    window the same way (that check fails on the old picture).

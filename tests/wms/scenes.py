@@ -22,6 +22,7 @@ class Scene:
     toggles: bool = False              # off, on, off, on while it is watched
     hull_ms: float = 0.0               # M8: runs the hull water probe; most ms for a step, the slower half a bit over half
     hull_view: bool = False            # M8 step 3: the simulated hull must lie on the real boat, at rest and turning
+    no_black: bool = False             # no black pixels in several pictures while the waves pass (only where nothing else is black)
     dry_room: bool = False             # M8 step 4: a watertight room with a window across the waterline, seen from inside and outside
     groups: tuple = field(default=())
 
@@ -34,6 +35,7 @@ SCENES = [
     Scene("boat", "a boat at the waterline", (-22, 7, 20), (4, 0, 0), boat=True, differs=2, groups=("surface", "ships")),
     Scene("high", "from 10 km up", (0, 10000, 0), (6000, 0, 0), differs=1, groups=("far",)),
     Scene("below", "looking up from under the water", (0, -6, 0), (12, 2, 0), settings="Refraction=true", groups=("quick", "underwater")),
+    Scene("waterline", "eyes at the waterline while the waves pass", (0, 0.1, 0), (30, 0.1, 0), settings="Refraction=true", no_black=True, groups=("quick", "underwater")),
     Scene("night", "a boat's lights on dark water", (-20, 6, 18), (6, 0, 0), sun=NIGHT, boat=True, settings="LocalLights=Full", groups=("ships",)),
     Scene("toggle", "switched off and on again while it is watched", (0, 12, 0), (60, 0, 0), toggles=True, groups=("quick", "safety")),
     Scene("hullcost", "what the hull water simulation costs, nothing drawn (M8 step 1)", (0, 12, 0), (60, 0, 0), hull_ms=5.5, groups=("cost",)),
