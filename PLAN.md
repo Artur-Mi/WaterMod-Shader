@@ -41,7 +41,7 @@ progress log.
 | **M5** | Screen-space reflections, sub-surface glow, quality presets, GPU timing | Built 2026-12-04, cost measured in game; visuals not yet confirmed | [m5-reflections-presets.md](docs/milestones/m5-reflections-presets.md) |
 | **M6** | Underwater: surface from below, Snell's window, underwater volume pass | Built 2026-12-04, partly verified in game | [m6-underwater.md](docs/milestones/m6-underwater.md) |
 | **M7** | Ship, station and character lights on and under the water | Built 2026-12-04, each step checked in game; cost sweep (c) and the underwater glow cost still open | [m7-local-lights.md](docs/milestones/m7-local-lights.md) |
-| **M8** | Hull water: bow wave, wash, foam and spray from a fluid simulation that follows the hull | Step 1 measured in game, step 2's look accepted by the user, step 3 (real ships' hulls, a debug view) built 2026-12-27, not yet run in game | [m8-hull-water.md](docs/milestones/m8-hull-water.md) |
+| **M8** | Hull water: bow wave, wash, foam and spray from a fluid simulation that follows the hull | Step 1 measured in game, step 2's look accepted by the user, step 3 (real ships' hulls, a debug view) tested in game 2026-12-27 (scene `hullshape`), not yet confirmed by the user | [m8-hull-water.md](docs/milestones/m8-hull-water.md) |
 | **M9** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission | Not started; not planned yet | [m9-release.md](docs/milestones/m9-release.md) |
 
 Every check that is still open, from all milestones, is collected in

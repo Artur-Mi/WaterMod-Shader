@@ -29,7 +29,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - A new scene is one entry in `tests/wms/scenes.py`.
 - `hullshape` (M8 step 3) drives a boat round a circle, rolling and pitching, and counts the colours of the debug view
   `HullWater` at rest and in three moments of the turn. `python3 tools/fluid.py field` checks the same code without the
-  game. Built 2026-12-27, not played yet.
+  game. Played 2026-12-27: passes, no red and no magenta in any picture.
 - **State (2026-12-27): all nine scenes played** on native Linux (GTX 1050 Ti, 1440 × 900, preset High): eight pass.
   The drawn waves are within 0.054 mm of the mod's. `noon` fails: the sea costs 7.4–7.8 ms and 6 are allowed; that limit
   was a guess made before the first run, so it is for the user to say what the sea may cost. The others cost 2.6 ms

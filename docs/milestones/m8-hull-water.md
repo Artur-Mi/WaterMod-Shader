@@ -376,3 +376,10 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     than the game will.
   - Not known before the in-game check: how long reading a big ship's blocks holds up the game thread (the volume of
     300 x 60 x 60 m took 0.4 s on its own thread), and whether the hull lies on the drawn ship while it turns.
+- 2026-12-27, **step 3 tested in game** (scene `hullshape`, native Linux, GTX 1050 Ti, 1440 x 900): passes. The boat with
+  the pointed bow, 49 blocks, at rest and driven round a circle of 20 m at 8 m/s while it rolls, pitches and heaves:
+  no red and no magenta pixel in four pictures, and the yellow band touches the ship where it can be seen. No errors.
+  - Box 111 x 20 x 63 cells of 0.5 m, 320 000 particles, 70 MB. A step costs 4.0 to 5.1 ms, 2.0 to 2.6 ms per frame at
+    60 fps, single halves up to 7.2 ms. The kernels took 12 s to compile, the sea's shaders 63 s (first start with them).
+  - Not covered: a big ship (whether reading its blocks holds up the game thread), small-grid ships, a ship moved by the
+    game's physics and flown by a player. The user has not checked it yet.
