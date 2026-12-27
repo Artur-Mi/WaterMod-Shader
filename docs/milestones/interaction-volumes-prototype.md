@@ -1,6 +1,6 @@
 # Interaction volumes: the hull prototype
 
-Status: planned 2026-12-13. Not a milestone yet: the milestone plan is written only if this prototype passes.
+Status: passed on its look (the user, 2026-12-27); continued as [M8](m8-hull-water.md), where its cost in the game is measured first.
 
 **Question it answers:** can a small 3D fluid simulation that follows a hull ("an interaction volume") make a bow wave,
 spray, side wash and stern white water that look real, at a cost the GTX 1050 Ti can pay?
@@ -31,7 +31,8 @@ built (2026-12-14): spray, foam and bubbles as secondary particles classified af
 rest of P6 is built (2026-12-27): a hull at rest on a swell makes nothing, after two faults of the pressure solve were
 found and fixed, and the frigate runs with a volume at its bow only. P7 is built (2026-12-27): a renderer that draws
 the water as it could look in the game, with pictures and films. The user said of its first pictures that "even the
-surface looks better"; whether the hull scenes look real is still theirs to say. Next: that check, then go or no-go.
+surface looks better", and after the films gave the go for the milestone plan on 2026-12-27. The cost is not settled: a
+step measures about 4 ms on the current setup, 2 ms per frame. Next: [M8](m8-hull-water.md).
 
 ## 1. Why a volume, after the first attempt
 

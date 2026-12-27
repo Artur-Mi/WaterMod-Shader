@@ -1,7 +1,7 @@
 # Water Mod Shader: plan
 
-Status (2026-12-05): M0–M7 built. M7 has a few cost checks left before it is closed. M8 (hardening and release) is
-next and is not planned step by step yet.
+Status (2026-12-27): M0–M7 built. M7 has a few cost checks left before it is closed. M8 (hull water) is planned; its
+first step measures the cost in the game. M9 (hardening and release) is not planned step by step yet.
 Targets: Space Engineers 1.210.014, the Water Mod (Steam Workshop 2200451495; the copy studied here is V3.22), a Pulsar
 client plugin.
 
@@ -41,15 +41,16 @@ progress log.
 | **M5** | Screen-space reflections, sub-surface glow, quality presets, GPU timing | Built 2026-12-04, cost measured in game; visuals not yet confirmed | [m5-reflections-presets.md](docs/milestones/m5-reflections-presets.md) |
 | **M6** | Underwater: surface from below, Snell's window, underwater volume pass | Built 2026-12-04, partly verified in game | [m6-underwater.md](docs/milestones/m6-underwater.md) |
 | **M7** | Ship, station and character lights on and under the water | Built 2026-12-04, each step checked in game; cost sweep (c) and the underwater glow cost still open | [m7-local-lights.md](docs/milestones/m7-local-lights.md) |
-| **M8** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission | Not started; not planned yet | [m8-release.md](docs/milestones/m8-release.md) |
+| **M8** | Hull water: bow wave, wash, foam and spray from a fluid simulation that follows the hull | Planned 2026-12-27; its cost in the game is measured first | [m8-hull-water.md](docs/milestones/m8-hull-water.md) |
+| **M9** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission | Not started; not planned yet | [m9-release.md](docs/milestones/m9-release.md) |
 
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).
 
 Interaction (wakes, splashes, spray): a first attempt with height-field waves (M8 on branch `dev`) was dropped on
-2026-12-13. The new approach, a small 3D fluid simulation that follows each hull, is being tested first as a prototype
-on branch `volumetric-interaction`: [interaction-volumes-prototype.md](docs/milestones/interaction-volumes-prototype.md).
-It becomes M8 (and release M9) only if the prototype passes.
+2026-12-13. The new approach, a small 3D fluid simulation that follows a hull, was tested as a prototype on branch
+`volumetric-interaction`: [interaction-volumes-prototype.md](docs/milestones/interaction-volumes-prototype.md). The user
+gave the go on 2026-12-27: it is M8 now, and the release is M9.
 
 Other track: support for Nascente, a friend's second water mod with rivers and lakes, is planned and partly built on
 branch `nascente-plan` (its plan is `PLAN-NASCENTE.md` on that branch). It is not merged into `main`.

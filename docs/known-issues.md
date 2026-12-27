@@ -18,12 +18,12 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
   Surface keeps the highlights and lit foam for about 0.15 ms.
 - The sea doesn't appear in the environment-probe reflections on ship hulls.
 - Beyond the shadow cascades' range the sea is unshadowed, the same as terrain.
-- MSAA: with MSAA on, every planet stays with the mod's renderer (M8 may add an MSAA path).
+- MSAA: with MSAA on, every planet stays with the mod's renderer (M9 may add an MSAA path).
 - Volumetric water and non-water textures (lava, cheese, ...) stay with the mod's renderer.
 
 ## Open TODOs
 
-- **Particles and billboards under water are not dimmed** (M6, candidate for M8). Ground and dust particles (for
+- **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full
   brightness and colour. Options: run the volume pass after particles (it would then also dim the mod's bubbles and god
   rays, which are meant to stay), or tint and darken GPU and billboard particles under water with a patch on their
@@ -34,7 +34,7 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 - **Cost over budget** for Medium, High and Ultra ([performance.md](performance.md)).
 - **Watch item from M1**: the G-buffer SRV slots are reset before the atmosphere pass, which rebinds them. No visible
   problem so far.
-- **PluginHub manifest** values are still the template's `TODO`s (M8).
+- **PluginHub manifest** values are still the template's `TODO`s (M9).
 
 ## Not yet verified in game
 

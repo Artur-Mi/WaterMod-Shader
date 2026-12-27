@@ -1,0 +1,244 @@
+# M8: Hull water
+
+Status: planned 2026-12-27.
+
+**Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
+a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea.
+
+**Done when:** The user says a moving boat looks right in game, the cost is within the budget of section 2, and with
+`HullWater` off the sea looks exactly as in M7.
+
+## Where it stands
+
+Planned. The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
+2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
+nothing after it starts before its numbers are judged against section 2.
+
+## Work plan
+
+Planned 2026-12-27. Two gates come first: **cost** (step 1) and **look with the game's way of drawing** (step 2). Both can
+stop the milestone or change what follows, so steps 1 and 2 are written out in full and steps 3 to 7 are fixed only in
+what they build, where, and how they are checked. Write those out in this file once both gates have passed.
+
+### 1. What the player sees when M8 is done
+
+- A boat under way: a bow wave that climbs the hull, wash along the sides, a trough and white water behind the stern,
+  spray thrown at the bow, and a foam trail that stays on the sea after the ship has passed.
+- A ship at rest, or riding the swell, makes nothing.
+- One hull at a time has it: the one that matters most near the camera (D7).
+- With `HullWater` off, and on Low and Medium, the sea looks exactly as in M7.
+
+### 2. The cost
+
+**What was measured** (offline, GTX 1050 Ti, 2026-12-27, the prototype's 20 m boat at 10 m/s, one run at a time, game
+closed; the desktop itself was using about 30 % of the GPU, which is in these numbers). The simulation steps 30 times a
+second, so at 60 frames per second a frame pays half a step.
+
+| Variant | ms per step | ms per frame at 60 fps | Bow / side wash (m) | Spray | Verdict |
+|---|---|---|---|---|---|
+| The user's choice: 55 × 31.5 m box, 0.5 m cells, 3 m band | 4.07–4.19 | **2.1** | +2.46 / +1.58 | 532 | the reference |
+| 6 pressure sweeps instead of 10 | 3.79 | 1.9 | +2.04 / +1.21 | 413 | small gain, lower bow |
+| No spray, foam, bubbles | 3.55 | 1.8 | as the reference | | their share is 0.5 ms per step |
+| 2 m band | 3.68 | 1.8 | +2.29 / +1.55 | 647 | keeps the look; the stern is cut a little |
+| 48 × 25.5 m box | 3.03 | 1.5 | +1.88 / +1.21 | 554 | spoils turns until the open sides are better |
+| 48 × 25.5 m box and 2 m band | 2.60 | **1.3** | +1.95 / +1.30 | 538 | the same |
+| 0.625 m cells | 2.04 | 1.0 | +1.41 / +0.85 | 68 | loses the bow and the spray |
+| 0.75 m cells | 1.13 | 0.6 | +1.93 / +1.14 | 62 | blobby, no spray |
+
+What this says:
+
+- **Cells of 0.5 m stay.** Coarser cells are the cheapest cut and the one that throws the look away.
+- **The box is the next lever, then the band.** Together they reach 1.3 ms per frame, but the small box needs better open
+  sides first: turning piles the bow wave into its edge (prototype, P6).
+- The same scene cost 2.45–2.65 ms per step on 2026-12-14 on the older setup and costs about 4 now. Why is not known (the
+  desktop's share, or the translation layer). The game's own number is therefore the only one that counts: step 1.
+- The cost is per second, not per frame: 30 steps a second whatever the frame rate. At 40 frames per second a frame pays
+  1.5 times as much. It does not grow with the screen's resolution.
+- GPU memory, from the buffer sizes of section 4: about 75 MB. The game itself used 2.2 GB of the card's 4 GB.
+- The kernels take about 13.5 s to compile the first time (31 kernels of the prototype, empty cache); later starts read
+  the game's shader cache.
+
+**The budget** (proposed; the prototype's earlier proposal was 1.5 ms per frame for the simulation alone, which the
+reference does not meet). GTX 1050 Ti, 60 frames per second, one hull:
+
+| Part | Average per frame | Worst frame |
+|---|---|---|
+| Simulation | 2.0 ms | 2.5 ms |
+| Drawing it: patch, foam map, spray | 0.6 ms (a target, nothing measured) | 0.8 ms |
+| **Hull water in all** | **2.6 ms** | **3.3 ms** |
+| No moving hull near the camera | 0.02 ms | |
+
+An RTX 3060 is about 3 times faster ([performance.md](../performance.md)): about 0.9 ms. For scale: the sea itself cost
+7.4–7.8 ms at High in the first in-game run on this machine, far over its own budget. Cutting that is separate work.
+
+**The gate after step 1**, on the time of a whole step in the game (both halves) and the slower half:
+
+| Measured in game | What happens |
+|---|---|
+| Step ≤ 4.0 ms and slower half ≤ 2.5 ms | Go on to step 2 |
+| Step 4.0–5.5 ms | Go on with the 2 m band; the smaller box and better open sides become a step of their own before step 4 |
+| Step > 5.5 ms, or the frame grows by more than 1.5 × the timer's own number | Stop. The user chooses: Ultra only, a coarser look, or drop it |
+
+Halves out of balance are not a stop: move `SweepsInFirstHalf`.
+
+### 3. Facts this plan relies on
+
+Game 1.211.019, decompiled `VRage.Render11` and `Sandbox.Game`, read 2026-12-27.
+
+1. **Compute shaders.** `MyComputeShaders.Create(file, macros)` compiles `cs_5_0` with the entry `__compute_shader`, caches
+   the bytecode on disk, and is locked, with a per-thread macro list (`MyShaderCompiler.m_macroList` is `[ThreadStatic]`),
+   so it can run on a thread of its own. A failed compile throws `MyRenderException`. The prototype's kernels already use
+   that entry name.
+2. **Buffers.** `MyManagers.Buffers.CreateSrvUav(name, elements, stride)` makes a structured buffer with both views.
+   `MyRenderContext.ClearUav`, `Dispatch`, `DispatchIndirect` and `DrawIndexedInstancedIndirect` exist; there is no
+   non-indexed indirect draw. `MyBufferManager.OnDeviceEnd` disposes every buffer on a device reset and does not make them
+   again: check `Buffer == null || Buffer.IsDisposed` and start over.
+3. **Compute on the transparent stage's deferred context works in the game**: the dropped first attempt did it there
+   (`dev:ClientPlugin/Render/DynamicWaves.cs`), also with constants set straight on the device context.
+4. **Free slots.** The game's shader headers use no b11 to b13. t5 to t7 are free in the surface pass (the first attempt
+   used them there).
+5. **`GetObjectCB(size)` gives one buffer per size** (M7 16.2 (7)). The simulation's constants are 224 bytes, the hull's
+   576: neither may equal the size of b8, b9 or b10.
+6. **Block shapes.** `MyBlockVerticesCache.GetBlockVertices(topology, orientation)` gives the corners of every armour
+   shape as the collision code uses them, in block units (−1 to 1). The class is internal to `Sandbox.Game`. Publicizing
+   that assembly makes `MySession.OnLoading` ambiguous in `WaterModBridge.cs`, so take the method once by reflection. The
+   topology is `block.BlockDefinition.CubeDefinition?.CubeTopology`, null for anything that is not armour.
+7. **Grids.** `dev:ClientPlugin/Bridge/WaterContacts.cs` finds the grids near the sea
+   (`MyGamePruningStructure.GetAllTopMostEntitiesInSphere`), rebuilds a grid's cells only when `BlocksCount` changed, at
+   most one grid per tick. It ran in the game; reuse it.
+8. **The sea's mesh** has points 0.5 m apart near the camera (`OceanQuadtree`: 8 m patches of 16 quads), the
+   simulation's cell size: a height patch can move the vertices directly.
+
+Compile-checked on 2026-12-27 in a throwaway copy outside the repository: the runner of step 1 (facts 1, 2 and 5)
+against the publicized assemblies. The new `K_FILL` kernel was run in a copy of the prototype: the same 318 806 living
+particles as the start from the CPU, heights within 0.02–0.16 m (one run each; 0.1 m is the known noise).
+
+### 4. Design decisions
+
+- **D1. Cost before anything else, in the game.** Step 1 runs the full simulation with a made-up hull and draws nothing.
+- **D2. One source for the kernels.** `Fluid.hlsl` moves to `ClientPlugin/Shaders/HullFluidCS.hlsl`, and the prototype
+  compiles that file. A copy would drift, and the prototype's tests (still water, the scenes) keep guarding what the game
+  runs.
+- **D3. A step is cut into two halves, one per frame.** The first ends after 4 of the 10 pressure sweeps: by the offline
+  stage times both halves are then about 2.1 ms. At most one half per frame above 30 frames per second and one whole step
+  below: a slow machine gets slow water, never a pile of steps.
+- **D4. No readback.** Nothing goes from the GPU to the CPU except the timer's queries.
+- **D5. It is drawn as part of the sea, not as an object of its own.** Per step a small kernel turns the particles into a
+  height and slope patch over the box; `WaterVS` adds the height to the swell and `WaterPS` the slope to the normal, both
+  fading out over the last metres of the box. So the reflections, refraction, foam lighting and ship lights of M3–M7
+  apply. The prototype's ray-marched surface costs 32 ms and cannot come along. What is lost is water that overturns:
+  spray stands in for it. Whether that is good enough is gate 2, judged offline before any of it is built in the game.
+- **D6. Foam is a map in world axes** (512 × 512 texels of 0.25 m), fed by the foam particles, so the trail stays where the
+  ship was. Spray is drawn as small lit quads from a compact list of living spray (about 4 000 at 10 m/s, of 262 144 slots).
+- **D7. One volume.** The hull with the highest speed × width / distance from the camera within 200 m, kept for at least 3 s.
+  A second volume doubles the cost.
+- **D8. The box follows the hull's size, under a cap of 140 000 cells.** Cells are 0.5 m when the box fits; else the box
+  covers the bow only, then 0.75 or 1 m cells (the frigate: 1.3 ms per step at 1 m). Hulls under about 6 m get none:
+  the jetski needs 0.25 m cells and about 28 ms per frame.
+- **D9. The hull is a bit volume, not a list of boxes.** The game thread samples the grid's blocks at a quarter of a large
+  block (0.625 m; small blocks whole) with the shapes of fact 6; cells closed off from the sides count as solid, layer by
+  layer, so an open boat stays dry. The GPU looks the bits up in the grid's own frame. Any hull costs the same, and it is
+  uploaded only when the grid changes. The prototype's limit of 16 boxes goes.
+- **D10. The swell stays out of the simulation**, as in the prototype (P-B): a map of the drawn swell's height and rise over
+  the box shifts the hull's sample points and its speed, using `WaveNoise.hlsli`, so it is the same swell.
+- **D11. It fails alone.** `HullWater` catches its own errors, logs once and switches only itself off.
+- **D12. No sea in view, no simulation.** When it resumes, the box's move since then is dropped, not applied.
+- **D13. Release becomes M9** ([m9-release.md](m9-release.md)).
+
+### 5. Data, slots and files
+
+| Slot | Contents | Passes |
+|---|---|---|
+| b11 (compute) | the simulation's constants, 224 bytes | hull water |
+| b12 (compute) | the hull and the box's move, 576 bytes | hull water |
+| t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
+| t5, t6 | from step 4: height and slope patch; from step 5: foam map | surface (vertex: t5, pixel: both) |
+
+Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41 MB); 8 face arrays of 426 190 × 4 bytes
+(14 MB); cell arrays (8 MB); sort keys (2 MB); spray, foam and bubbles 262 144 × 32 bytes (8 MB). 74 MB in all.
+
+Files:
+
+- Moved: `tools/fluidbox/Shaders/Fluid.hlsl` to `ClientPlugin/Shaders/HullFluidCS.hlsl`.
+- New: `ClientPlugin/Render/HullFluid.cs` (step 1); `ClientPlugin/Bridge/HullShape.cs` (step 3); `HullSpray` shaders (step 6).
+- Changed: `ShaderSet.cs`, `WaterRenderer.cs`, `GpuTimer.cs`, `Config.cs`, `tools/compile_shaders.py`, `tools/fluidbox/Gpu.cs`,
+  `tests/wms/scenes.py`; later `WaterVS.hlsl`, `WaterPS.hlsl`, `WaterCommon.hlsli`, `WaterQualitySettings.cs`.
+
+### 6. Settings
+
+| Setting | Control | Default | Low / Medium / High / Ultra | Description in the dialog |
+|---|---|---|---|---|
+| `HullWaterProbe` (step 1, removed in step 7) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
+| `HullWater` (step 4) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
+
+### 7. Steps
+
+Every step ends the same way: `python tools/compile_shaders.py` (all OK), `python3 tests/run.py` (ok), a commit named
+`M8 step K: ...`, then the in-game check, and wait.
+
+**Step 1: the simulation in the game, nothing drawn (gate: cost).**
+
+1. Move `Fluid.hlsl` (D2). Its two constant buffers take their registers from `SIM_REG` and `HULL_REG`, by default b11 and
+   b12; the prototype passes b0 and b1. Add `K_FILL`: the calm sea at the start, one particle per sub-cell from the band's
+   bottom row to the calm level, so that starting uploads nothing.
+2. `Render/HullFluid.cs`: buffers, the 25 kernels, the step in two halves (D3), the prototype's boat as the hull, held at
+   10 m/s: the box moves with it, so the open sides and the refill work as they would. The kernels compile on a thread of
+   their own; until they are ready nothing runs.
+3. `WaterRenderer.DrawInternal`: right after the first `GpuTimer.Begin(rc)`, before `Begin(rc, ...)`: `HullFluid.Update(rc)`
+   when `HullWaterProbe` is on. The surface pass's own number must not contain it.
+4. `GpuTimer`: a bracket around it, and a log line with the first half, the second half, the whole step and the slowest
+   half in the window, over all steps, including those that sort.
+5. `ShaderSet.Files` and `tools/compile_shaders.py`: the new file and its kernels.
+6. A scene `hullcost` in `tests/wms/scenes.py`, in a group of its own: open sea, `HullWaterProbe` and `GpuTiming` on.
+
+Check (in game, by the test): the log's numbers against the gate, and no error. With the probe off nothing changes.
+
+**Step 2: the look with the game's way of drawing, offline (gate: look).** The prototype draws the boat, the turning boat and
+the raft from a height patch, a foam map and spray quads only (D5, D6), beside its ray-marched pictures, with the kernels
+the game would use. The user says whether it still looks real. If not: a surface mesh from the particles, whose cost is
+then measured before going on.
+
+**Step 3: hulls from grids (nothing visible but a debug view).** `HullShape` (D9), the choice of hull (D7), the box (D8) and
+the swell (D10). Check: a debug view shows the simulated hull lying exactly on the real one, while turning too.
+
+**Step 4: the patch in the sea.** `HullWater`, t5 in `WaterVS` and `WaterPS`. Check: the bow wave sits on the hull; no seam
+at the box's edge; off is exactly M7.
+
+**Step 5: the foam map.** Check: the trail stays on the sea behind the ship and fades.
+
+**Step 6: spray.** Check: spray at the bow, by day and in a ship's lights at night.
+
+**Step 7: presets, cost and clean-up.** The preset values, `CostSweep` entries, the mod's wake sprites hidden on the hull that
+has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a boat scene for the tests, the docs.
+
+### 8. Rules for the implementation
+
+1. Unbind outputs before binding a buffer as an input, and everything after each half; put nothing on t0–t4 of the pixel
+   stage.
+2. Write both constant buffers again at the start of the second half: another pass may have used a buffer of that size.
+3. `particles` and `sorted` are swapped when a frame is recorded. Never record a half that may not be executed.
+4. No allocation per frame: the kernels' arguments are fixed parameters, not arrays.
+5. On any error: unbind, log once, stay off until the next session. Never throw into `WaterRenderer`.
+
+### 9. Verification
+
+| Scene | Expected |
+|---|---|
+| Probe on, open sea | Numbers inside the gate, no errors, the picture unchanged |
+| A boat at rest on a swell | No waves, no foam |
+| A boat at 5, 10 and 13 m/s, straight and turning | As the prototype's pictures, as far as D5 allows |
+| Camera away from the sea and back | The water resumes without a jump |
+| Screen mode changed (device reset) | The water starts again, no errors |
+| `HullWater` off | Exactly M7 |
+
+### 10. Known limitations after M8
+
+- One hull at a time; none for small craft, characters or cargo dropped in the sea.
+- Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
+- Waves end at the box's edge; only foam goes on.
+- On long hulls, the bow only.
+
+## Progress log
+
+- 2026-12-27, **planned.** Cost variants measured offline (section 2); the runner and `K_FILL` checked as section 3 says.
+  Nothing has run in the game.

@@ -1,4 +1,4 @@
-# M8: Hardening and release
+# M9: Hardening and release
 
 Status: not started; not planned step by step yet.
 

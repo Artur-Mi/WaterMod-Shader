@@ -27,7 +27,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | Port the mod's wave noise exactly, with an integer lattice split done in double on the CPU | Float noise input loses precision as the timer and planet grow; the split keeps parity under 1 mm | [design 5.4](design.md#54-waves-that-match-the-physics), [M2](milestones/m2-waves.md) |
 | Hide the mod's sea by patching its `Draw` by name per session; billboard filter only as a fallback | Saves the mod's CPU work; splashes and bubbles stay | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
 | Fail closed: first error → renderer off for the session, sea back to the mod | The player always has water | [design 5.13](design.md#513-fail-safe-rules) |
-| MSAA, volumetric water and non-water textures stay with the mod | Not needed for v1; MSAA is M8 | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
+| MSAA, volumetric water and non-water textures stay with the mod | Not needed for v1; MSAA is M9 | [design 5.2](design.md#52-hiding-the-mods-sea-but-not-its-effects) |
 
 ## Taken while building
 
@@ -55,9 +55,11 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-04 | Glare and light beams dimmed and tinted on the CPU per flare or beam | They are drawn after the volume pass, so the water never touched them | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-05 | The quadtree splits by the distance to the plain sphere; each vertex morphs between (MeshDetail + 1.8) and 1.9 × MeshDetail patch edges, from the patch edge at the vertex and the distance from the planet centre; odd vertices slide towards the face's centre lines; vertices are built from exact cube coordinates; `MeshDetail` from 2.5 | Replaces the 0.5–0.8 window of M2: a coarse patch had started morphing where it met a finer one, which left slits (flickering white dots). Checked offline over the real node selection | [M7](milestones/m7-local-lights.md#progress-log) |
 | 2026-12-13 | **Dropped** (the user's choice): water interaction as height-field waves (iWave with a fitted kernel, pushed by hull pieces, foam by rules; M8 first attempt, branch `dev`) | A height field cannot overturn, throw spray or carry air under; its fixes kept going round its limits (wave-speed cap, mound over fast hulls, painted foam). Next: a small 3D fluid volume per interaction, prototyped first | [interaction-volumes-prototype.md](milestones/interaction-volumes-prototype.md) |
+| 2026-12-27 | **Go** (the user's choice, after the prototype's films): hull water becomes M8, cost first; the release becomes M9. The simulation keeps 0.5 m cells, runs half a step per frame, and is drawn as a height patch in the plugin's own sea with a foam map and spray, not as the prototype's ray-marched surface | Coarser cells are cheaper but lose the bow wave and spray; ray marching costs 32 ms; a patch keeps the lighting of M3–M7 | [M8](milestones/m8-hull-water.md#4-design-decisions) |
 
 ## Still to decide
 
 - The underwater glow's cost (~2.6 ms over M6 in scene (b)): accept it, or cut glow pieces and shadow taps per ray
   ([M7, still to do](milestones/m7-local-lights.md#still-to-do)).
-- The final name, and the manifest values, for the PluginHub release (M8).
+- The final name, and the manifest values, for the PluginHub release (M9).
+- What hull water may cost: 2.6 ms per frame on a GTX 1050 Ti is proposed ([M8, section 2](milestones/m8-hull-water.md#2-the-cost)).
