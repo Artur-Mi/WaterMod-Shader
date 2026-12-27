@@ -1,6 +1,6 @@
 # M8: Hull water
 
-Status: planned 2026-12-27.
+Status: step 1 built and measured in game 2026-12-27; its gate says go on, with trims.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -11,7 +11,12 @@ room under the waterline shows no water, and with `HullWater` and `DryRooms` off
 
 ## Where it stands
 
-Planned. The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
+**Step 1 is done:** in the game a step costs 4.5–4.9 ms on the GTX 1050 Ti, about 2.4 ms per frame at 60 frames per
+second, against the 2.0 ms proposed: the middle row of the gate. So the 2 m band comes in now, and the smaller box with
+better open sides becomes a step of its own before step 5. Next: step 2, the look with the game's way of drawing,
+offline. The budget itself is still the user's to settle.
+
+The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
 nothing after it starts before its numbers are judged against section 2.
 
@@ -278,3 +283,25 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
 - 2026-12-27, **planned.** Cost variants measured offline (section 2); the runner and `K_FILL` checked as section 3 says.
   Nothing has run in the game.
 - 2026-12-27, **dry rooms added** at the user's request (section 1, D14 to D17, step 4).
+- 2026-12-27, **step 1 built** as planned. Beyond the plan: the probe logs how many particles are alive (read back seconds
+  later, so nothing waits), so that a cost is never read off a box that has run dry. With the shared kernel file the
+  prototype's boat gives the same heights and counts as before the move.
+- 2026-12-27, **step 1 measured in game** (`tests/run.py game hullcost`, 1440 × 900, High, native Linux; no errors):
+
+  | Window of 5 s | First half, avg | Second half, avg | Step | Per frame at 60 fps | Slowest half |
+  |---|---|---|---|---|---|
+  | 1 (running up) | 2.45 ms | 2.01 ms | 4.46 ms | 2.23 ms | 6.8 ms |
+  | 2 | 2.43 ms | 2.44 ms | 4.87 ms | 2.44 ms | 6.3 ms |
+  | 3 | 2.24 ms | 2.68 ms | 4.92 ms | 2.46 ms | 7.1 ms |
+
+  About 20 % more than offline (4.1 ms). The water is alive: 320 000 particles, about 22 000 new drops and bubbles a
+  second. 70 MB of GPU memory. The 25 kernels were ready after 11.8 s on their own thread, with the game at 61 frames per
+  second meanwhile.
+  - **Verdict by section 2:** 4.0 to 5.5 ms, go on with trims. The halves are balanced on average.
+  - **Not settled: the peaks.** Single halves took up to 7 ms. The sea's own pass has such peaks too (up to 16 ms with the
+    probe off), so other programs on the GPU are a likely cause, not a proven one.
+  - **Not settled: the whole frame.** With the frame limit lifted it ran at 54.7 frames per second without the probe and
+    54.4 with it, so the frame did not grow; but the sea's own time fell from 6.7 to 4.9 ms in the same moment. That
+    looks like a frame rate held by something else than the GPU, and a GPU that raises its clock when it gets more to do.
+    The clock was not recorded. The third row of the gate is therefore not answered by this run.
+  - Not checked: that the picture is the same with the probe on (the scene's pictures are taken before it starts).

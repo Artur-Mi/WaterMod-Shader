@@ -145,6 +145,7 @@ public static class WaterRenderer
     public static void ResetForSession()
     {
         failed = false;
+        HullFluid.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -283,6 +284,7 @@ public static class WaterRenderer
                 if (!begun)
                 {
                     GpuTimer.Begin(rc);
+                    HullFluid.Update(rc); // M8: compute only, before the sea's own state is bound
                     Begin(rc, ShaderSet.Variant(refraction, settings.Preset));
                     begun = true;
                 }

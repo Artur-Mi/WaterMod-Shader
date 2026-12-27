@@ -59,6 +59,13 @@ Local lights ([M7 log](milestones/m7-local-lights.md#progress-log)), GTX 1050 Ti
 | (b) night, 20 m under water, headlamp and a lit grid; volume pass + local-light copy | 0.69 | 0.68 | 3.35–3.49 |
 | (c) day, open sea, no lights | not measured yet | | |
 
+Hull water ([M8 log](milestones/m8-hull-water.md#progress-log)), the simulation alone with nothing drawn, GTX 1050 Ti,
+in game 2026-12-27: 4.5–4.9 ms per step at 30 steps a second, about 2.4 ms per frame at 60 frames per second. It does not
+depend on the resolution. Measure with `HullWaterProbe` or `tests/run.py game hullcost`.
+
+These times move with the GPU's clock: in that run the sea's own pass got faster (6.7 to 4.9 ms) when the simulation gave
+the GPU more to do. Compare numbers only at the same load, or record the clock.
+
 ## Where the time goes, and what could cut it
 
 From M5: two full-screen copies every frame (LBuffer and depth, ~0.3–0.4 ms on the 1050 Ti); the full-resolution

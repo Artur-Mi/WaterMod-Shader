@@ -1,8 +1,12 @@
-// Interaction-volume prototype: APIC water on a staggered (MAC) grid.
-// docs/milestones/interaction-volumes-prototype.md, steps P2 on.
+// Hull water (M8): APIC water on a staggered (MAC) grid, in a box that follows a hull.
+// docs/milestones/m8-hull-water.md; how each kernel came about: interaction-volumes-prototype.md, steps P2 on.
 //
-// One file, one kernel per define (K_...), entry __compute_shader, cs_5_0: the way the game's
-// MyComputeShaders.Create compiles, so these kernels can move into ClientPlugin/Shaders later.
+// One file, one kernel per define (K_...), entry __compute_shader, cs_5_0, compiled by MyComputeShaders.Create
+// (Render/HullFluid.cs) and by the prototype (tools/fluidbox), which passes its own registers for the two buffers.
+#ifndef SIM_REG
+#define SIM_REG b11
+#define HULL_REG b12
+#endif
 //
 // Units: particle positions are in cell units inside the box (cell (i,j,k) spans [i,i+1) x [j,j+1) x [k,k+1)),
 // y is up; velocities in m/s; APIC affine rows in 1/s.
@@ -11,7 +15,7 @@
 // Pressure: q = p dt / rho, so a face's velocity changes by -(q_hi - q_lo) / Dx.
 // No float atomics in cs_5_0: particles go to the grid as fixed-point integer sums (MOM_SCALE, W_SCALE).
 
-cbuffer Sim : register(b0)
+cbuffer Sim : register(SIM_REG)
 {
     int3 N;             // cells
     int NumParticles;
@@ -186,7 +190,7 @@ float Rand(uint seed) { return (Hash(seed) & 0xffffff) / 16777216.0; }
 // (m, box coordinates) and turned by HullYaw about y (forward = (cos, 0, sin)). A wedge is a box with its
 // bottom-front half cut off along the diagonal: a bow slope. The water never pushes the hull.
 #define MAX_PRIMS 16
-cbuffer Hull : register(b1)
+cbuffer Hull : register(HULL_REG)
 {
     float3 HullPos;
     float HullYaw;
@@ -1051,6 +1055,33 @@ void __compute_shader(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 //--------------------------------------------------------------------------------------------------------------------
 // P4: the particle pool. After the scatter, SORTTOTAL writes the number of living particles (Counter[0]) and clears
 // the refill count (Counter[1]); MARKTAIL marks the slots after them dead.
+
+#if defined(K_FILL)
+// M8: the calm sea at the start, on the GPU: one particle per sub-cell from the band's bottom row to the calm level
+// (RestY and BandY are whole cells). Slots inside the hull and after the last particle are dead; the first sort packs them.
+RWStructuredBuffer<PStore> Particles : register(u0);
+RWStructuredBuffer<int> Counter : register(u1);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int i = id.x;
+    if (i >= NumParticles) return;
+    int bottom = (int)round(max(BandY, 0)), layer = N.x * N.z;
+    int total = min(layer * ((int)round(RestY) - bottom) * 8, NumParticles);
+    if (i < 8) Counter[i] = i == 0 ? total : 0;
+    Particle p = (Particle)0;
+    if (i < total)
+    {
+        int cell = i / 8, sub = i % 8;
+        float3 c = float3(cell % N.x, bottom + cell / layer, (cell % layer) / N.x);
+        uint seed = (uint)i * 3u + 1u;
+        p.Pos.xyz = c + 0.5 * float3(sub & 1, (sub >> 1) & 1, sub >> 2) + 0.5 * float3(Rand(seed), Rand(seed + 1), Rand(seed + 2));
+        p.Pos.w = NumPrims > 0 && HullSdf(p.Pos.xyz * Dx) < 0.1 * Dx ? 0 : 1;
+    }
+    Particles[i] = Pack(p);
+}
+#endif
 
 #if defined(K_SORTTOTAL)
 StructuredBuffer<int> KeyStart : register(t0);

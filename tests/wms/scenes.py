@@ -20,6 +20,7 @@ class Scene:
     most_ms: float = 0.0               # GPU time of the sea at 1080p, 0: only reported
     parity: bool = False               # also the wave heights against the mod's own (WaveParityProbe)
     toggles: bool = False              # off, on, off, on while it is watched
+    hull_ms: float = 0.0               # M8: runs the hull water probe; most ms for a step, the slower half a bit over half
     groups: tuple = field(default=())
 
 
@@ -33,5 +34,6 @@ SCENES = [
     Scene("below", "looking up from under the water", (0, -6, 0), (12, 2, 0), settings="Refraction=true", groups=("quick", "underwater")),
     Scene("night", "a boat's lights on dark water", (-20, 6, 18), (6, 0, 0), sun=NIGHT, boat=True, settings="LocalLights=Full", groups=("ships",)),
     Scene("toggle", "switched off and on again while it is watched", (0, 12, 0), (60, 0, 0), toggles=True, groups=("quick", "safety")),
+    Scene("hullcost", "what the hull water simulation costs, nothing drawn (M8 step 1)", (0, 12, 0), (60, 0, 0), hull_ms=5.5, groups=("cost",)),
 ]
 GROUPS = sorted({g for s in SCENES for g in s.groups})

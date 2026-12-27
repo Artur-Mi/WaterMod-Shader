@@ -5,7 +5,7 @@ namespace FluidBox
 {
     /// <summary>A hull as a union of boxes and wedges in its own frame (x forward, y up, z to starboard, metres; y = 0
     /// is the rest waterline), placed in the box and moved by the caller each step. Same shape as HullSdf in
-    /// Fluid.hlsl: a wedge is a box with its bottom-front half cut off along the diagonal (an armour slope at the bow).
+    /// HullFluidCS.hlsl: a wedge is a box with its bottom-front half cut off along the diagonal (an armour slope at the bow).
     /// </summary>
     public sealed class Hull
     {
@@ -95,7 +95,7 @@ namespace FluidBox
             return s;
         }
 
-        /// <summary>The Hull constant buffer (b1) of Fluid.hlsl.</summary>
+        /// <summary>The Hull constant buffer (b1) of HullFluidCS.hlsl.</summary>
         /// <param name="rigid">as the hull looks (in one piece), not as the box's flat sea sees it</param>
         public float[] Constants(bool rigid = false)
         {

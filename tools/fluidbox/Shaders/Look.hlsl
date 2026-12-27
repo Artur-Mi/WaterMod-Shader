@@ -141,7 +141,7 @@ float HullSdf(float3 w)
 
 //--------------------------------------------------------------------------------------------------------------------
 #if defined(K_SPLAT)
-struct PStore { uint4 A; uint4 B; uint4 C; };     // Fluid.hlsl, PFMT 48
+struct PStore { uint4 A; uint4 B; uint4 C; };     // HullFluidCS.hlsl, PFMT 48
 StructuredBuffer<PStore> Particles : register(t0);
 StructuredBuffer<int> Flag : register(t1);
 RWStructuredBuffer<int> Sum : register(u0);       // 4 per fine cell: weight, weight x offset from the cell's centre

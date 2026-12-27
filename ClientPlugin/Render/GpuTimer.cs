@@ -22,7 +22,8 @@ public static class GpuTimer
     private sealed class Slot
     {
         public Query Disjoint, Start, End, VolumeStart, VolumeEnd, CopyStart, CopyEnd;
-        public bool HasVolume, HasCopy;
+        public readonly Query[] Hull = new Query[4]; // M8: start and end of a step's first half, then of its second
+        public bool HasVolume, HasCopy, HasFirst, HasSecond;
         public volatile int State; // 0 free, 1 recorded (not yet executed), 2 submitted
         public int Width, Height;
     }
@@ -66,6 +67,8 @@ public static class GpuTimer
                     CopyStart = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                     CopyEnd = new Query(device, new QueryDescription { Type = QueryType.Timestamp }),
                 };
+                for (int i = 0; i < slot.Hull.Length; i++)
+                    slot.Hull[i] = new Query(device, new QueryDescription { Type = QueryType.Timestamp });
             }
             if (slot.State != 0)
                 return; // all slots still in flight: skip this frame
@@ -75,6 +78,7 @@ public static class GpuTimer
             slot.Height = size.Y;
             slot.HasVolume = false;
             slot.HasCopy = false;
+            slot.HasFirst = slot.HasSecond = false;
             rc.Begin(slot.Disjoint);
             rc.End(slot.Start);
             recording = slot;
@@ -137,6 +141,27 @@ public static class GpuTimer
         slot.HasCopy = true;
     }
 
+    /// <summary>M8: one half of a hull water step. It runs between Start and End, so Collect takes it off the sea's time.</summary>
+    public static void HullBegin(MyRenderContext rc, bool second)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.Hull[second ? 2 : 0]);
+    }
+
+    public static void HullEnd(MyRenderContext rc, bool second)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.Hull[second ? 3 : 1]);
+        if (second)
+            slot.HasSecond = true;
+        else
+            slot.HasFirst = true;
+    }
+
     public static void Finish(MyRenderContext rc)
     {
         var slot = recording;
@@ -152,6 +177,7 @@ public static class GpuTimer
     {
         if (broken)
             return;
+        frames++;
         try
         {
             var rc = MyRender11.RC;
@@ -176,6 +202,7 @@ public static class GpuTimer
                     continue;
                 }
                 double ms = (t1 - t0) * 1000.0 / d.Frequency;
+                ms -= CollectHull(rc, slot, false, d.Frequency) + CollectHull(rc, slot, true, d.Frequency);
                 if (ms < 0 || ms > 1000)
                     continue;
                 if (slot.HasVolume &&
@@ -216,14 +243,55 @@ public static class GpuTimer
         }
     }
 
+    private static readonly double[] hullSum = new double[2], hullMax = new double[2];
+    private static readonly int[] hullCount = new int[2];
+    private static int frames;
+
+    /// <summary>M8, last report: a whole hull water step and its slowest half (ms), and the frame rate.</summary>
+    public static volatile float LastHullStepMs, LastHullWorstMs, LastFps;
+
+    private static double CollectHull(MyRenderContext rc, Slot slot, bool second, long frequency)
+    {
+        int i = second ? 1 : 0;
+        if (!(second ? slot.HasSecond : slot.HasFirst) ||
+            !rc.GetData(slot.Hull[2 * i], AsynchronousFlags.DoNotFlush, out long h0) ||
+            !rc.GetData(slot.Hull[2 * i + 1], AsynchronousFlags.DoNotFlush, out long h1))
+            return 0;
+        double ms = (h1 - h0) * 1000.0 / frequency;
+        if (ms < 0 || ms > 1000)
+            return 0;
+        hullSum[i] += ms;
+        hullMax[i] = Math.Max(hullMax[i], ms);
+        hullCount[i]++;
+        return ms;
+    }
+
+    private static void ReportHull(double seconds)
+    {
+        LastFps = (float)(frames / seconds);
+        frames = 0;
+        bool both = hullCount[0] > 0 && hullCount[1] > 0;
+        double first = both ? hullSum[0] / hullCount[0] : 0, second = both ? hullSum[1] / hullCount[1] : 0;
+        LastHullStepMs = (float)(first + second);
+        LastHullWorstMs = both ? (float)Math.Max(hullMax[0], hullMax[1]) : 0;
+        if (both)
+            Log.Info($"GPU HullWater: first half avg {first:F3} ms, max {hullMax[0]:F3}; second half avg {second:F3} ms, max {hullMax[1]:F3}; " +
+                     $"step {first + second:F3} ms, {30 * (first + second) / 60:F3} ms per frame at 60 fps; {hullCount[0]} + {hullCount[1]} halves, {LastFps:F1} frames per second. {HullFluid.TakeCounts()}");
+        Array.Clear(hullSum, 0, 2);
+        Array.Clear(hullMax, 0, 2);
+        Array.Clear(hullCount, 0, 2);
+    }
+
     private static void Report()
     {
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         if (windowStart == 0)
             windowStart = now;
-        if ((now - windowStart) / (double)System.Diagnostics.Stopwatch.Frequency < ReportSeconds)
+        double window = (now - windowStart) / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (window < ReportSeconds)
             return;
         windowStart = now;
+        ReportHull(window);
         if (count == 0)
         {
             if (Config.Current.GpuTiming)

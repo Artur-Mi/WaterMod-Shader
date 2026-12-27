@@ -71,7 +71,8 @@ spends on other programs: with Space Engineers running, a step measured about 30
 
 Files: `Gpu.cs` (device, compiling, buffers, timestamp timers), `Fluid.cs` (the step), `Hull.cs` (hull shapes),
 `Program.cs` (P1-P2 scenes and measurements), `HullScene.cs` (P3), `FollowScene.cs` (P4), `Render.cs` (software renderer: views, height map,
-slices), `Image.cs` (PNG output), `Shaders/Fluid.hlsl` (the kernels).
+slices), `Image.cs` (PNG output), `Shaders/Look.hlsl` (the GPU renderer). The simulation's kernels are the plugin's
+own, `ClientPlugin/Shaders/HullFluidCS.hlsl` (M8): a change there changes both.
 
 P6 fixes (`follow`; on by default, `0` switches them off): `--surf` (the surface's pressure follows how full its cells
 are), `--roof` (no air bubbles under the hull). `--swell SCALE` puts the hull on a swell (with `--speed 0`: scene rest),

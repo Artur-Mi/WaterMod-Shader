@@ -41,6 +41,16 @@ Console.Write(string.Join("|", "failed=" + Static("Render.WaterRenderer", "Faile
   "ms=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "handled=" + ((Array)Static("Render.WaterRenderer", "handled")).Length, "enabled=" + Get(Settings, "Enabled")));
 """
 
+# M8: frame rate limit off, so that a cost shows in the frame time too
+FPS = """
+VRageRender.MyRenderProxy.RenderThread.TargetFrameRate = $fps$;
+"""
+
+HULL = """
+Console.Write(string.Join("|", "step=" + N((float)Static("Render.GpuTimer", "LastHullStepMs")), "worst_half=" + N((float)Static("Render.GpuTimer", "LastHullWorstMs")), "fps=" + N((float)Static("Render.GpuTimer", "LastFps")),
+  "sea=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "hull_failed=" + Static("Render.HullFluid", "Failed")));
+"""
+
 BACK = """
 var kept = (string)AppDomain.CurrentDomain.GetData("wms-settings"); if (kept != null) Configure(kept); if (Boat != null) Boat.Close();
 """
@@ -62,6 +72,32 @@ def _dark(a):
     import io
     from PIL import Image, ImageStat
     return max(ImageStat.Stat(Image.open(io.BytesIO(a)).convert("RGB")).stddev) < 1
+
+
+def _hull(mcp, most):
+    """(faults, numbers): the hull water probe off and on, at the frame rate the machine can do."""
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
+    mcp.run(FPS, fps=1000)
+    try:
+        mcp.run(WAIT, timeout=60, ticks=660)                 # two windows of the timer: the last is clean
+        off = read()
+        mcp.run('Configure("HullWaterProbe=true");', timeout=20)
+        for _ in range(20):                                  # the kernels compile first
+            mcp.run(WAIT, timeout=60, ticks=300)
+            on = read()
+            if float(on["step"]) > 0 or on["hull_failed"] == "True":
+                break
+        mcp.run(WAIT, timeout=60, ticks=960)
+        on = read()
+    finally:
+        mcp.run(FPS, fps=60)
+    step, worst = float(on["step"]), float(on["worst_half"])
+    frame_off, frame_on = (1000 / max(float(x["fps"]), 1) for x in (off, on))
+    numbers = {"hull_step_ms": step, "hull_worst_half_ms": worst, "frame_ms_off": round(frame_off, 2), "frame_ms_on": round(frame_on, 2),
+               "frame_grew_ms": round(frame_on - frame_off, 2), "timer_says_ms": round(30 * step / max(float(on["fps"]), 1), 2), "sea_ms_off": off["sea"], "sea_ms_on": on["sea"]}
+    if on["hull_failed"] == "True" or not step:
+        return ["the hull water did not run"], numbers
+    return [f"a step costs {step} ms, {most} are allowed"] if step > most else [], numbers
 
 
 def run(mcp, scene, log):
@@ -106,6 +142,10 @@ def run(mcp, scene, log):
                 there = _look(mcp)
                 if (there["handled"] != "0") != on:
                     faults.append(f"switched {'on' if on else 'off'}, but it has {there['handled']} seas")
+        if scene.hull_ms:
+            wrong, numbers = _hull(mcp, scene.hull_ms)
+            faults += wrong
+            now.update(numbers)
         text = log.read_bytes()[size:].decode("utf-8", "replace")
         if scene.parity:
             errors = [float(x) for x in re.findall(r"(?:near|wide|\+1e6|live API) max ([0-9.]+) mm", text)]

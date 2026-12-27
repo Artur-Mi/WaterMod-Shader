@@ -117,13 +117,13 @@ namespace FluidBox
         {
             var sw = Stopwatch.StartNew();
             string[] kernels = { "K_TEST", "K_P2G", "K_NORMALIZE", "K_DIVERGENCE", "K_JACOBI", "K_GRADIENT", "K_EXTRAP", "K_G2P" };
-            foreach (var kname in kernels) gpu.Compile("Fluid.hlsl", kname);
-            gpu.Compile("Fluid.hlsl", "K_SOR", ("PARITY", "0"));
-            gpu.Compile("Fluid.hlsl", "K_DIVERGENCE", ("RESIDUAL", "1"));
+            foreach (var kname in kernels) gpu.Compile("HullFluidCS.hlsl", kname);
+            gpu.Compile("HullFluidCS.hlsl", "K_SOR", ("PARITY", "0"));
+            gpu.Compile("HullFluidCS.hlsl", "K_DIVERGENCE", ("RESIDUAL", "1"));
             Console.WriteLine($"Compiled {kernels.Length + 2} kernels as cs_5_0 in {sw.ElapsedMilliseconds} ms");
 
             const int n = 1 << 20;
-            var test = gpu.Compile("Fluid.hlsl", "K_TEST");
+            var test = gpu.Compile("HullFluidCS.hlsl", "K_TEST");
             var buf = gpu.Structured<int>(n);
             var k = new TestConstants { NumParticles = n };
             var cb = gpu.Constants<TestConstants>();
@@ -153,7 +153,7 @@ namespace FluidBox
         static void Disasm(Gpu gpu, string kernel, string define)
         {
             var extra = define == null ? new (string, string)[0] : new[] { (define.Split('=')[0], define.Split('=')[1]) };
-            string text = gpu.Disassemble("Fluid.hlsl", kernel, extra);
+            string text = gpu.Disassemble("HullFluidCS.hlsl", kernel, extra);
             string file = Path.Combine(outDir, kernel + ".asm");
             File.WriteAllText(file, text);
             Console.WriteLine($"Wrote out/{kernel}.asm");

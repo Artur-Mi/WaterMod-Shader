@@ -18,7 +18,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl" };
 
     private static readonly Regex IncludeRegex = new Regex(
         @"^\s*#\s*include\s+(?:<(?<angled>[^>]+)>|""(?<quoted>[^""]+)"")\s*$",
@@ -150,6 +150,16 @@ public static class ShaderSet
             File.WriteAllText(Path.Combine(dir, file), reader.ReadToEnd());
         }
         return dir;
+    }
+
+    /// <summary>One more shader file, flattened into the storage folder (M8). Any thread.</summary>
+    public static string FlatFile(string file)
+    {
+        var flatDir = Path.Combine(StorageDirectory, "Shaders");
+        Directory.CreateDirectory(flatDir);
+        string flat = Path.Combine(flatDir, Path.GetFileNameWithoutExtension(file) + ".flat.hlsl");
+        Flatten(Path.Combine(SourceDirectory(), file), flat);
+        return flat;
     }
 
     private static void Flatten(string sourcePath, string targetPath)

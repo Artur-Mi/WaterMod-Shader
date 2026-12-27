@@ -162,7 +162,7 @@ namespace FluidBox
             Coef = gpu.StructuredStride(16, NumCells, null);
             VelDeep = gpu.Structured<float>(NumFaces);
 
-            const string f = "Fluid.hlsl";
+            const string f = "HullFluidCS.hlsl";
             var pf = ("PFMT", s.ParticleBytes.ToString());
             var ap = ("APRON", s.Apron.ToString());
             csP2G = gpu.Compile(f, "K_P2G", pf);

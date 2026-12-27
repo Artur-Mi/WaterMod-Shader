@@ -32,11 +32,21 @@ namespace FluidBox
                 AdapterName = adapter.Description.Description.Trim();
         }
 
+        // The simulation's kernels are the plugin's (M8): one source for both. There its constants are at b11 and b12.
+        string Find(string file)
+        {
+            string own = Path.Combine(shaderDir, file);
+            return File.Exists(own) ? own : Path.Combine(shaderDir, "..", "..", "..", "ClientPlugin", "Shaders", file);
+        }
+
+        static List<ShaderMacro> Macros(string kernel) => new List<ShaderMacro>
+            { new ShaderMacro(kernel, "1"), new ShaderMacro("SIM_REG", "b0"), new ShaderMacro("HULL_REG", "b1") };
+
         public ComputeShader Compile(string file, string kernel, params (string, string)[] extra)
         {
-            var macros = new List<ShaderMacro> { new ShaderMacro(kernel, "1") };
+            var macros = Macros(kernel);
             foreach (var (n, v) in extra) macros.Add(new ShaderMacro(n, v));
-            string path = Path.Combine(shaderDir, file);
+            string path = Find(file);
             string source = File.ReadAllText(path);
             // Compiling all kernels takes longer than most runs: the bytecode is kept under a hash of the source and macros.
             string key = source + "|" + string.Join(";", macros.ConvertAll(m => m.Name + "=" + m.Definition));
@@ -67,9 +77,9 @@ namespace FluidBox
 
         public string Disassemble(string file, string kernel, params (string, string)[] extra)
         {
-            var macros = new List<ShaderMacro> { new ShaderMacro(kernel, "1") };
+            var macros = Macros(kernel);
             foreach (var (n, v) in extra) macros.Add(new ShaderMacro(n, v));
-            string path = Path.Combine(shaderDir, file);
+            string path = Find(file);
             using (var result = ShaderBytecode.Compile(File.ReadAllText(path), "__compute_shader", "cs_5_0",
                        ShaderFlags.OptimizationLevel3, EffectFlags.None, macros.ToArray(), null, path))
                 return result.Bytecode.Disassemble();

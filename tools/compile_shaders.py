@@ -68,7 +68,7 @@ class Macro(ctypes.Structure):
 def compile_one(dll, game, file, profile, macros):
     source = flatten(os.path.join(SRC, file), game, set()).encode()
     array = (Macro * (len(macros) + 1))(*[Macro(k.encode(), (v or "").encode()) for k, v in macros], Macro(None, None))
-    entry = b"__vertex_shader" if profile.startswith("vs") else b"__pixel_shader"
+    entry = entry_of(profile).encode()
     code = ctypes.c_void_p()
     errors = ctypes.c_void_p()
     hr = dll.D3DCompile(source, len(source), file.encode(), array, None, entry, profile.encode(), 0, 0,
@@ -87,6 +87,17 @@ def compile_one(dll, game, file, profile, macros):
     return ok
 
 
+# HullFluid.Macros, in the same order (M8)
+HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "K_SCAN2", "K_SCAN3", "K_SCATTER PFMT=48", "K_SORTTOTAL",
+                "K_MARKTAIL PFMT=48", "K_DEEPADVECT", "K_P2G_TILE PFMT=48 APRON=1", "K_P2G PFMT=48 LOOSE", "K_FLUIDMARK ROOF",
+                "K_NORMALIZE BAND", "K_DIVERGENCE PACKED SURFQ", "K_SORP PARITY=0", "K_SORP PARITY=1", "K_GRADIENT SURFQ", "K_EXTRAP",
+                "K_G2P PFMT=48", "K_SEED PFMT=48", "K_WHITEPHI", "K_WHITENORMAL", "K_DIFFUSE", "K_WHITEEMIT"]
+
+
+def entry_of(profile):
+    return {"vs": "__vertex_shader", "ps": "__pixel_shader", "cs": "__compute_shader"}[profile[:2]]
+
+
 def permutations():
     yield "WaterVS.hlsl", "vs_5_0", []
     yield "UnderwaterVS.hlsl", "vs_5_0", []
@@ -98,6 +109,8 @@ def permutations():
             if shader_set == 2:
                 macros.append(("WATER_VOLUME", None))
             yield "WaterPS.hlsl", "ps_5_0", macros
+    for kernel in HULL_KERNELS:
+        yield "HullFluidCS.hlsl", "cs_5_0", [(m.split("=")[0], m.split("=")[1] if "=" in m else "1") for m in kernel.split()]
 
 
 def compile_all_wine(game):
@@ -108,8 +121,7 @@ def compile_all_wine(game):
     for file, profile, macros in permutations():
         with open(os.path.join(folder, file), "w", encoding="utf-8") as f:
             f.write(flatten(os.path.join(SRC, file), game, set()))
-        entry = "__vertex_shader" if profile.startswith("vs") else "__pixel_shader"
-        jobs.append("\t".join([file, profile, entry] + [k if v is None else f"{k}={v}" for k, v in macros]))
+        jobs.append("\t".join([file, profile, entry_of(profile)] + [k if v is None else f"{k}={v}" for k, v in macros]))
     with open(os.path.join(folder, "jobs.txt"), "w") as f:
         f.write("\n".join(jobs))
     fluid.build_fluidbox()
