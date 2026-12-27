@@ -22,6 +22,9 @@ Prerequisites: Space Engineers, Pulsar, the .NET 10 SDK and the .NET Framework 4
    python tools/compile_shaders.py
    ```
 
+4. All checks without the game, shaders and build included: `python3 tests/run.py`. Tests in the game:
+   [docs/testing.md](docs/testing.md).
+
 ## Load it in Pulsar dev mode
 
 1. Start Pulsar with the `-sources` argument and click **Sources**.

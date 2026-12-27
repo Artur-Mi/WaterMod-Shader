@@ -1,13 +1,46 @@
 # Testing and verification
 
-There are no automated tests of the rendering: what the sea looks like can only be judged in game, by the user. What
-can be checked without the game is checked before every commit.
+Three layers: checks without the game, scenes that a script plays in the game, and the user's eye. The scenes show
+that the sea is drawn, costs what it may and matches the mod's waves; whether it looks right only the user can say.
+
+| | Command | Takes | Shows |
+|---|---|---|---|
+| Without the game | `python3 tests/run.py` | 30 s | Every shader permutation compiles, the plugin builds, the scripts of the game tests compile against the game, links in the docs lead somewhere, the prototype's still water stays still |
+| In the game | `.venv/bin/python tests/run.py game [scene or group]` | not measured yet | The plugin draws the sea in a test world made for it: cost, wave heights, log errors, pictures with it on and off |
+
+## Tests in the game
+
+Modelled on the MisterBot repo's tests. They need [SeMcp](https://github.com/lolimoddings/se-mcp), a Pulsar plugin that
+runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .venv && uv pip install -p .venv pillow`).
+
+1. `python3 tests/run.py doctor` says what is missing. It changes nothing.
+2. `python3 tests/run.py setup`, with the game closed, adds this folder to Pulsar's plugins and switches it on. It keeps
+   copies of the two files it changes (`*.before-wms`).
+3. `.venv/bin/python tests/run.py game`: the scenes of the group `quick`. `list` shows all scenes, `game all` plays them.
+
+- **It takes over the running game: ask first.** It never touches a world of the user's: while one is open it stops, or
+  waits with `--wait MINUTES`. With no game running it starts one behind the other windows and closes it at the end.
+- The test world (`watermodshader-tests`) is made anew for each run and never saved: the empty world, the Water Mod, an
+  earth-like planet of 60 km with waves of 1 m and no tide. Two places are searched on it: open sea and a beach.
+- Sound, frame rate and the plugin's settings are changed in memory only, and put back.
+- Each scene leaves `tests/out/<scene>/`: `on.png`, `off.png` (the mod's own sea) and `result.json`.
+- A scene fails when the renderer switched itself off, draws nothing, looks the same as with the plugin off, costs too
+  much, is off the mod's waves by more than 10 mm, or the plugin writes a warning or an error to the log.
+- A new scene is one entry in `tests/wms/scenes.py`.
+- **State (2026-12-27): built; the scripts compile against the game, and SeMcp answers. No scene has been played yet.**
+
+`.mcp.json` gives Claude Code the same two tools (`execute_code`, `take_screenshot`) as the server `se-mcp`; the user
+approves it once. The key is read from SeMcp's own config each time (`tools/semcp_headers.py`). **Never print or commit
+the key: it runs any code on this machine.**
 
 ## Before every commit (an agent can do these)
 
+`python3 tests/run.py` does all of it, side by side. On their own:
+
 1. `python tools/compile_shaders.py` from the repository root. It flattens includes like `ShaderSet` and compiles all
    14 permutations with `d3dcompiler_47`; every line must say OK. It finds the game's `Content/Shaders` from `<Bin64>`
-   in `Directory.Build.props.user`, or takes the folder as an argument.
+   in `Directory.Build.props.user` or from Steam, or takes the folder as an argument. On Linux it uses the game's own
+   copy of the compiler, through the Wine of Steam's Proton and `tools/fluidbox` (`tools/fluid.py`).
 2. `dotnet build WaterModShader.sln -c Release`: 0 errors.
 
 ## Numeric checks

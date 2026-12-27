@@ -1,4 +1,4 @@
-"""Offline compile check for the plugin's shaders (Windows, d3dcompiler_47).
+"""Offline compile check for the plugin's shaders (d3dcompiler_47; on Linux the game's own copy, through Proton's Wine and tools/fluidbox).
 
 Flattens includes exactly like Render/ShaderSet.cs (the plugin's own folder first for quoted includes, then the game's
 Content/Shaders; each file once) and compiles every permutation the plugin creates in game:
@@ -12,7 +12,10 @@ Without an argument the game folder is <Bin64>/../Content/Shaders, with Bin64 re
 import ctypes
 import os
 import re
+import subprocess
 import sys
+
+import fluid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "ClientPlugin", "Shaders")
@@ -31,11 +34,7 @@ SHADOW_VARIANTS = [
 def game_shader_dir():
     if len(sys.argv) > 1:
         return sys.argv[1]
-    props = os.path.join(ROOT, "Directory.Build.props.user")
-    m = re.search(r"<Bin64>([^<]+)</Bin64>", open(props, encoding="utf-8-sig").read())
-    if not m:
-        sys.exit("No <Bin64> in Directory.Build.props.user; pass the game's Content/Shaders folder as an argument")
-    return os.path.normpath(os.path.join(m.group(1).strip(), "..", "Content", "Shaders"))
+    return os.path.normpath(os.path.join(fluid.bin64(), "..", "Content", "Shaders"))
 
 
 def flatten(path, game, seen):
@@ -88,13 +87,9 @@ def compile_one(dll, game, file, profile, macros):
     return ok
 
 
-def main():
-    game = game_shader_dir()
-    if not os.path.isdir(game):
-        sys.exit(f"Game shader folder not found: {game}")
-    dll = ctypes.WinDLL("d3dcompiler_47")
-    ok = compile_one(dll, game, "WaterVS.hlsl", "vs_5_0", [])
-    ok &= compile_one(dll, game, "UnderwaterVS.hlsl", "vs_5_0", [])
+def permutations():
+    yield "WaterVS.hlsl", "vs_5_0", []
+    yield "UnderwaterVS.hlsl", "vs_5_0", []
     for shader_set in range(3):  # 0 opaque, 1 WATER_REFRACTION, 2 WATER_VOLUME (ShaderSet.VolumeSet)
         for shadow in SHADOW_VARIANTS:
             macros = list(shadow)
@@ -102,7 +97,37 @@ def main():
                 macros.append(("WATER_REFRACTION", None))
             if shader_set == 2:
                 macros.append(("WATER_VOLUME", None))
-            ok &= compile_one(dll, game, "WaterPS.hlsl", "ps_5_0", macros)
+            yield "WaterPS.hlsl", "ps_5_0", macros
+
+
+def compile_all_wine(game):
+    """All permutations at once in one Windows program: a line each in jobs.txt, tab-separated."""
+    folder = os.path.join(ROOT, "build", "shaders")
+    os.makedirs(folder, exist_ok=True)
+    jobs = []
+    for file, profile, macros in permutations():
+        with open(os.path.join(folder, file), "w", encoding="utf-8") as f:
+            f.write(flatten(os.path.join(SRC, file), game, set()))
+        entry = "__vertex_shader" if profile.startswith("vs") else "__pixel_shader"
+        jobs.append("\t".join([file, profile, entry] + [k if v is None else f"{k}={v}" for k, v in macros]))
+    with open(os.path.join(folder, "jobs.txt"), "w") as f:
+        f.write("\n".join(jobs))
+    fluid.build_fluidbox()
+    command, env = fluid.windows_command(fluid.FLUIDBOX, "compile", "build/shaders/jobs.txt")
+    done = subprocess.run(command, env=env, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print("\n".join(x for x in done.stdout.splitlines() if x.startswith(("OK", "FAIL", " ")) or "rror" in x))
+    return done.returncode == 0 and done.stdout.count("OK  ") == len(jobs)
+
+
+def main():
+    game = game_shader_dir()
+    if not os.path.isdir(game):
+        sys.exit(f"Game shader folder not found: {game}")
+    if fluid.WINDOWS:
+        dll = ctypes.WinDLL("d3dcompiler_47")
+        ok = all([compile_one(dll, game, *one) for one in permutations()])
+    else:
+        ok = compile_all_wine(game)
     print("All permutations compiled" if ok else "Some permutations FAILED")
     sys.exit(0 if ok else 1)
 

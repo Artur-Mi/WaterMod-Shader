@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Compiles the scripts that the tests send into the game, without the game: tests/run.py writes them to build/test_scripts/Scripts.cs -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputPath>../../build/test_scripts/bin/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>MSB3277;MSB3246;CS1701;CS1702;CS0162;CS0164;CS0168;CS0219</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../build/test_scripts/Scripts.cs" />
+    <Reference Include="$(GameBin)/VRage*.dll" />
+    <Reference Include="$(GameBin)/Sandbox*.dll" />
+    <Reference Include="$(GameBin)/SpaceEngineers*.dll" />
+    <Reference Include="$(GameBin)/ProtoBuf.Net*.dll" />
+    <Reference Include="$(GameBin)/HavokWrapper.dll" />
+  </ItemGroup>
+</Project>

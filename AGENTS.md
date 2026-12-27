@@ -27,12 +27,16 @@ Code comments cite old section numbers such as `PLAN 5.4` or `PLAN 16.2 (7)`. Th
   (local, never committed). The build also deploys to Pulsar's local plugin folder when there is one.
 - Shader check: `python tools/compile_shaders.py` from the repository root, after every shader edit. Every line must
   say OK.
-- There are no unit tests. You cannot run the game: every in-game check is done by the user.
+- Tests without the game: `python3 tests/run.py` (shaders, build, test scripts, doc links, still water; about 30 s).
+- Tests in the game: `.venv/bin/python tests/run.py game` through the SeMcp plugin. It takes over the running game, or
+  starts one: ask the user first, each time. `python3 tests/run.py doctor` only looks. See [docs/testing.md](docs/testing.md).
+- The fluid prototype: `python3 tools/fluid.py follow --speed 10` (on Linux through Proton's Wine).
 
 ## Rules
 
-1. Never write or say that something works in game unless the user reported it. Keep "built", "measured" and
-   "verified in game" apart.
+1. Never write or say that something works in game unless the user reported it or a scene of `tests/run.py game` showed
+   it (say which). Whether it looks right is the user's call. Keep "built", "measured", "tested in game" and "verified
+   in game" (by the user) apart.
 2. Milestone work goes one step at a time: shader check, build, commit `MN step K: ...`, ask the user for the step's
    in-game check, and wait for their report before the next step ([docs/workflow.md](docs/workflow.md)).
 3. Render-side code (`WaterRenderer`, `OceanQuadtree`, `WaterLights.Select`, the renderer patches) runs every frame,

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "se-mcp": {
+      "type": "http",
+      "url": "http://localhost:9876/",
+      "headersHelper": "python3 \"${CLAUDE_PROJECT_DIR:-.}/tools/semcp_headers.py\""
+    }
+  }
+}

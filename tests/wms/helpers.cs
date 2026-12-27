@@ -1,0 +1,82 @@
+// What every script of the tests can use in the game (SeMcp class_body). The plugin and the Water Mod are reached by name:
+// after a rename these throw and say which.
+const BindingFlags BF = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+static string N(double v) { return v.ToString("0.###", Inv); }
+static object Get(object o, string name) { return Member(o.GetType(), o, name); }
+static object Member(Type type, object o, string name)
+{
+    for (var t = type; t != null; t = t.BaseType)
+    {
+        var f = t.GetField(name, BF); if (f != null) return f.GetValue(o);
+        var p = t.GetProperty(name, BF); if (p != null) return p.GetValue(o);
+    }
+    throw new Exception(type.Name + " has no member " + name + ": renamed?");
+}
+static void Set(object o, string name, object value)
+{
+    var p = o.GetType().GetProperty(name, BF); if (p != null && p.CanWrite) { p.SetValue(o, value); return; }
+    var f = o.GetType().GetField(name, BF); if (f == null) throw new Exception(o.GetType().Name + " has no member " + name + ": renamed?");
+    f.SetValue(o, value);
+}
+static object Call(object o, string name, params object[] args)
+{
+    var m = o.GetType().GetMethod(name, BF); if (m == null) throw new Exception(o.GetType().Name + " has no method " + name + ": renamed?");
+    try { return m.Invoke(o, args); } catch (TargetInvocationException e) { throw new Exception(name + ": " + e.InnerException); }
+}
+
+// ---- the plugin. Other plugins have a ClientPlugin namespace too, so it is found by a type that only this one has. The newest
+// copy counts: Pulsar may have compiled it more than once
+static Assembly PluginAssembly { get { return AppDomain.CurrentDomain.GetAssemblies().LastOrDefault(a => !a.IsDynamic && a.GetType("ClientPlugin.Render.WaterRenderer") != null); } }
+static Type Of(string type) { var a = PluginAssembly; if (a == null) throw new Exception("the Water Mod Shader plugin is not loaded in this game"); return a.GetType("ClientPlugin." + type, true); }
+static object Static(string type, string name) { return Member(Of(type), null, name); }
+static object Settings { get { return Static("Config", "Current"); } }
+// "Name=value;Name=value", in memory only: the plugin writes its file when its settings dialog closes, not on a change
+static void Configure(string pairs)
+{
+    foreach (var pair in pairs.Split(';').Where(x => x != ""))
+    {
+        var at = pair.IndexOf('='); var p = Settings.GetType().GetProperty(pair.Substring(0, at)); if (p == null) throw new Exception("no setting " + pair);
+        var text = pair.Substring(at + 1);
+        p.SetValue(Settings, p.PropertyType.IsEnum ? Enum.Parse(p.PropertyType, text) : Convert.ChangeType(text, p.PropertyType, Inv));
+    }
+}
+static readonly string[] Plain = { "Boolean", "Single", "Int32" };
+static string Configured() { return string.Join(";", Settings.GetType().GetProperties().Where(p => p.CanWrite && p.CanRead && (p.PropertyType.IsEnum || Plain.Contains(p.PropertyType.Name))).Select(p => p.Name + "=" + Convert.ToString(p.GetValue(Settings), Inv))); }
+
+// ---- the Water Mod
+static object WaterApi
+{
+    get
+    {
+        foreach (var c in (IEnumerable)Get(Get(MySession.Static, "m_sessionComponents"), "Values"))
+            if (c.GetType().FullName == "Jakaria.Session") foreach (var part in ((IDictionary)Get(c, "_sessionComponents")).Values) if (part.GetType().Name == "WaterAPIComponent") return part;
+        throw new Exception("the Water Mod is not running in this world");
+    }
+}
+static object Sea { get { foreach (var c in Arena.Components) if (c.GetType().Name == "WaterComponent") return c; return null; } }
+
+// ---- the test place: an earth-like planet that is never saved. Frame: origin on the calm sea, y up, x along the test boat
+const string ArenaName = "WaterShaderArena";
+static MyPlanet Arena { get { return MyEntities.GetEntities().OfType<MyPlanet>().FirstOrDefault(p => !p.MarkedForClose && p.StorageName != null && p.StorageName.StartsWith(ArenaName)) ?? throw new Exception("the test planet is not in the world"); } }
+static MatrixD Place(string which) { var at = AppDomain.CurrentDomain.GetData("wms-" + which); if (at == null) throw new Exception("no place called " + which + " was found on the test planet"); return (MatrixD)at; }
+static Vector3D At(string which, Vector3D p) { return Vector3D.Transform(p, Place(which)); }
+// Height of the ground over the calm sea (m) in a direction from the planet's middle
+static double Ground(Vector3D dir)
+{
+    var c = Arena.PositionComp.GetPosition(); var q = c + dir * Arena.AverageRadius; var g = Arena.GetClosestSurfacePointGlobal(ref q); return (g - c).Length() - (double)Get(Sea, "Radius");
+}
+static void Look(string which, Vector3D eye, Vector3D target)
+{
+    MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, At(which, eye)); MySpectatorCameraController.Static.SetTarget(At(which, target), Place(which).Up);
+}
+static void Sun(string which, Vector3D dir)
+{
+    var sun = Vector3D.Normalize(Vector3D.TransformNormal(dir, Place(which))); MySector.SunProperties.SunDirectionNormalized = sun; MySector.SunProperties.BaseSunDirectionNormalized = sun;
+}
+static MyObjectBuilder_CubeBlock Block(string type, string subtype, int x, int y, int z, Base6Directions.Direction forward = Base6Directions.Direction.Forward, Base6Directions.Direction up = Base6Directions.Direction.Up)
+{
+    var b = (MyObjectBuilder_CubeBlock)MyObjectBuilderSerializer.CreateNewObject(MyObjectBuilderType.Parse("MyObjectBuilder_" + type), subtype);
+    b.Min = new SerializableVector3I(x, y, z); b.BlockOrientation = new SerializableBlockOrientation(forward, up); b.Owner = b.BuiltBy = MySession.Static.LocalPlayerId; return b;
+}
+static MyCubeGrid Boat { get { return MyEntities.GetEntities().OfType<MyCubeGrid>().FirstOrDefault(g => !g.MarkedForClose && g.DisplayName == "WaterShader boat"); } }

@@ -11,7 +11,7 @@ same way with lighter plans.
   handing over.
 - **An implementing session** (often low effort) follows the plan literally, one step at a time.
 
-An agent cannot run Space Engineers. It can build, run the offline shader compile, read logs the user points it to,
+An agent runs Space Engineers only through the tests ([testing.md](testing.md)), and only after asking. It can build, run the offline shader compile, read logs the user points it to,
 and read the game's and the mod's code through the se-dev skills.
 
 ## 1. Plan

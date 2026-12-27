@@ -1,0 +1,37 @@
+"""What is looked at in the game: a camera, a sun and settings, and what must hold. Metres in the frame of the place: y up from the calm sea, x along the boat, z to its right.
+"sea" is open water more than 100 m deep, "shore" a beach with the land at -z and the sea at +z."""
+from dataclasses import dataclass, field
+
+NOON, LOW, NIGHT = (0.3, 1, 0.2), (-1, 0.12, 0.35), (0.2, -1, 0.1)
+
+
+@dataclass
+class Scene:
+    name: str
+    about: str
+    eye: tuple
+    target: tuple
+    place: str = "sea"
+    sun: tuple = NOON
+    settings: str = ""                 # "Name=value;..." of ClientPlugin.Config, put back afterwards
+    boat: bool = False                 # a 20 m boat, held at the waterline
+    draws: bool = True                 # the plugin's sea must be drawn
+    differs: float = 0.0               # least mean difference (0..255) to the same picture with the plugin off
+    most_ms: float = 0.0               # GPU time of the sea at 1080p, 0: only reported
+    parity: bool = False               # also the wave heights against the mod's own (WaveParityProbe)
+    toggles: bool = False              # off, on, off, on while it is watched
+    groups: tuple = field(default=())
+
+
+SCENES = [
+    Scene("noon", "open sea at noon from a ship's mast", (0, 12, 0), (60, 0, 0), differs=2, most_ms=6, groups=("quick", "surface")),
+    Scene("dusk", "open sea against a low sun", (0, 6, 0), (-80, 2, 28), sun=LOW, differs=2, groups=("surface",)),
+    Scene("parity", "the drawn waves are the waves that ships float on", (0, 4, 0), (30, 0, 0), settings="ParityProbe=true", parity=True, groups=("quick", "physics")),
+    Scene("shore", "a beach: see-through, foam, caustics", (0, 8, -35), (0, -2, 30), place="shore", differs=2, groups=("quick", "surface")),
+    Scene("boat", "a boat at the waterline", (-22, 7, 20), (4, 0, 0), boat=True, differs=2, groups=("surface", "ships")),
+    Scene("high", "from 10 km up", (0, 10000, 0), (6000, 0, 0), differs=1, groups=("far",)),
+    Scene("below", "looking up from under the water", (0, -6, 0), (12, 2, 0), settings="Refraction=true", groups=("quick", "underwater")),
+    Scene("night", "a boat's lights on dark water", (-20, 6, 18), (6, 0, 0), sun=NIGHT, boat=True, settings="LocalLights=Full", groups=("ships",)),
+    Scene("toggle", "switched off and on again while it is watched", (0, 12, 0), (60, 0, 0), toggles=True, groups=("quick", "safety")),
+]
+GROUPS = sorted({g for s in SCENES for g in s.groups})

@@ -31,6 +31,7 @@ namespace FluidBox
             Directory.CreateDirectory(outDir);
             string cmd = args.Length > 0 ? args[0] : "info";
             var opt = Options(args);
+            if (cmd == "compile") return CompileJobs(args[1]);
             try
             {
                 using (var gpu = new Gpu(Path.Combine(projectDir, "Shaders")))
@@ -56,6 +57,39 @@ namespace FluidBox
                 Console.WriteLine(e);
                 return 1;
             }
+        }
+
+        /// <summary>tools/compile_shaders.py on Linux: compiles the plugin's flattened shaders with the game's
+        /// d3dcompiler_47, as the game does. One job per line: file, profile, entry, macros (NAME or NAME=VALUE), by tabs.</summary>
+        static int CompileJobs(string list)
+        {
+            var jobs = File.ReadAllLines(list);
+            string folder = Path.GetDirectoryName(Path.GetFullPath(list));
+            var lines = new string[jobs.Length];
+            int failed = 0;
+            System.Threading.Tasks.Parallel.For(0, jobs.Length, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 10 }, n =>
+            {
+                var j = jobs[n].Split('\t');
+                var macros = new List<SharpDX.Direct3D.ShaderMacro>();
+                for (int i = 3; i < j.Length; i++)
+                {
+                    int eq = j[i].IndexOf('=');
+                    macros.Add(eq < 0 ? new SharpDX.Direct3D.ShaderMacro(j[i], "") : new SharpDX.Direct3D.ShaderMacro(j[i].Substring(0, eq), j[i].Substring(eq + 1)));
+                }
+                string error = null;
+                try
+                {
+                    using (var r = SharpDX.D3DCompiler.ShaderBytecode.Compile(File.ReadAllText(Path.Combine(folder, j[0])), j[2], j[1],
+                               SharpDX.D3DCompiler.ShaderFlags.None, SharpDX.D3DCompiler.EffectFlags.None, macros.ToArray(), null, j[0]))
+                        if (r.HasErrors || r.Bytecode == null) error = r.Message;
+                }
+                catch (Exception e) { error = e.Message; }
+                if (error != null) Interlocked.Increment(ref failed);
+                lines[n] = $"{(error == null ? "OK  " : "FAIL")} {j[0]} {j[1]} [{(j.Length > 3 ? string.Join(" ", j, 3, j.Length - 3) : "-")}]" +
+                           (error == null ? "" : "\n  error: " + error.Trim().Replace("\n", "\n  "));
+            });
+            foreach (var l in lines) Console.WriteLine(l);
+            return failed == 0 ? 0 : 1;
         }
 
         static string FindProjectDir()

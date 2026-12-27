@@ -366,3 +366,9 @@ MigrationBackup/
 
 # Plugin specific
 *.il
+
+# Tests and local tools
+/build/
+/tests/out/
+__pycache__/
+/.venv/

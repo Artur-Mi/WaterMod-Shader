@@ -17,6 +17,9 @@ tools/fluidbox/bin/Release/net48/FluidBox.exe disasm K_SOR PARITY=0   a kernel's
 tools/fluidbox/bin/Release/net48/FluidBox.exe ptest           P6: the packed pressure solve against the plain one
 ```
 
+`python3 tools/fluid.py <command> [options]` builds it when needed and runs it, on Linux through the Wine and DXVK of
+Steam's Proton: the boat-10 run gives the logged heights there within the noise (2026-12-27).
+
 Options: `--solver sor|jacobi` (default sor), `--iters N` (Jacobi iterations or SOR red+black sweeps, default 20),
 `--omega W` (SOR, default 1.7), `--dx M` (cell size, default 0.5 m), `--seconds S`, `--p2g tile|atomic` (default
 tile), `--sortevery N` (tile: sort the particles every N steps, default 8), `--densityfix K` (0..1, pushes over-full
@@ -69,3 +72,4 @@ spends on other programs: with Space Engineers running, a step measured about 30
 Files: `Gpu.cs` (device, compiling, buffers, timestamp timers), `Fluid.cs` (the step), `Hull.cs` (hull shapes),
 `Program.cs` (P1-P2 scenes and measurements), `HullScene.cs` (P3), `FollowScene.cs` (P4), `Render.cs` (software renderer: views, height map,
 slices), `Image.cs` (PNG output), `Shaders/Fluid.hlsl` (the kernels).
+
