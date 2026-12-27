@@ -131,6 +131,7 @@ ClientPlugin/
     DryRooms.hlsli           M8 step 4: is a point dry, and how much of a ray is; only in the DRY_ROOMS shaders
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
     HullPatch.hlsli          M8 step 5: the height patch as the sea reads it (vertex, pixel and underwater shaders)
+    HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
     HullField.hlsli          M8: the hull's volume, the swell over the box and b12, for the kernels and the debug view
 tools/compile_shaders.py     offline compile check of every permutation (d3dcompiler_47)
 WaterModShader.xml           PluginHub manifest; AssetFolder = ClientPlugin/Shaders
@@ -145,7 +146,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   recompile after device resets.
 - Pixel shader permutations: 3 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`. 14 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), and 33 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`. 14 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), and 35 compute kernels (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -182,10 +183,11 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t22 | the main depth, with the sea in it | `DrawVolume` | volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
-| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 256 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
+| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 336 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
 | b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms (272 bytes) and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
 | b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves | `HullFluid.BindView`, `UnbindView` | surface, volume |
+| t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |

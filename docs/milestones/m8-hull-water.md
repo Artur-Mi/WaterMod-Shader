@@ -22,7 +22,7 @@ against the 2.0 ms proposed: the middle row of the gate. The budget itself is st
 
 **Step 5 is in the sea** (seen in the pictures of the scene `bowwave`; the user's word on the look is open): with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
 around it. The gate's trims are **not** in: the band is still 3 m deep and the box 55 × 31.5 m, as in the look the user
-accepted; whether they are needed is decided on the cost the scene `bowwave` reports. There is no foam and no spray yet.
+accepted; whether they are needed is decided on the cost the scene `bowwave` reports. The foam trail (step 6) is built too and not played in the game yet.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -220,7 +220,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | Slot | Contents | Passes |
 |---|---|---|
 | b11 (compute) | the simulation's constants, 224 bytes | hull water |
-| b12 (compute; vertex and pixel while a ship makes waves or in the debug view) | the hull and its box, 256 bytes | hull water |
+| b12 (compute; vertex and pixel while a ship makes waves or in the debug view) | the hull, its box and the foam map's place, 336 bytes | hull water |
 | t8, t9 (same) | step 3: the swell over the box, the hull's volume | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
 | t5, t6 | step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both), volume (t5) |
@@ -494,3 +494,11 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     line where the gate says stop and let the user choose; the trims (2 m band, smaller box) are not in.
   - The scene itself failed twice, on the test: a script that could not reach the boat's driver, then a comparison that clouds and
     swell drowned. Both rewritten; the second is not played yet.
+- 2026-12-27, **step 6, the foam trail, built**, not run in the game. After each step the foam, spray and bubble particles are
+  added up in a map of 512 x 512 texels of 0.25 m that lies still in the world: 3 m of it before the box, the rest behind, some 65 m
+  of trail. Inside the box it follows the particles, behind it the foam stays where it was left and fades (7 s to a third). The
+  sea draws it with the prototype's look (cells, then threads), rougher water and pale bubbles under it, lit by sun, sky and ship
+  lights. It outlives the waves by up to 30 s when the ship stops. When another ship is picked, or this one turns its bow to
+  another side, the old trail is dropped at once: known, left so.
+  Checked by `tools/fluid.py field`: foam at one spot of the sea, with the ship sailing on in a bend, stays within 4 cm of its place
+  over 40 m, its pattern does not slide, and it fades at the right rate, on four ships anywhere on the planet.

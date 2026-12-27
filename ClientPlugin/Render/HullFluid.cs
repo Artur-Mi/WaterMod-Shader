@@ -37,6 +37,7 @@ public static class HullFluid
     private const int SimSlot = 11, HullSlot = 12;      // b11, b12 (compute; the debug view reads b12 too)
     private const int SwellSlot = 8, FieldSlot = 9, LinearSlot = 2;  // t8, t9, s2 (HullField.hlsli)
     private const int PatchSlot = 5;                    // t5 (HullPatch.hlsli)
+    private const int FoamSlot = 6;                     // t6 (HullFoam.hlsli)
     private const double StepSeconds = 1.0 / 30;
     private const int Sweeps = 10, SweepsInFirstHalf = 6, SortEvery = 4;
     private const int WhitePool = 1 << 18;
@@ -45,7 +46,7 @@ public static class HullFluid
     {
         Fill, Solid, SortCount, Scan1, Scan2, Scan3, Scatter, SortTotal, MarkTail, DeepAdvect, P2GTile, P2GLoose, Mark,
         Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell,
-        PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, Count
+        PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, Count
     }
 
     private static readonly ShaderMacro Pf = new ShaderMacro("PFMT", 48), Surf = new ShaderMacro("SURFQ", 1);
@@ -58,7 +59,7 @@ public static class HullFluid
         M("K_SORP", new ShaderMacro("PARITY", 0)), M("K_SORP", new ShaderMacro("PARITY", 1)), M("K_GRADIENT", Surf),
         M("K_EXTRAP"), M("K_G2P", Pf), M("K_SEED", Pf), M("K_WHITEPHI"), M("K_WHITENORMAL"), M("K_DIFFUSE"), M("K_WHITEEMIT"),
         M("K_SWELL"), M("K_TOP"), M("K_PSPLAT", Pf), M("K_PATCH"), M("K_PSMOOTH"), M("K_PSMOOTH", new ShaderMacro("FILL", 1)), M("K_PSLOPE"),
-        M("K_PBLEND"),
+        M("K_PBLEND"), M("K_FOAMSPLAT"), M("K_FOAM"),
     };
     private static ShaderMacro[] M(string kernel, params ShaderMacro[] more)
     {
@@ -125,7 +126,7 @@ public static class HullFluid
     private static readonly HullBox box = new HullBox();
     private static int numCells;
     private static ISrvUavBuffer particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid,
-        vel2, valid2, p, open, flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh;
+        vel2, valid2, p, open, flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum;
     private static bool secondHalfPending;
     private static int step, seedsSinceSort, loosePerStep;
 
@@ -159,6 +160,12 @@ public static class HullFluid
         patchTop = Make("PatchTop", nx * nz, 4); patchHigh = Make("PatchHigh", 8 * nx * nz, 4);
         for (int i = 0; i < patches.Length; i++)
             patches[i] = MyManagers.RwTextures.CreateUav("WaterHullPatch" + i, 2 * nx, 2 * nz, Format.R16G16B16A16_Float);
+        foamSum = Make("FoamSum", 2 * HullBox.FoamN * HullBox.FoamN, 4);
+        for (int i = 0; i < foams.Length; i++)
+            foams[i] = MyManagers.RwTextures.CreateUav("WaterHullFoam" + i, HullBox.FoamN, HullBox.FoamN, Format.R16G16_Float);
+        box.DropFoam();             // the first map takes nothing from the one before
+        foamSeconds = 0;
+        foamThere = false;
     }
 
     /// <summary>New buffers hold anything: all to 0, then the calm sea.</summary>
@@ -178,7 +185,7 @@ public static class HullFluid
     private static ISrvUavBuffer[] All() => new[]
     {
         particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid, vel2, valid2, p, open,
-        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh,
+        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum,
     };
 
     private static int Groups(int n) => (n + 255) / 256;
@@ -238,6 +245,35 @@ public static class HullFluid
     {
         for (int i = 0; i < patches.Length; i++)
             MyManagers.RwTextures.DisposeTex(ref patches[i]);
+        for (int i = 0; i < foams.Length; i++)
+            MyManagers.RwTextures.DisposeTex(ref foams[i]);
+    }
+
+    // ---- the foam map in world axes (step 6)
+
+    private const float FoamFade = 7;           // s, as in HullFluidCS.hlsl
+    private const double FoamGone = 30;         // s without a new map: 1 % is left
+    private static readonly IUavTexture[] foams = new IUavTexture[2];
+    private static int foamNow;
+    private static double foamSeconds;          // since the last map, of game time
+    private static bool foamThere;
+
+    /// <summary>After every step of a real ship: what its foam and bubbles say inside the box, and what they left outside, fading.</summary>
+    private static void MakeFoam(MyRenderContext rc)
+    {
+        Clear(rc, foamSum);
+        Run(rc, Kernel.FoamSplat, Groups(WhitePool), foamSum, t0: diffuse);
+        RunOver(rc, Kernel.Foam, HullBox.FoamN, HullBox.FoamN, foams[1 - foamNow], foamSum, foams[foamNow]);
+        foamNow = 1 - foamNow;
+        foamThere = true;
+    }
+
+    /// <summary>The trail goes on fading between two maps and after the ship has stopped. False: nothing left of it.</summary>
+    private static bool FadeFoam()
+    {
+        bool left = foamThere && foamSeconds < FoamGone && particles != null;
+        box.H.FoamParams.X = left ? (float)Math.Exp(-foamSeconds / FoamFade) : 0;
+        return left;
     }
 
     private static void Clear(MyRenderContext rc, ISrvUavBuffer b) => rc.ClearUav(b, default(RawInt4));
@@ -326,8 +362,10 @@ public static class HullFluid
         }
     }
 
-    private static void SecondHalf(MyRenderContext rc)
+    private static void SecondHalf(MyRenderContext rc, bool real)
     {
+        if (real)
+            box.PlaceFoam((float)foamSeconds);
         BeginHalf(rc);
         Solve(rc, Sweeps - SweepsInFirstHalf);
         Run(rc, Kernel.Gradient, Groups(k.NumFaces), vel, valid, null, p, flag, open);
@@ -341,6 +379,10 @@ public static class HullFluid
         Run(rc, Kernel.Diffuse, Groups(WhitePool), diffuse, whiteCounter, null, cellV, vel, open);
         Run(rc, Kernel.WhiteEmit, Groups(numCells), diffuse, whiteCounter, null, cellV, cellN, vel, count, open);
         MakePatch(rc);
+        if (!real)
+            return;
+        MakeFoam(rc);
+        foamSeconds = 0;
     }
 
     private static void Unbind(MyRenderContext rc)
@@ -508,6 +550,7 @@ public static class HullFluid
     private static bool moving;
     private static float strength;
     private static long lastFrame, restingSince;
+    private static double pace = 1;             // game seconds in a second
 
     /// <summary>No waves to simulate: the next ones start from a calm sea, and after half a minute the memory is given back.</summary>
     private static void Rest(long now)
@@ -528,6 +571,7 @@ public static class HullFluid
     /// <summary>The highest these waves can reach over the sea (m), for culling. The box ends there.</summary>
     public static double Reach => PatchShown ? 4 : 0;
     private static volatile bool patchShown;
+    private static bool foamShown;
     private static bool PatchShown => patchShown && !Failed;
 
     // ---- the sea's shaders: the patch (step 5) and the debug view (step 3)
@@ -551,6 +595,8 @@ public static class HullFluid
             rc.VertexShader.SetSrv(PatchSlot, patches[4]);
             rc.PixelShader.SetSrv(PatchSlot, patches[4]);
         }
+        if (foamShown)
+            rc.PixelShader.SetSrv(FoamSlot, foams[foamNow]);
         if (Config.Current.DebugView == WaterDebugView.HullWater)
         {
             rc.PixelShader.SetSrv(SwellSlot, swellMap);
@@ -568,6 +614,7 @@ public static class HullFluid
         rc.DeviceContext.VertexShader.SetConstantBuffer(HullSlot, null);
         rc.VertexShader.SetSrv(PatchSlot, null);
         rc.PixelShader.SetSrv(PatchSlot, null);
+        rc.PixelShader.SetSrv(FoamSlot, null);
         rc.PixelShader.SetSrv(SwellSlot, null);
         rc.PixelShader.SetSrv(FieldSlot, null);
     }
@@ -618,12 +665,12 @@ public static class HullFluid
     private static bool starting;
 
     /// <summary>No sea in view in this frame: nothing ran (D12), so the last frame's waves are not where the ship is now.</summary>
-    public static void Skip() => viewReady = patchShown = false;
+    public static void Skip() => viewReady = patchShown = foamShown = false;
 
     /// <summary>Runs what is due. Binds and unbinds only the compute stage.</summary>
     public static void Update(MyRenderContext rc, WaterSnapshot[] waters)
     {
-        viewReady = patchShown = false;
+        viewReady = patchShown = foamShown = false;
         if (Failed)
             return;
         bool view = Config.Current.DebugView == WaterDebugView.HullWater, real = view || Config.Current.HullWater;
@@ -641,11 +688,16 @@ public static class HullFluid
             if (real)
             {
                 bool there = PrepareShip(waters);
-                double passed = lastFrame == 0 || !there ? 0 : Math.Min((now - lastFrame) / (double)Stopwatch.Frequency, 0.1) * shipWater.TicksPerSecond / 60;
+                double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
+                if (there)
+                    pace = shipWater.TicksPerSecond / 60;
                 lastFrame = now;
-                if (!there || !MakesWaves(passed) && !view)
+                foamSeconds += since * pace;
+                if (!there || !MakesWaves(Math.Min(since, 0.1) * pace) && !view)
                 {
                     Rest(now);
+                    box.H.PatchParams = Vector4.Zero;
+                    viewReady = foamShown = FadeFoam();     // the trail outlives the waves
                     return;
                 }
                 restingSince = 0;
@@ -681,7 +733,7 @@ public static class HullFluid
                 }
                 GpuTimer.HullBegin(rc, second);
                 if (second)
-                    SecondHalf(rc);
+                    SecondHalf(rc, real);
                 else
                     FirstHalf(rc);
                 GpuTimer.HullEnd(rc, second);
@@ -693,13 +745,16 @@ public static class HullFluid
                 BlendPatch(rc);
             else
                 box.H.PatchParams = Vector4.Zero;
+            foamShown = real && !view && FadeFoam();
+            if (!foamShown)
+                box.H.FoamParams = Vector4.Zero;
             Unbind(rc);
             viewReady = real;
         }
         catch (Exception e)
         {
             failed = true;
-            viewReady = patchShown = false;
+            viewReady = patchShown = foamShown = false;
             try { Unbind(rc); } catch { }
             Log.Error(e, "Hull water failed; switched off for this session (the sea stays)");
         }

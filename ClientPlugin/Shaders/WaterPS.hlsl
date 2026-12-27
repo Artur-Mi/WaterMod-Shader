@@ -11,6 +11,7 @@
 #endif
 #define HULL_SAMPLER LinearSampler
 #include "WaterCommon.hlsli"
+#include "HullFoam.hlsli"
 #include "WaterLights.hlsli"
 #ifdef DRY_ROOMS
 #include "DryRooms.hlsli"
@@ -410,6 +411,39 @@ float4 WaterSurfacePS(WaterVertexOut input)
     // under the surface and made the shift jump there (M5 fix). The shift still fades at the shore through depth.
     float3 refractGrad = grad - dot(grad, up) * up;
 
+    // M8 step 6: the foam a ship leaves behind, and the churned water under it.
+    float2 hullFoam = 0, foamAt = 0, foamRough = 0;     // foam, bubbles; metres in the world; slope
+    [branch] if (above && FoamParams.x > 0)
+    {
+        float2 texel = HullFoamTexel(P);
+        [branch] if (all(texel > 0) && all(texel < FOAM_N))
+        {
+            hullFoam = HullFoamAt(texel);
+            foamAt = texel * FOAM_TEXEL + FoamParams.yz;
+            // Water that curls over is drawn as a steep front here: it carries the foam of the crest it falls from
+            float steepWater = length(hullWater.yz);
+            [branch] if (steepWater > 0.05)
+            {
+                float3 uphill = (BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z) / steepWater;
+                float2 perMetre = float2(dot(FoamAxisU.xyz, uphill), dot(FoamAxisV.xyz, uphill));
+                float carried = min(steepWater * 0.9, 1.0);
+                foamAt += perMetre * (carried * FOAM_TEXEL);
+                hullFoam = max(hullFoam, HullFoamAt(texel + perMetre * carried));
+                float2 crestFoam = max(hullFoam, HullFoamAt(texel + perMetre * 2));     // a steep face under a white crest is breaking
+                hullFoam = max(hullFoam, smoothstep(0.35, 1.0, steepWater) * smoothstep(0.03, 0.25, crestFoam.x) * float2(0.6, 0.7));
+            }
+            [branch] if (any(hullFoam > 0.002))
+            {
+                // Churned water is rough: short steep ripples where foam and bubbles are
+                float churn = saturate(hullFoam.x * 0.9 + hullFoam.y * 0.8), clock = ShadingParams.w;
+                foamRough = (FoamNoise(foamAt * 2.3 + clock * float2(0.7, -0.5)).yz * 0.10
+                    + FoamNoise(foamAt * 5.9 - clock * float2(0.6, 0.9)).yz * 0.06 * saturate(1 - footprint * 4));
+                grad += (FoamAxisU.xyz * foamRough.x + FoamAxisV.xyz * foamRough.y) * (FOAM_TEXEL * churn);
+                lostVariance += 0.01 * churn;
+            }
+        }
+    }
+
 #ifdef WATER_REFRACTION
     // Refraction (M5 rework): one uniform shift for the whole surface, from the smooth slope (swell + chop) and the
     // surface's own distance only, so it is continuous across the screen and a submerged object moves as one piece
@@ -759,6 +793,26 @@ float4 WaterSurfacePS(WaterVertexOut input)
             + AmbientDiffuse(foamAlbedo, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
             + foamAlbedo * localFoam;
         shaded = lerp(shaded, foamLit, foam);
+    }
+
+    [branch] if (any(hullFoam > 0.002) && debugView != DEBUG_LIGHTING)
+    {
+        float cover = HullFoamCover(foamAt, hullFoam.x, footprint) * saturate(DetailParams.y);
+        // Foam is a thick layer: it shades itself
+        float2 here = HullFoamTexel(P);
+        float2 rise = float2(HullFoamAt(here + float2(0.5, 0)).x - HullFoamAt(here - float2(0.5, 0)).x,
+            HullFoamAt(here + float2(0, 0.5)).x - HullFoamAt(here - float2(0, 0.5)).x);
+        rise = rise * 0.8 + 0.35 * foamRough;
+        float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
+        float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14);
+        float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
+        float3 skyE = AmbientDiffuse(1, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
+        float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
+        shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
+        float3 white = ShadingParams.z * grain * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
+        shaded = lerp(shaded, white, cover);
+        foam = max(foam, cover);
     }
 
     if (debugView == DEBUG_LOCAL_LIGHTS)

@@ -12,6 +12,7 @@ public struct HullConstants
     public Vector4 FieldX, FieldY, FieldZ, FieldSize, HullAt0, HullSpin, BoxMove, BoxSize, SwellX, SwellZ, SwellFrac;
     public Vector4I SwellCell;
     public Vector4 BoxAxisX, BoxAxisY, BoxAxisZ, PatchParams;
+    public Vector4 FoamBoxU, FoamBoxV, FoamAxisU, FoamAxisV, FoamParams;
 }
 
 /// <summary>
@@ -39,7 +40,7 @@ public sealed class HullBox
 
     /// <summary>The box's low corner in the world and its axes.</summary>
     public Vector3D Corner, X, Y, Z;
-    private Vector3D lastCorner, lastX;
+    private Vector3D lastCorner, lastX, lastY, lastZ;
     private bool haveLast;
 
     /// <summary>The whole hull at 0.5 m if it fits, else the bow part of it; bigger cells when that would be too short.</summary>
@@ -131,11 +132,66 @@ public sealed class HullBox
         H.BoxMove = new Vector4((float)(c / n), (float)(s / n), (float)(Vector3D.Dot(moved, X) / Dx), (float)(Vector3D.Dot(moved, Z) / Dx));
         lastCorner = Corner;
         lastX = X;
+        lastY = Y;
+        lastZ = Z;
         haveLast = true;
     }
 
     /// <summary>The next step takes no move: the box was out of view, or is new (D12).</summary>
     public void DropMove() => haveLast = false;
+
+    // ---- the foam map (step 6)
+
+    public const int FoamN = 512;               // FOAM_N, FOAM_TEXEL (HullField.hlsli)
+    public const float FoamTexel = 0.25f;
+    private const double FoamAhead = 3;         // m of map before the box: the rest lies behind, for the trail
+    private const int FoamFar = 1 << 16;        // texels (16 km): then the patterns start over, or floats would blur them
+    private Vector3D foamCorner, foamU, foamV;
+    private int foamAtU, foamAtV;
+    private bool haveFoam;
+
+    /// <summary>The next map starts empty, wherever the ship is.</summary>
+    public void DropFoam() => haveFoam = false;
+
+    /// <summary>
+    /// The map lies still in the world and follows the ship by whole texels, so that foam stays where it was left. Its axes
+    /// turn only as much as "up" does on the way round the planet. For the box as <see cref="Step"/> left it, which is
+    /// what the foam particles are placed in. seconds: since the last map.
+    /// </summary>
+    public void PlaceFoam(float seconds)
+    {
+        double half = 0.5 * FoamN * FoamTexel, ahead = 0.5 * Nx * Dx;
+        Vector3D middle = lastCorner + lastX * (ahead - Math.Max(0, half - ahead - FoamAhead)) + lastZ * (0.5 * Nz * Dx) + lastY * Rest;
+        double du = 0, dv = 0;
+        if (haveFoam)
+        {
+            foamU = Vector3D.Normalize(foamU - lastY * Vector3D.Dot(foamU, lastY));
+            foamV = Vector3D.Cross(foamU, lastY);
+            Vector3D way = middle - (foamU + foamV) * half - foamCorner;
+            du = Math.Floor(Vector3D.Dot(way, foamU) / FoamTexel);
+            dv = Math.Floor(Vector3D.Dot(way, foamV) / FoamTexel);
+            foamCorner += (foamU * du + foamV * dv) * FoamTexel + lastY * Vector3D.Dot(way, lastY);
+            haveFoam = Math.Abs(du) < FoamN && Math.Abs(dv) < FoamN;      // else nothing of the old map is on the new one
+        }
+        if (!haveFoam)
+        {
+            foamU = lastX;
+            foamV = lastZ;
+            foamCorner = middle - (foamU + foamV) * half;
+            foamAtU = foamAtV = 0;
+            du = dv = 2 * FoamN;
+            haveFoam = true;
+        }
+        else
+        {
+            foamAtU = (foamAtU + (int)du) % FoamFar;
+            foamAtV = (foamAtV + (int)dv) % FoamFar;
+        }
+        Vector3D from = lastCorner - foamCorner;
+        H.FoamBoxU = new Vector4((Vector3)(new Vector3D(Vector3D.Dot(lastX, foamU), Vector3D.Dot(lastZ, foamU), Vector3D.Dot(from, foamU)) / FoamTexel), (float)du);
+        H.FoamBoxV = new Vector4((Vector3)(new Vector3D(Vector3D.Dot(lastX, foamV), Vector3D.Dot(lastZ, foamV), Vector3D.Dot(from, foamV)) / FoamTexel), (float)dv);
+        H.FoamParams = new Vector4(1, foamAtU * FoamTexel, foamAtV * FoamTexel, seconds);
+    }
 
     /// <summary>Where the hull lies: the box's axes and low corner in the grid's frame.</summary>
     public void PlaceField(HullField f, Vector3 x, Vector3 y, Vector3 z, Vector3 corner)
@@ -173,6 +229,9 @@ public sealed class HullBox
         H.BoxAxisX = new Vector4((Vector3)X, (float)Vector3D.Dot(from, X));
         H.BoxAxisY = new Vector4((Vector3)Y, (float)Vector3D.Dot(from, Y));
         H.BoxAxisZ = new Vector4((Vector3)Z, (float)Vector3D.Dot(from, Z));
+        from = camera - foamCorner;
+        H.FoamAxisU = new Vector4((Vector3)(foamU / FoamTexel), (float)(Vector3D.Dot(from, foamU) / FoamTexel));
+        H.FoamAxisV = new Vector4((Vector3)(foamV / FoamTexel), (float)(Vector3D.Dot(from, foamV) / FoamTexel));
     }
 
     private Vector3 InBox(Vector3D v) => new Vector3((float)Vector3D.Dot(v, X), (float)Vector3D.Dot(v, Y), (float)Vector3D.Dot(v, Z));

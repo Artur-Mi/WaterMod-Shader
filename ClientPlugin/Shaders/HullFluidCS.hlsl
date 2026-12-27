@@ -1692,6 +1692,67 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+#if defined(K_FOAMSPLAT) || defined(K_FOAM)
+// Step 6: the foam map in world axes, as the prototype draws it (Look.hlsl, K_FOAMSPLAT with GAME, and K_FOAM).
+static const float FoamGain = 0.32 * 0.95 * 4 * Dx * Dx, FoamFade = 7;      // finer cells: more particles, each with less; s
+#endif
+
+#if defined(K_FOAMSPLAT)
+StructuredBuffer<Diffuse> Parts : register(t0);
+RWStructuredBuffer<int> FoamSum : register(u0);     // 2 per texel: foam, bubbles
+
+uint FoamHash(uint x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= NumDiffuse) return;
+    Diffuse d = Parts[id.x];
+    if (d.PosLife.w <= 0) return;
+    // Spray counts as foam: it is thrown up where the water breaks, and the water under it is white
+    bool foam = d.VelKind.w < 1.5;
+    float3 m = float3(d.PosLife.xz * Dx, 1);
+    float2 t = float2(dot(FoamBoxU.xyz, m), dot(FoamBoxV.xyz, m)) - 0.5;
+    float depth = BoxSize.w - d.PosLife.y * Dx;
+    float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
+    float r = foam ? 1.0 + 1.1 * ((FoamHash(id.x * 7 + 3) & 0xffffff) / 16777216.0) : 2.2 + 1.5 * saturate(depth);
+    // A texel is larger than a fleck of foam: share its area (r in eighths of a metre) between the four around it
+    int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256;
+    if (any(b < 0) || any(b >= FOAM_N - 1)) return;
+    int at = 2 * (b.x + FOAM_N * b.y) + (foam ? 0 : 1);
+    InterlockedAdd(FoamSum[at], (int)(a * (1 - f.x) * (1 - f.y)));
+    InterlockedAdd(FoamSum[at + 2], (int)(a * f.x * (1 - f.y)));
+    InterlockedAdd(FoamSum[at + 2 * FOAM_N], (int)(a * (1 - f.x) * f.y));
+    InterlockedAdd(FoamSum[at + 2 * FOAM_N + 2], (int)(a * f.x * f.y));
+}
+#endif
+
+#if defined(K_FOAM)
+StructuredBuffer<int> FoamSum : register(t0);
+Texture2D<float2> Old : register(t1);
+RWTexture2D<float2> New : register(u0);
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= FOAM_N)) return;
+    int2 o = c + int2(FoamBoxU.w, FoamBoxV.w); float2 old = 0;
+    if (all(o >= 0) && all(o < FOAM_N)) old = Old[o];
+    // Back to box metres: the two axes stand at right angles
+    float2 t = c + 0.5 - float2(FoamBoxU.z, FoamBoxV.z);
+    float2 b = (FoamBoxU.xy * t.x + FoamBoxV.xy * t.y) * (FOAM_TEXEL * FOAM_TEXEL), size = N.xz * Dx;
+    float inside = saturate(min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)) / 1.5);
+    int i = 2 * (c.x + FOAM_N * c.y);
+    float2 now = float2(FoamSum[i], FoamSum[i + 1]) / 256.0;
+    now = 1 - exp(-now * float2(FoamGain, 0.10));
+    // Inside, the particles carry the foam: follow them within a few frames. Behind, it stays where it was left (coming
+    // up at once: a boat at 10 m/s is a metre further after 0.1 s; going slowly, so that it does not flicker)
+    float2 follow = 1 - exp(-FoamParams.w * (now > old ? 60 : 5));
+    float2 kept = old * exp(-FoamParams.w / float2(FoamFade, FoamFade * 0.5));
+    New[c] = lerp(kept, lerp(old, now, follow), inside);
+}
+#endif
+
 #if defined(K_TEST)
 // P1: a timed test dispatch that writes i * 2 + 1.
 RWStructuredBuffer<int> Out : register(u0);

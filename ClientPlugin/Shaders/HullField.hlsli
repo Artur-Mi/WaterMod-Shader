@@ -29,7 +29,14 @@ cbuffer HullField : register(HULL_REG)
     float4 BoxAxisY;
     float4 BoxAxisZ;
     float4 PatchParams; // the height patch (step 5): x: from the last step but one (0) to the last (1); y: strength, 0: none
+    float4 FoamBoxU;    // the foam map (step 6), for its kernels: box metres to texels, x * x + y * z + z; w: texels it moved on by
+    float4 FoamBoxV;
+    float4 FoamAxisU;   // for the sea: world metres from the camera to texels
+    float4 FoamAxisV;
+    float4 FoamParams;  // x: what is left of the map's foam since it was written, 0: none; yz: the map's corner (m), so that patterns stay put; w: time since the last map (s)
 };
+#define FOAM_N 512      // texels each way
+#define FOAM_TEXEL 0.25 // m
 
 // Per column of the box: the swell's height over the box's calm level (m), its slope along x and z, how fast it rises (m/s).
 StructuredBuffer<float4> SwellMap : register(t8);
