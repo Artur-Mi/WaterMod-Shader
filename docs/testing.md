@@ -41,8 +41,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `waterline` looks along the sea with the eyes at its level while the waves pass: no black pixels. Played
   2026-12-27: failed, fixed, passes. Since 2026-12-28 it also takes eight pictures from 4 to 13 cm under the surface: no dark strip at
   eye level (`just_under`, at least 0.8; pictures of the fault give 0.52 and 0.6). Played the same day: passes. The first six pictures are from
-  over or under the water, as the sea stands at that moment. Six more from 5 cm over it look for a light line at eye level (`just_over`, at most 20 pixels;
-  24 to 131 on pictures of the fault, 10 on others); that part is not played yet.
+  over or under the water, as the sea stands at that moment. Six more from 5 cm over it look for a white line at eye level (`just_over`, at most 40 pixels;
+  56 and 119 on pictures of the fault, up to 32 on others: glints and edges of clouds). Played the same day: passes.
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
   `Underwater`: nothing marked inside, the window marked only below the line, everything marked once the door is open.
   Played 2026-12-27: dry inside, see the milestone's log for the one check that had to be corrected.

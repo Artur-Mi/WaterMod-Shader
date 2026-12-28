@@ -465,8 +465,9 @@ def _eye_level(picture):
 
 
 def _level_line(picture):
-    """The longest light line in the middle rows, where the eye looks level (pixels): brighter than two rows over and under it. 24 to 131
-    where the foam of a far shore was drawn on the wave before the eye (2026-12-28), at most 10 without."""
+    """The longest white line in the middle rows, where the eye looks level (pixels): brighter by 50 of 255 than two rows over and under it. 56 and
+    119 where the foam of a far shore was drawn on the wave before the eye (2026-12-28), at most 32 without, in 76 pictures: glints and the
+    edges of clouds on the horizon, which are there with all foam off too."""
     import io
     from PIL import Image
     image = Image.open(io.BytesIO(picture)).convert("L")
@@ -476,7 +477,7 @@ def _level_line(picture):
     for y in (2, 3, 4):
         run = 0
         for x in range(width):
-            run = run + 1 if rows[y][x] - max(rows[y - 2][x], rows[y + 2][x]) > 12 else 0
+            run = run + 1 if rows[y][x] - max(rows[y - 2][x], rows[y + 2][x]) > 50 else 0
             longest = max(longest, run)
     return longest
 
@@ -491,7 +492,7 @@ def _just_over(mcp, scene, folder):
         if height > 0:
             seen.append([round(height, 2), _level_line(picture)])
     faults = [] if len(seen) > 2 else [f"the eye was over the surface in only {len(seen)} of 6 pictures: this proves nothing"]
-    if seen and max(x[1] for x in seen) > 20:
+    if seen and max(x[1] for x in seen) > 40:
         faults.append(f"a light line at eye level over the surface ({max(x[1] for x in seen)} pixels)")
     return faults, {"just_over": seen}
 

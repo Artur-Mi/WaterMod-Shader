@@ -28,12 +28,10 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
   the water below it (0.69 of it); since 2026-12-28 it is as bright, only bluer; in the open air it never was darker ([sea-surface.md](milestones/sea-surface.md#still-open)).
 - **The eye just under the surface:** the dark strip at eye level and the straight edge above it (seen in the game on 2026-12-28) are fixed and
   did not show again in the scene `waterline` the same day ([sea-surface.md](milestones/sea-surface.md#the-eye-at-the-surface-2026-12-28)).
-- **A white line at eye level,** one pixel high and up to 200 long, now and then, with the eye a few centimetres over the water: fixed offline on 2026-12-28 and **not yet
-  played** ([sea-surface.md](milestones/sea-surface.md#the-white-line-at-eye-level-2026-12-28)).
-- **The window of a dry room costs more than the sea in it:** 106 fps with the plugin off, 73 with it on, 4.2 ms. Of that the sea's own drawing took 1.3 and the pass for the
-  water around the eye 2.0 (an earlier note here left that one out). The second is less than half as dear since 2026-12-28, offline, **not yet played**
-  ([sea-surface.md](milestones/sea-surface.md#a-cheaper-window-2026-12-28)). The rest, 0.7 ms, is not explained. A suspect: `ShadowCascadeSkipPatch` has the game draw sun shadow maps
-  that it would leave out in a small room; only the game can show what they cost.
+- **A white line at eye level,** one pixel high and up to 200 long, now and then, with the eye a few centimetres over the water: fixed and played on 2026-12-28, not seen again
+  in 50 pictures ([sea-surface.md](milestones/sea-surface.md#the-white-line-at-eye-level-2026-12-28)).
+- **The sun's shadow maps cost more than they should:** `ShadowCascadeSkipPatch` has the game draw all of them while the sea is drawn, for the shadows on it. In the game that took
+  about 6 fps on the open sea and 8 under water, nothing in a dry room (2026-12-28). Not looked into yet: some of them may not be needed, above all under water.
 - **Clouds are not mirrored:** the game keeps them out of its sky maps.
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full

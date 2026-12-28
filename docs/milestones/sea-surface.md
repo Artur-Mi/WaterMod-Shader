@@ -356,7 +356,7 @@ out of the window of a dry room.
 
 #### The white line at eye level (2026-12-28)
 
-Built and measured offline, **not played**. `python3 tools/fluid.py surface --waterline 1 --view 3` shows it with the shaders before, `--waterline 3` shows a swimmer near beaches.
+Built, measured offline and [played](#played-the-window-and-the-white-line-2026-12-28). `python3 tools/fluid.py surface --waterline 1 --view 3` shows it with the shaders before, `--waterline 3` shows a swimmer near beaches.
 
 - **What it was: shore foam in the wrong place.** Foam goes by how deep the water is at the point behind a pixel. Looking level through a wave before the eye, that point can be
   the land of an island a kilometre on, or the hull of a ship, as low as the eye: its foam was drawn on that wave, in the one row that looks level. Near a beach it was a broader band with a straight upper edge.
@@ -368,7 +368,7 @@ Built and measured offline, **not played**. `python3 tools/fluid.py surface --wa
 
 #### A cheaper window (2026-12-28)
 
-Built and measured offline, **not played**. `python3 tools/fluid.py surface --waterline 2` draws eight views out of a dry room, and says what the water around the eye costs by itself.
+Built, measured offline and [played](#played-the-window-and-the-white-line-2026-12-28). `python3 tools/fluid.py surface --waterline 2` draws eight views out of a dry room, and says what the water around the eye costs by itself.
 
 - **What cost so much** was the pass for the water around the eye: 2.0 ms at the window, 0.86 under water in the open. Most of the screen is the room's own wall there, and each of its pixels
   went the whole way through the water's code, only to come out a little darker for the depth.
@@ -377,6 +377,23 @@ Built and measured offline, **not played**. `python3 tools/fluid.py surface --wa
 - The code of the dark line at the waterline (the meniscus of M6, dropped on 2026-12-27) is gone too.
 - **Cost of that pass,** eight views together: at the window 16.7 → 7.9 ms, under water 8.0 → 5.0, at the surface as before. The whole sea at the window: 22.0 → 13.1.
 - **The look:** no pixel is off by more than 6 of 255 at the window, 3 under water; the seven ordinary views are the same.
+
+#### Played: the window and the white line (2026-12-28)
+
+Scenes `dryroom`, `waterline` and `below`, all pass, no error in the log. GTX 1050 Ti, 1440 × 900, preset High with the mirror on Low.
+
+| fps | with the plugin | off | the plugin's share, before → now |
+|---|---|---|---|
+| The window of the dry room | 86.4 (73.4 before) | 104.5 (106.2) | 4.2 → 2.0 ms |
+| Under water, 6 m down | 111.2 (91.9) | 140.1 (124.6) | 2.9 → 1.9 ms |
+| Open sea, 6 m up | 80.8 (84.1) | 94.9 (94.6) | 1.3 → 1.9 ms |
+
+- **From one run to the next the whole game is up to a tenth faster or slower,** without the plugin too: the open sea, measured again some minutes later, had 75.5 and 87.1. So part of the gain under water
+  is the run's. The open sea did not get dearer: offline the shaders of the run before take 3.63 ms there, these 3.55.
+- The pass for the water around the eye, by the log: at the window 2.0 → 0.9 ms, under water 0.86 → 0.41.
+- **The shadow maps** that `ShadowCascadeSkipPatch` keeps the game drawing: without them no more fps at the window (85.9), but 86.8 on the open sea (80.8 with them) and 127.6 under water (119.7).
+- **No white line** in 38 pictures from 4 to 5 cm over the open sea and 12 of a swimmer by a beach. `waterline` first failed on two things that are none: the edge of a cloud on the horizon, and a
+  glint 48 pixels long. Such lines are there with all foam off too, and stand out from the sea by no more than two thirds of what the foam did. The scene now counts only what is as bright as the foam was.
 
 ## Still open
 
