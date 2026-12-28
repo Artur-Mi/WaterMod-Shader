@@ -25,6 +25,7 @@ class Scene:
     bow_wave: bool = False             # M8 step 5: a boat under way pushes the drawn sea, one at rest does not
     no_black: bool = False             # no black pixels in several pictures while the waves pass (only where nothing else is black)
     sea_waves: bool = False            # the FFT waves are drawn; also a picture and the cost with the simple ones
+    open_boat: bool = False            # M8 step 4: an open boat at rest and under way: no sea inside it
     dry_room: bool = False             # M8 step 4: a watertight room with a window across the waterline, seen from inside and outside
     groups: tuple = field(default=())
 
@@ -44,5 +45,6 @@ SCENES = [
     Scene("hullshape", "the simulated hull on the real boat, turning and rolling (M8 step 3)", (-18, 45, 20), (0, 0, 20), boat=True, settings="DebugView=HullWater", hull_view=True, groups=("hull",)),
     Scene("bowwave", "a boat under way pushes the sea (M8 step 5)", (-16, 7, 17), (4, 0, 0), boat=True, settings="HullWater=true", bow_wave=True, groups=("hull", "ships")),
     Scene("dryroom", "a watertight room half under water: its window, its door (M8 step 4)", (-2.5, 0.3, 0), (6, 0.3, 0), dry_room=True, groups=("hull", "underwater")),
+    Scene("openboat", "an open boat: the sea stays outside its rail (M8 step 4)", (-11, 7, 11), (0, 0, 0), open_boat=True, groups=("hull", "ships")),
 ]
 GROUPS = sorted({g for s in SCENES for g in s.groups})

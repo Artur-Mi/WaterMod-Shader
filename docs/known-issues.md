@@ -7,8 +7,9 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 
 (Section 11 of the old PLAN.md.)
 
-- The sea surface shows inside boat hulls below the waterline (the mod has the same issue). Watertight rooms are
-  dry since [M8 step 4](milestones/m8-hull-water.md#progress-log) (tested in the game with one room); open boats stay as they are.
+- Airtight rooms and the inside of open boats are dry since [M8 step 4](milestones/m8-hull-water.md#progress-log) (tested in the
+  game with one room and two open boats). The sea still shows inside a hull with a gap wider than a quarter of a block under the
+  waterline, and in one made of several grids (a rotor, a piston or a connector between them): each grid is looked at alone.
 - Particles under the sea are hidden when seen from above, because the sea now has depth. Physically right; tunable
   later.
 - Ship, station and character lights light the sea since M7, with the limits in

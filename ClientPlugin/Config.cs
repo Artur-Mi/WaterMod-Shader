@@ -215,7 +215,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref useModUnderwaterFog, value);
     }
 
-    [Checkbox(description: "No water inside watertight rooms of ships and bases: windows below the waterline look out into the sea from a dry room")]
+    [Checkbox(description: "No water inside airtight rooms, nor inside open boats until their rail goes under")]
     public bool DryRooms
     {
         get => dryRooms;

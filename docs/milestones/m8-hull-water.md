@@ -180,6 +180,15 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   for walls, windows, shut doors and half-built blocks (fact 9), on another thread, one grid at a time. A door changes
   nothing that could be counted, so each grid is read again every 0.5 s; only a changed volume goes to the GPU. Cells are
   half a block: the border between dry and wet lies in the middle of a closed wall, and at the glass of a window.
+- **D14b. An open boat is dry too** (the user, 2026-12-27: "can't you make the water respect the hull?"). The sea is poured over the
+  grid as it lies, tilt included: water comes to a cell at the height of the lowest edge on its way there. The cell is dry when
+  that edge stands over the sea and over the cell, or when there is no way at all (a room). So a boat is dry until its rail is
+  0.3 m under, and one with a hole is not. The airtight rules do not do for this: no rail, half panel or slope is airtight. So
+  walls are also the blocks' real shapes, in cells of a quarter of a block: armour by the corners of its shape, all else by its model's
+  triangles, doors by the airtight rule alone. Hollows inside a single machine are not rooms.
+- **D14c. Solid water stays low, only spray and foam fly** (the user, 2026-12-27). A thin sheet thrown up at the bow became a hill
+  of sea in the height patch, over the rail and onto the deck. The patch now nears at most one cell of the simulation (0.5 m for
+  boats, 1 m for long ships) over the sea and two under it (`Low` in `HullPatchKernels.hlsli`). The simulation itself is as before.
 - **D15. Every way through the water leaves the dry part out.** The surface pass drops a pixel whose point is in a dry
   cell. The underwater pass finds where the view leaves the room and starts the water there, so a window is wet from the
   glass on. The thickness behind the surface, the glare of lights and their beams leave the dry part out too.
@@ -242,7 +251,7 @@ Files:
 | Setting | Control | Default | Low / Medium / High / Ultra | Description in the dialog |
 |---|---|---|---|---|
 | `HullWaterProbe` (step 1, removed in step 8) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
-| `DryRooms` (step 4) | checkbox | on | on on all | "No water inside watertight rooms of ships and bases." |
+| `DryRooms` (step 4) | checkbox | on | on on all | "No water inside airtight rooms and open boats." |
 | `Flooding` (step 7b) | checkbox | on | on on all; simulated only with `HullWater`, else the level | "Rooms fill with water when their hull breaks, instead of at once. Only what you see: the ship's weight is up to the Water Mod." |
 | `HullWater` (step 5) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
 
@@ -333,7 +342,7 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
 - One breach at a time is simulated, and none on small ships; other rooms fill as a flat level. While the camera is inside a
   ship with a breach, no ship has a bow wave.
 - Flooding does not change how the ship floats, and is not the same second for second for all players.
-- An open boat is not airtight: the sea still shows inside its hull below the waterline, as before.
+- An open boat with a gap wider than a quarter of a block under the waterline, or made of several grids, has the sea inside.
 - The mod's own effects (its bubbles, its fog when `UseModUnderwaterFog` is on) are not cut out of dry rooms.
 
 ## Progress log
@@ -531,3 +540,13 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
     under water.
   - 43.2 fps with the ship's water, 52.0 without. The sea itself takes 7.5 ms, 7.4 in the run before. The foam at the bow comes
     and goes between pictures of the same view; probably the swell, which lifts and drops the sea at a boat held at one height.
+- 2026-12-27, **open boats are dry, solid water stays low** (D14b, D14c; asked for by the user with a screenshot of a boat of theirs).
+  Checked by `tools/fluid.py field`: open boats level, down by the head, holed, sunk and keel up. Played in the game: `openboat`
+  passes (dry at rest and at 8.65 m/s, wet once the rail is under), the user's boat (836 small blocks) has no sea on its deck with the
+  sea as high as the deck, `bowwave` passes. Cost under way, with the ship's water on: 37.1 fps with dry holds, 39.9 without
+  (test boat), 28.1 and 30.8 (the user's boat). `bowwave`: 39.1 fps with the ship's water, 50.4 without.
+  - `dryroom` found that an open door no longer let the sea in: its frame closed the doorway in the finer cells. Doors go by the
+    airtight rule alone now; played again, passes.
+  - `dryroom` still fails on the dark strip along the waterline in the window (0.68, 0.75 asked). With the glass taken out it is
+    gone (0.97), so it comes from the glass. Open.
+  - Seen in the pictures: under way there is little foam at the bow, and the spray looks like smoke. Next.

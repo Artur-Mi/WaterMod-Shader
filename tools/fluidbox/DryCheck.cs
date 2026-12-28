@@ -24,6 +24,7 @@ namespace FluidBox
         public static void Run(Gpu gpu, Action<string, double, double, string> say)
         {
             Submarine(say);
+            OpenBoat(say);
             double wrong = 0, along = 0, first = 0, onGpu = 0, points = 0;
             int rooms = 0;
             var test = gpu.Compile("DryTest.hlsl", "DRY_TEST");
@@ -41,7 +42,7 @@ namespace FluidBox
                     else if (r < 0.6) pane[p] = Base6Directions.GetIntVector(rnd.Next(6));
                 }
                 bool Tight(Vector3I p, Vector3I q) => steel.Contains(p) || steel.Contains(q) || pane.TryGetValue(p, out var d) && p + d == q || pane.TryGetValue(q, out d) && q + d == p;
-                var volume = DryVolume.Build(min, min + n - 1, 2.5f, steel.Contains, Tight);
+                var volume = DryVolume.Build(DryShape.Read(min, min + n - 1, 2.5f, steel.Contains, Tight));
 
                 // The sea, one careful step at a time until nothing changes
                 var sea = new HashSet<Vector3I> { min - 1 };
@@ -148,17 +149,67 @@ namespace FluidBox
                 bool Steel(Vector3I p) => p != window && p.X >= 0 && p.Y >= 0 && p.Z >= 0 && p.X < 5 && p.Y < 5 && p.Z < 5 && (p.X % 4 == 0 || p.Y % 4 == 0 || p.Z % 4 == 0);
                 var glass = outer ? new Vector3I(5, 2, 2) : new Vector3I(3, 2, 2);
                 bool Tight(Vector3I p, Vector3I q) => Steel(p) || Steel(q) || p == window && q == glass || q == window && p == glass;
-                var v = DryVolume.Build(Vector3I.Zero, new Vector3I(4), 2.5f, Steel, Tight);
+                var v = DryVolume.Build(DryShape.Read(Vector3I.Zero, new Vector3I(4), 2.5f, Steel, Tight));
                 v.Along(new Vector3(5, 5, 5), Vector3.Right, 0, 100, out float lead);
                 worst = Math.Max(worst, Math.Abs(lead - (outer ? 6.25 : 3.75)));
-                // Through steel the border is in the middle of the wall
+                // Through steel the border is a cell deep in the wall
                 v.Along(new Vector3(5, 5, 5), Vector3.Up, 0, 100, out lead);
-                worst = Math.Max(worst, Math.Abs(lead - 5));
+                worst = Math.Max(worst, Math.Abs(lead - 4.375));
             }
             // A hole lets the sea in
             bool Holed(Vector3I p) => p != new Vector3I(0, 2, 2) && p.X >= 0 && p.Y >= 0 && p.Z >= 0 && p.X < 5 && p.Y < 5 && p.Z < 5 && (p.X % 4 == 0 || p.Y % 4 == 0 || p.Z % 4 == 0);
-            if (DryVolume.Build(Vector3I.Zero, new Vector3I(4), 2.5f, Holed, (p, q) => Holed(p) || Holed(q)) != null) worst = 99;
+            if (DryVolume.Build(DryShape.Read(Vector3I.Zero, new Vector3I(4), 2.5f, Holed, (p, q) => Holed(p) || Holed(q))) != null) worst = 99;
             say("rooms: the water starts at the glass", worst, 0.01, "m");
+        }
+
+        /// <summary>
+        /// A boat without a lid, 12 x 4 blocks of 0.5 m: a floor of steel, and sides of thin plates that are not airtight, one
+        /// block and a half high. Where the sea stands in it, by hand.
+        /// </summary>
+        static void OpenBoat(Action<string, double, double, string> say)
+        {
+            const float block = 0.5f;
+            var n = new Vector3I(12, 3, 4);
+            bool Floor(Vector3I p) => p.Y == 0 && p.X >= 0 && p.Z >= 0 && p.X < n.X && p.Z < n.Z;
+            DryShape Boat(bool hole, bool box)
+            {
+                ulong Plates(Vector3I p)
+                {
+                    if (hole && p.X == 5 && p.Y == 1 && p.Z == 0 || p.Y < 1 || p.Y > 2 || p.X < 0 || p.Z < 0 || p.X >= n.X || p.Z >= n.Z) return 0;
+                    ulong cells = 0;
+                    Vector3 lo = Vector3.Zero, hi = new Vector3(4, p.Y == 2 ? 1.9f : 4, 4);       // cells
+                    var stamp = new ulong[1];
+                    void Plate(Vector3 a, Vector3 b, Vector3 c, Vector3 d) { DryShape.Stamp(stamp, Vector3I.One, a, b, c); DryShape.Stamp(stamp, Vector3I.One, a, c, d); }
+                    if (p.X == 0) Plate(new Vector3(0.1f, lo.Y, 0), new Vector3(0.1f, hi.Y, 0), new Vector3(0.1f, hi.Y, 4), new Vector3(0.1f, lo.Y, 4));
+                    if (p.X == n.X - 1) Plate(new Vector3(3.9f, lo.Y, 0), new Vector3(3.9f, hi.Y, 0), new Vector3(3.9f, hi.Y, 4), new Vector3(3.9f, lo.Y, 4));
+                    if (p.Z == 0) Plate(new Vector3(0, lo.Y, 0.1f), new Vector3(0, hi.Y, 0.1f), new Vector3(4, hi.Y, 0.1f), new Vector3(4, lo.Y, 0.1f));
+                    if (p.Z == n.Z - 1) Plate(new Vector3(0, lo.Y, 3.9f), new Vector3(0, hi.Y, 3.9f), new Vector3(4, hi.Y, 3.9f), new Vector3(4, lo.Y, 3.9f));
+                    cells |= stamp[0];
+                    // A machine on the floor, hollow
+                    if (box && p.Y == 1 && p.X == 6 && p.Z == 2)
+                        for (int i = 0; i < 64; i++)
+                            if (i % 4 % 3 == 0 || i / 4 % 4 % 3 == 0 || i / 16 % 3 == 0) cells |= 1ul << i;
+                    return cells;
+                }
+                return DryShape.Read(Vector3I.Zero, n - 1, block, Floor, (p, q) => Floor(p) || Floor(q), Plates, p => Floor(p) || Plates(p) != 0 ? 1 + p.X + 100 * p.Y + 10000 * p.Z : 0);
+            }
+            // The floor's top is at 0.25 m, the rail at 1 m
+            Vector3 hold = new Vector3(2.75f, 0.4f, 0.75f), beside = new Vector3(2.75f, 0.4f, -0.4f), under = new Vector3(2.75f, -0.4f, 0.75f);
+            int wrong = 0;
+            void Want(bool right) { if (!right) wrong++; }
+            var v = DryVolume.Build(Boat(false, true), Vector3.Up, 0.6f);
+            Want(v != null && v.IsDry(hold) && v.IsDry(new Vector3(2.75f, 0.9f, 0.75f)) && !v.IsDry(new Vector3(2.75f, 1.2f, 0.75f)) && !v.IsDry(beside) && !v.IsDry(under));
+            Want(v != null && !v.IsDry(new Vector3(3, 0.5f, 1)));                        // inside the machine
+            Want(DryVolume.Build(Boat(false, false), Vector3.Up, 1.1f) == null);          // its rail is under
+            Want(DryVolume.Build(Boat(true, false), Vector3.Up, 0.6f) == null);           // a hole under the sea
+            Want(DryVolume.Build(Boat(false, false)) == null);                            // no airtight room
+            Want(DryVolume.Build(Boat(false, false), Vector3.Down, 0.6f) == null);        // keel up
+            // Down by the head by 6 degrees: the bow's rail at 0.42 m, the stern's at 1.0; the same sea floods it, a lower one does not
+            var tilt = Vector3.Normalize(new Vector3(-0.105f, 1, 0));
+            Want(DryVolume.Build(Boat(false, false), tilt, 0.6f) == null);
+            v = DryVolume.Build(Boat(false, false), tilt, 0.2f);
+            Want(v != null && v.IsDry(new Vector3(5, 0.35f, 0.75f)) && !v.IsDry(new Vector3(0.5f, 0.9f, 0.75f)));
+            say("rooms: an open boat, level, down by the head, holed, sunk, keel up", wrong, 0, "wrong");
         }
 
         static IEnumerable<Vector3I> Cells(Vector3I min, Vector3I n)

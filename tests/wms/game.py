@@ -1,5 +1,6 @@
 """Plays one scene in the test world: sets camera, sun and settings, waits for the plugin to draw, measures and takes pictures."""
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -59,6 +60,45 @@ Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown
 
 AIM = """
 Look($place$, $eye$, $target$); yield return null; yield return null; yield return null;
+"""
+
+# An open boat of small blocks, 12 x 4.5 m: a floor, sides three blocks high and a rail of half blocks. Or the first grid of a file (WMS_BOAT)
+OPEN_BOAT = """
+MyObjectBuilder_CubeGrid grid = null; var file = $file$;       // its text: a script may not open files
+if (file != "") { grid = MyAPIGateway.Utilities.SerializeFromXML<MyObjectBuilder_CubeGrid>(file); MyEntities.RemapObjectBuilder(grid); }
+else
+{
+    grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(typeof(MyObjectBuilder_CubeGrid)); grid.GridSizeEnum = MyCubeSize.Small;
+    for (int x = 0; x < 24; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 9; z++)
+        if (y == 0 || x == 0 || x == 23 || z == 0 || z == 8) grid.CubeBlocks.Add(Block("CubeBlock", y == 4 ? "HalfArmorBlock" : "SmallBlockArmorBlock", x, y, z));
+}
+grid.IsStatic = true; grid.DisplayName = "WaterShader boat"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene; grid.LinearVelocity = grid.AngularVelocity = new SerializableVector3();
+double size = grid.GridSizeEnum == MyCubeSize.Small ? 0.5 : 2.5; var lo = new Vector3D(1e9); var hi = -lo;
+foreach (var b in grid.CubeBlocks) { var p = new Vector3D(b.Min.X, b.Min.Y, b.Min.Z) * size; lo = Vector3D.Min(lo, p); hi = Vector3D.Max(hi, p); }
+var middle = (lo + hi) / 2; middle.Y = $sea$; AppDomain.CurrentDomain.SetData("wms-middle", middle);
+var place = Place($place$); grid.PositionAndOrientation = new MyPositionAndOrientation(At($place$, -middle), place.Forward, place.Up);
+if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the boat");
+for (int i = 0; i < 240; i++) yield return null;
+"""
+
+SINK = """
+var middle = (Vector3D)AppDomain.CurrentDomain.GetData("wms-middle"); middle.Y = $sea$; AppDomain.CurrentDomain.SetData("wms-middle", middle);
+var at = Boat.WorldMatrix; at.Translation = At($place$, -middle); Boat.PositionComp.SetWorldMatrix(at); for (int i = 0; i < 240; i++) yield return null;
+"""
+
+SAIL = """
+var driver = new Driver { Grid = Boat, Place = Place($place$), Middle = (Vector3D)AppDomain.CurrentDomain.GetData("wms-middle"), Speed = $speed$, Radius = 150, Wild = 0.4, Eye = $eye$, Target = $target$ };
+MySession.Static.RegisterComponent(driver, MyUpdateOrder.BeforeSimulation, 0); AppDomain.CurrentDomain.SetData("wms-driver", driver); yield return null;
+"""
+
+HOLD = """
+var middle = (Vector3D)AppDomain.CurrentDomain.GetData("wms-middle"); string text = "volume=none|cells=0|hold=False|cell=0";
+foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
+{
+    var v = Get(g, "Volume"); int n = 0; foreach (var b in (byte[])Get(v, "Data")) if (b >= 128) n++;
+    text = "volume=" + Get(v, "Size") + "|cells=" + n + "|hold=" + Call(v, "IsDry", (Vector3)middle) + "|cell=" + Get(v, "Cell");
+}
+Console.Write(text + "|dry_failed=" + ((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed")));
 """
 
 # M8 step 4: 5 x 5 x 5 blocks of steel, hollow, its middle on the calm sea; ahead (+x) a window of 3 x 3 blocks, a door at -z. No air vent
@@ -384,6 +424,63 @@ def _waterline(mcp, folder):
     return faults, {"black": shares, "strip": strips}
 
 
+def _open_boat(mcp, scene, folder):
+    """(faults, numbers): the sea stays out of an open boat, at rest and under way, and comes in when its rail is under.
+    WMS_BOAT: a grid's file to look at instead, WMS_SEA: heights of the sea in that grid (m); then only pictures and numbers."""
+    file, faults, now = os.environ.get("WMS_BOAT", ""), [], {}
+    file = file and Path(file).read_text(encoding="utf-8")
+    heights = [float(x) for x in os.environ.get("WMS_SEA", "1.25").split(",")] if file else [1.25]
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(HOLD, timeout=30).split("|"))
+    mcp.run(OPEN_BOAT, timeout=90, place=scene.place, file=file, sea=heights[0])
+    mcp.run(WAIT, timeout=90, ticks=600)                     # its shaders, and the hull is read
+
+    def shot(name, eye, target):
+        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=30)
+        (folder / f"{name}.jpg").write_bytes(mcp.picture())
+
+    for n, sea in enumerate(heights):
+        tag = f"_{n}" if n else ""
+        if n:
+            mcp.run(SINK, timeout=60, place=scene.place, sea=sea)
+        now.update({k + tag: v for k, v in read().items()})
+        for on in ("true", "false"):
+            mcp.run(SET, timeout=20, pairs="DryRooms=" + on)
+            off = "" if on == "true" else "_off"
+            shot("rest" + tag + off, scene.eye, scene.target)
+            shot("into" + tag + off, (0.5, 11, 5), (0, 0, 0))
+        mcp.run(SET, timeout=20, pairs="DryRooms=true")
+    if now["dry_failed"] == "True":
+        faults.append("dry rooms switched themselves off")
+    if not file:
+        if now["hold"] != "True": faults.append("the sea stands in an open boat whose rail is above it")
+        mcp.run(SINK, timeout=60, place=scene.place, sea=4)
+        now["hold_sunk"] = read()["hold"]
+        if now["hold_sunk"] != "False": faults.append("its rail is under the sea, and it is still dry inside")
+        mcp.run(SINK, timeout=60, place=scene.place, sea=heights[0])
+    else:
+        mcp.run(SINK, timeout=60, place=scene.place, sea=heights[0])
+    mcp.run(SET, timeout=20, pairs="HullWater=true")
+    speed = float(os.environ.get("WMS_SPEED", "8.65")) if file else 8.65
+    ahead = 1 if speed > 0 else -1
+    mcp.run(SAIL, timeout=20, place=scene.place, eye=scene.eye, target=scene.target, speed=speed)
+    mcp.run(WAIT, timeout=90, ticks=900)
+    for name, eye, target in (("bow", (17 * ahead, 5, 10), (4 * ahead, 0.5, 0)), ("side", (0, 4, 17), (0, 0.5, 0)), ("stern", (-19 * ahead, 7, 7), (0, 0, 0)), ("deck", (6 * ahead, 9, 7), (0, 0.5, 0))):
+        mcp.run(ALONG, timeout=30, eye=eye, target=target)
+        (folder / f"sail_{name}.jpg").write_bytes(mcp.picture())
+    now["hold_sailing"] = read()["hold"]
+    if not file and now["hold_sailing"] != "True": faults.append("under way the sea stands in the open boat")
+    mcp.run(FPS, fps=1000)
+    try:
+        for on in ("true", "false"):
+            mcp.run(SET, timeout=20, pairs="DryRooms=" + on)
+            mcp.run(WAIT, timeout=90, ticks=700)
+            now["fps_dry" if on == "true" else "fps_plain"] = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))["fps"]
+    finally:
+        mcp.run(FPS, fps=60)
+    return faults, now
+
+
 def _dry_room(mcp, scene, folder):
     """(faults, numbers): no water in the room, the waterline on its window, the sea back when the door opens."""
     faults = []
@@ -529,6 +626,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.dry_room:
             wrong, numbers = _dry_room(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.open_boat:
+            wrong, numbers = _open_boat(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.hull_view:

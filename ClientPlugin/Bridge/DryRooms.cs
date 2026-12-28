@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using ClientPlugin.Render;
 using Sandbox.Definitions;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Cube;
@@ -14,11 +15,12 @@ using DoorStatus = Sandbox.ModAPI.Ingame.DoorStatus;
 namespace ClientPlugin.Bridge;
 
 /// <summary>
-/// M8 step 4, game thread: finds the watertight rooms near the camera that reach below the sea (D14).
+/// M8 step 4, game thread: finds the rooms and open holds near the camera that keep the sea out (D14).
 ///
 /// The game's own rooms (IsRoomAtPositionAirtight) are not enough: it works them out only for grids with an air vent, and
 /// not at all on a client of somebody else's server. So the plugin floods each grid from outside itself, with the game's
-/// rule for what lets air through (MyGridGasSystem.IsAirtightBlock: walls, windows, shut doors, half-built blocks). The
+/// rule for what lets air through (MyGridGasSystem.IsAirtightBlock: walls, windows, shut doors, half-built blocks) and with
+/// the blocks' real shapes: the rails of an open boat are half panels and slopes, which are never airtight to the game. The
 /// flooding runs on another thread, one grid at a time, as the game does its own.
 ///
 /// Read again all the time, because a door changes nothing that could be counted. Fails alone: an error switches it off
@@ -32,7 +34,7 @@ public static class DryRooms
 
     private static readonly DryGrid[] none = new DryGrid[0];
     private static volatile DryGrid[] current = none;
-    /// <summary>The nearest grids with dry rooms, as of this tick. Never changed after it is published.</summary>
+    /// <summary>The nearest grids with dry rooms or holds, as of this tick. Never changed after it is published.</summary>
     public static DryGrid[] Current => current;
 
     private sealed class Entry
@@ -43,13 +45,22 @@ public static class DryRooms
         public DryVolume Volume;
         public uint RenderId = uint.MaxValue;
         public bool Kept;
+        // What the volume was worked out from
+        public DryShape Shape;
+        public bool Afloat;
+        public Vector3 Up;
+        public float Level;
+        public double Above = double.NaN;       // m, the grid's middle over the sea, evened out
     }
 
     private sealed class Job
     {
         public Entry For;
         public Vector3I Min, Max;
+        public DryShape Shape;
         public DryVolume Volume;
+        public Vector3 Up;
+        public float Level;
         public Exception Error;
         public double Milliseconds;
         public volatile bool Done;
@@ -100,7 +111,7 @@ public static class DryRooms
         {
             Drop();
             failed = true;
-            Log.Error(e, "Looking for watertight rooms failed; the sea shows inside them for this session");
+            Log.Error(e, "Looking for dry rooms and holds failed; the sea shows inside them for this session");
         }
     }
 
@@ -161,6 +172,7 @@ public static class DryRooms
             else
             {
                 errors = 0;
+                done.For.Shape = done.Shape;
                 if ((done.Volume == null) != (done.For.Volume == null))
                     Log.Info(done.Volume == null ? $"Dry rooms: '{done.For.Grid.DisplayName}' has none any more"
                         : $"Dry rooms: '{done.For.Grid.DisplayName}', {done.Volume.Size.X} x {done.Volume.Size.Y} x {done.Volume.Size.Z} cells of {done.Volume.Cell} m, read in {done.Milliseconds:F1} ms");
@@ -179,15 +191,64 @@ public static class DryRooms
         if (next == null)
             return;
         next.ReadAt = tick;
-        var mine = job = new Job { For = next, Min = next.Grid.Min, Max = next.Grid.Max };
+        bool moved = Afloat(next);
+        var mine = job = new Job { For = next, Min = next.Grid.Min, Max = next.Grid.Max, Up = next.Up, Level = next.Level };
+        var known = next.Volume;
+        var shape = next.Shape;
         ThreadPool.QueueUserWorkItem(_ =>
         {
             var watch = Stopwatch.StartNew();
-            try { mine.Volume = Flood(mine.For.Grid, mine.Min, mine.Max); }
+            try
+            {
+                lock (stamps)           // a job may still run when the session it was for has ended
+                    mine.Shape = ReadShape(mine.For.Grid, mine.Min, mine.Max);
+                bool same = !moved && mine.Shape != null && mine.Shape.Same(shape);
+                mine.Volume = same ? known : DryVolume.Build(mine.Shape, mine.Up, mine.Level);
+            }
             catch (Exception e) { mine.Error = e; }
             mine.Milliseconds = watch.Elapsed.TotalMilliseconds;
             mine.Done = true;
         });
+    }
+
+    // ---- how the grid lies in the sea
+
+    private const float Margin = 0.3f;          // m: a rail must be this far under before the hold floods, not at every wave
+    private const double Evened = 0.35;         // share of a new height per reading: a boat bobs
+
+    /// <summary>The sea's up and height in the grid's frame, kept while they change little. True: they are new.</summary>
+    private static bool Afloat(Entry entry)
+    {
+        var grid = entry.Grid;
+        Vector3D centre = grid.PositionComp.WorldAABB.Center;
+        double best = double.MaxValue, above = 0;
+        Vector3D up = Vector3D.Up;
+        foreach (var w in WaterModBridge.Current.Waters)
+        {
+            Vector3D dir = centre - w.Center;
+            double height = dir.Normalize() - w.Radius - Vector3D.Dot(dir, w.TideDirection) * w.TideHeight;
+            if (w.HasWaveTimer && w.WaveHeight != 0)
+            {
+                WaveNoiseMirror.Split(dir, w.Radius, w.WaveTimer, w.WaveScale, out var cell, out var offset);
+                height -= WaveNoiseMirror.NoiseGrad(cell, offset).W * w.WaveHeight * w.WaveHeightMultiplier;
+            }
+            if (Math.Abs(height) >= best) continue;
+            best = Math.Abs(height);
+            above = height;
+            up = dir;
+        }
+        // Put somewhere else at once: no evening out
+        entry.Above = double.IsNaN(entry.Above) || Math.Abs(above - entry.Above) > 3 ? above : entry.Above + (above - entry.Above) * Evened;
+        MatrixD back = MatrixD.Transpose(grid.WorldMatrix);
+        var localUp = (Vector3)Vector3D.TransformNormal(up, back);
+        var localCentre = (Vector3)Vector3D.TransformNormal(centre - grid.WorldMatrix.Translation, back);
+        bool turned = !entry.Afloat || Vector3.Dot(localUp, entry.Up) < 0.9994f;       // 2 degrees
+        if (turned) entry.Up = localUp;
+        float level = Vector3.Dot(entry.Up, localCentre) - (float)entry.Above - Margin;
+        bool risen = turned || Math.Abs(level - entry.Level) > 0.08f;
+        if (risen) entry.Level = level;
+        entry.Afloat = true;
+        return risen;
     }
 
     private static void Publish()
@@ -210,9 +271,59 @@ public static class DryRooms
 
     // ---- what lets water through: the game's rules (MyCubeGridGasContext, MyGridGasSystem). Any thread.
 
-    private static DryVolume Flood(MyCubeGrid grid, Vector3I min, Vector3I max)
+    private static DryShape ReadShape(MyCubeGrid grid, Vector3I min, Vector3I max)
     {
-        return DryVolume.Build(min, max, grid.GridSize, p => Closed(grid.GetCubeBlock(p)), (p, q) => Tight(grid, p, q));
+        var numbers = new Dictionary<MySlimBlock, int>();
+        return DryShape.Read(min, max, grid.GridSize, p => Closed(grid.GetCubeBlock(p)), (p, q) => Tight(grid, p, q), p => Walls(grid.GetCubeBlock(p), p), p =>
+        {
+            var block = grid.GetCubeBlock(p);
+            if (block == null) return 0;
+            if (!numbers.TryGetValue(block, out int number)) numbers[block] = number = numbers.Count + 1;
+            return number;
+        });
+    }
+
+    // Of the reading thread, under its own lock
+    private static readonly Dictionary<(object, Base6Directions.Direction, Base6Directions.Direction), ulong[]> stamps =
+        new Dictionary<(object, Base6Directions.Direction, Base6Directions.Direction), ulong[]>();
+
+    /// <summary>
+    /// The solid cells of a block at one of its positions: armour by the corners of its shape, all else by its model's
+    /// triangles. Only models the game has loaded: loading one on this thread would leave it without its collision shapes.
+    /// </summary>
+    private static ulong Walls(MySlimBlock block, Vector3I p)
+    {
+        // A door by the airtight rule alone: in cells of a quarter of a large block its frame would close the open doorway
+        if (block == null || !block.BlockDefinition.HasPhysics || block.FatBlock is IMyDoor)
+            return 0;
+        Vector3I size = block.Max - block.Min + 1, at = p - block.Min;
+        var topology = block.BlockDefinition.CubeDefinition?.CubeTopology;
+        var model = topology == null || size != Vector3I.One ? block.FatBlock?.Model : null;
+        object shape = model != null ? model.AssetName : topology != null && size == Vector3I.One ? (object)topology.Value : null;
+        if (shape == null)
+            return 0;
+        var key = (shape, block.Orientation.Forward, block.Orientation.Up);
+        if (!stamps.TryGetValue(key, out var stamp))
+        {
+            if (model == null)
+                stamp = new[] { DryShape.CellsOf(HullField.CoverageOf(HullShape.Corners(topology.Value, block.Orientation), DryShape.Sub)) };
+            else
+            {
+                var triangles = model.Triangles;
+                if (!model.LoadedData || triangles == null)
+                    return 0;                   // not yet: ask again at the next reading
+                stamp = new ulong[size.X * size.Y * size.Z];
+                float cells = DryShape.Sub / block.CubeGrid.GridSize;
+                Matrix place = block.FatBlock.PositionComp.LocalMatrixRef;
+                place.Translation -= (new Vector3(block.Min) - 0.5f) * block.CubeGrid.GridSize;
+                foreach (var t in triangles)
+                    DryShape.Stamp(stamp, size, Vector3.Transform(model.GetVertex(t.I0), place) * cells, Vector3.Transform(model.GetVertex(t.I1), place) * cells,
+                        Vector3.Transform(model.GetVertex(t.I2), place) * cells);
+            }
+            stamps[key] = stamp;
+        }
+        int i = at.X + size.X * (at.Y + size.Y * at.Z);
+        return i >= 0 && i < stamp.Length ? stamp[i] : 0;
     }
 
     private static bool Tight(MyCubeGrid grid, Vector3I p, Vector3I q)

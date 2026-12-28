@@ -56,7 +56,7 @@ The hand-off is by immutable objects published with a reference swap:
 - `HullShape.Current` (M8): the `HullState` of the ship whose water is simulated: its shape, velocity and matrix of this
   tick, or null. Where the ship is drawn in the frame comes from the renderer's own object of the grid
   (`MyIDTracker<MyActor>`, by the id in the state), because the game thread may be a tick ahead of the picture.
-- `DryRooms.Current` (M8 step 4): the nearest grids with watertight rooms, as of this tick. Placed the same way.
+- `DryRooms.Current` (M8 step 4): the nearest grids with airtight rooms or a dry hold, as of this tick. Placed the same way.
 - `Config.Current`: plain fields, read on both sides; the renderer turns them into a `WaterQualitySettings` per frame.
 
 The wave clock is extrapolated on the render side from the snapshot's `WaveTimer` and ticks per second, so waves move
@@ -75,9 +75,10 @@ ClientPlugin/
   Bridge/
     WaterModBridge.cs        the mod's API (message 50271) plus reflection for what it lacks; builds the WaterFrame
     WaterSnapshot.cs         immutable per-planet data for the render side
-    DryRooms.cs              M8 step 4, game thread: finds the grids with watertight rooms near the camera and reads them again
-                             every 0.5 s on another thread, by the game's airtight rules
-    DryVolume.cs             M8 step 4: a grid's dry cells and the walk of a ray through them. Numbers only: the prototype
+    DryRooms.cs              M8 step 4, game thread: finds the grids near the camera that keep the sea out and reads them again every
+                             0.5 s on another thread: airtight rules, the blocks' real shapes, how the grid lies in the sea
+    DryShape.cs              M8 step 4: what holds water back in a grid, as numbers; triangles to cells
+    DryVolume.cs             M8 step 4: pours the sea over a DryShape: its dry cells, and the walk of a ray through them. Numbers only: the prototype
                              checks it
     HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
     HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.

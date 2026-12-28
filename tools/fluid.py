@@ -47,7 +47,7 @@ def windows_command(exe, *args):
     if WINDOWS:
         return [str(exe), *args], dict(os.environ)
     proton, prefix = _proton(), ROOT / "build/wine"
-    env = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG="-all", WINEDLLOVERRIDES="d3d11,dxgi,d3d10core,d3dcompiler_47=n", DXVK_LOG_LEVEL="none", DXVK_LOG_PATH="none")
+    env = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG="-all", MONO_GC_PARAMS=os.environ.get("MONO_GC_PARAMS", "nursery-size=256m"), WINEDLLOVERRIDES="d3d11,dxgi,d3d10core,d3dcompiler_47=n", DXVK_LOG_LEVEL="none", DXVK_LOG_PATH="none")
     system = prefix / "drive_c/windows/system32"
     if not (system / "wms-ready").exists():
         prefix.mkdir(parents=True, exist_ok=True)
@@ -67,7 +67,7 @@ def build_fluidbox():
 
 if __name__ == "__main__":
     # python tools/env.py follow --speed 10 ...: builds the prototype when its sources are newer, and runs it
-    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/DryVolume.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/ShaderText.cs", "Render/SeaSpectrum.cs", "Render/SpraySprite.cs", "Render/WaveNoiseMirror.cs")]      # compiled in
+    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/DryShape.cs", "Bridge/DryVolume.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/ShaderText.cs", "Render/SeaSpectrum.cs", "Render/SpraySprite.cs", "Render/WaveNoiseMirror.cs")]      # compiled in
     newest = max(p.stat().st_mtime for p in [*(ROOT / "tools/fluidbox").glob("*.cs"), *plugin])
     if not FLUIDBOX.exists() or FLUIDBOX.stat().st_mtime < newest:
         build_fluidbox()

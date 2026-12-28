@@ -40,6 +40,10 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
   `Underwater`: nothing marked inside, the window marked only below the line, everything marked once the door is open.
   Played 2026-12-27: dry inside, see the milestone's log for the one check that had to be corrected.
+- `openboat` (M8 step 4) builds an open boat of small blocks, looks into it at rest and at 8.65 m/s, and sinks it: dry inside until its
+  rail is under. `WMS_BOAT=<file>` plays it with a grid of your own instead (the XML of one `MyObjectBuilder_CubeGrid`),
+  `WMS_SEA=3.3,4.45` says how high the sea stands in that grid (m), `WMS_SPEED` how fast it goes (negative: the other end ahead).
+  Played 2026-12-27 with both: passes.
 - **State (2026-12-27): all nine scenes played** on native Linux (GTX 1050 Ti, 1440 × 900, preset High): eight pass.
   The drawn waves are within 0.054 mm of the mod's. `noon` fails: the sea costs 7.4–7.8 ms and 6 are allowed; that limit
   was a guess made before the first run, so it is for the user to say what the sea may cost. The others cost 2.6 ms

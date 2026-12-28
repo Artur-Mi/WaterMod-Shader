@@ -1,4 +1,4 @@
-// Watertight rooms of ships and bases (M8 step 4): which points near the camera are dry, and how much of a ray is.
+// Dry rooms and open holds of ships and bases (M8 step 4): which points near the camera are dry, and how much of a ray is.
 // Filled by Render/DryWater.cs from Bridge/DryVolume.cs, whose Along() is the same walk in C#; tools/fluidbox compares
 // the two. Only in the shaders compiled with DRY_ROOMS: the plain ones stay as they were.
 #ifndef DRY_ROOMS_HLSLI
@@ -8,7 +8,7 @@
 #define DRY_REG b11
 #define DRY_CELLS t7
 #endif
-#define DRY_STEPS 64            // DryVolume.MaxSteps
+#define DRY_STEPS 96            // DryVolume.MaxSteps
 
 cbuffer WaterDryRooms : register(DRY_REG)
 {

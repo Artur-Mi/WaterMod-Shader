@@ -308,15 +308,22 @@ public static class HullShape
         var key = (topology, orientation.Forward, orientation.Up, sub);
         if (coverages.TryGetValue(key, out var table))
             return table;
-        if (corners == null)
-        {
-            var method = typeof(MyCubeGrid).Assembly.GetType("Sandbox.Game.Entities.Cube.MyBlockVerticesCache", true).GetMethod("GetBlockVertices");
-            corners = (Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>>)Delegate.CreateDelegate(
-                typeof(Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>>), method);
-        }
-        table = HullField.CoverageOf(corners(topology, orientation).ToArray(), sub);
+        table = HullField.CoverageOf(Corners(topology, orientation), sub);
         coverages[key] = table;
         return table;
+    }
+
+    /// <summary>The corners of an armour shape, block units, -1 to 1. Any thread.</summary>
+    internal static Vector3[] Corners(MyCubeTopology topology, MyBlockOrientation orientation)
+    {
+        var read = corners;
+        if (read == null)
+        {
+            var method = typeof(MyCubeGrid).Assembly.GetType("Sandbox.Game.Entities.Cube.MyBlockVerticesCache", true).GetMethod("GetBlockVertices");
+            corners = read = (Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>>)Delegate.CreateDelegate(
+                typeof(Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>>), method);
+        }
+        return read(topology, orientation).ToArray();
     }
 
     /// <summary>The renderer's root object of the grid: the parent of all its armour, placed as the grid is.</summary>

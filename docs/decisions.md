@@ -60,6 +60,8 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-27 | The small waves come from an inverse FFT on the GPU (the user's choice): three tiles of 256 × 256, slopes only, with the squares in the mip levels | 30 000 waves for 0.21 ms, against eight sines and two noise layers; roughness that is right at every distance. Moving the water too would part the drawn sea from the one ships float on | [sea-surface](milestones/sea-surface.md) |
 | 2026-12-27 | The sea mirrors sky and skybox at the strength one sees them, not at that of the game's sky maps; sun and lamps glitter on the waves by the same law | The maps hold the air 2.4 times too dark and the skybox 12 times too bright. The air comes from a map of our own, made with the game's atmosphere shader: correcting the game's maps was tried and left blue patches, and inside a ship they hold walls, not sky | [sea-surface](milestones/sea-surface.md) |
 | 2026-12-27 | **Dropped:** the dark line drawn where the waterline crosses the view (M6's meniscus) | The user saw it as a black line, on a window and when the head goes under | [sea-surface](milestones/sea-surface.md) |
+| 2026-12-27 | Open boats are dry inside: the sea is poured over the blocks' real shapes, not only by the airtight rules | No rail, half panel or slope is airtight for the game, and boats are made of them | [M8, D14b](milestones/m8-hull-water.md) |
+| 2026-12-27 | The water a ship throws up is drawn low; only spray and foam fly (the user's rule) | A height patch makes a hill of sea out of a thin sheet | [M8, D14c](milestones/m8-hull-water.md) |
 
 ## Still to decide
 

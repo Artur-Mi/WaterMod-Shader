@@ -106,12 +106,15 @@ Texture2D<float4> Before : register(t1);          // the last step's
 RWTexture2D<float4> Out : register(u0);           // height over the sea (m), its slope along the box's x and z, height with the calm sea's grain
 // The box goes with the ship, so its bow wave stands still in it: averaging over a moment keeps that and calms what boils
 float Steady(int2 c) { c = clamp(c, 0, PN - 1); return lerp(Before[c].w, In[c].x, Fresh); }
+// Water stays low, only spray and foam fly (the user, 2026-12-27): what the bow throws up is a thin sheet that falls back at once,
+// but a height over the whole column under it makes it a hill of sea. So a height nears one cell at most, a trough two.
+float Low(float h) { float most = h > 0 ? Dx : 2 * Dx; return sign(h) * most * (1 - exp(-abs(h) / most)); }
 float Over(int2 c)
 {
     c = clamp(c, 0, PN - 1);
     float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, PATCH_BOX.x - b.x), min(b.y, PATCH_BOX.y - b.y));
     float h = Steady(c);
-    return h * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
+    return Low(h) * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
 }
 [numthreads(8, 8, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)

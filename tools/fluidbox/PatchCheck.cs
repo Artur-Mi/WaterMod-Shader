@@ -70,7 +70,9 @@ namespace FluidBox
                 Go(slope, f, f, uav[1]);
             }
             Go(blend, srv[0], srv[1], uav[2]);
-            const double share = (0.5 + 0.25 * 0.5) * Strength;     // a quarter of the way from the half hill to the full one
+            // A quarter of the way from the half hill to the full one, each kept low (HullPatchKernels.hlsli, Low)
+            double Seen(double hill) => Strength * box.Dx * (0.75 * (1 - Math.Exp(-0.5 * hill / box.Dx)) + 0.25 * (1 - Math.Exp(-hill / box.Dx)));
+            double Rise(double hill) => Strength * (0.75 * 0.5 * Math.Exp(-0.5 * hill / box.Dx) + 0.25 * Math.Exp(-hill / box.Dx));
 
             const int n = 8000;
             var rnd = new Random(seed);
@@ -101,13 +103,13 @@ namespace FluidBox
                 double x = at[i].X, z = at[i].Y, edge = Math.Min(Math.Min(x, box.Nx * box.Dx - x), Math.Min(z, box.Nz * box.Dx - z)), hill = Hill(x, z);
                 if (edge < 0) outside = Math.Max(outside, Math.Abs(have[2 * i].X));
                 if (edge < 5.5 || hill < 0.35) continue;
-                height = Math.Max(height, Math.Abs(have[2 * i].X - share * hill));
-                Vector3D want = (box.X * (-(x - hillX) / (Wide * Wide)) + box.Z * (-2 * (z - hillZ) / (Wide * Wide))) * (share * hill);
+                height = Math.Max(height, Math.Abs(have[2 * i].X - Seen(hill)));
+                Vector3D want = (box.X * (-(x - hillX) / (Wide * Wide)) + box.Z * (-2 * (z - hillZ) / (Wide * Wide))) * (Rise(hill) * hill);
                 var g = have[2 * i + 1];
                 tilt = Math.Max(tilt, (new Vector3D(g.X, g.Y, g.Z) - want).Length());
             }
-            say($"boat {seed}: a hill of water {share * High:0.00} m high, where the sea has it", height, 0.03, "m");
-            say($"boat {seed}: its slope, up to {share * High * Math.Exp(-0.5) * Math.Sqrt(2) / Wide:0.00}", tilt, 0.03, "");
+            say($"boat {seed}: a hill of water {High:0.0} m high, kept to {Seen(High):0.00} m, where the sea has it", height, 0.03, "m");
+            say($"boat {seed}: its slope", tilt, 0.03, "");
             say($"boat {seed}: water outside the box", outside, 0, "m");
             say($"boat {seed}: water with nothing bound", Ask(false).Max(v => Math.Abs(v.X) + Math.Abs(v.Y) + Math.Abs(v.Z)), 0, "m");
             foreach (var t in srv) t.Dispose();

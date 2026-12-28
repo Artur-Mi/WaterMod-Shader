@@ -5,9 +5,9 @@ using VRageMath;
 namespace ClientPlugin.Bridge;
 
 /// <summary>
-/// M8 step 4: where a grid is watertight, in its own frame. A cell is dry when the sea cannot flow into it from outside.
-/// Cells are half a block, so that the border lies in the middle of a closed wall and never shows on either side of it;
-/// where a window's cell is open to one side, the border is at its glass.
+/// M8 step 4: where a grid keeps the sea out, in its own frame: its airtight rooms, and the inside of an open hull as long as
+/// its rail stands over the sea. Cells are a quarter of a block (a half or a whole one in very large grids), and the border
+/// lies inside the wall; where a window's cell is open to one side, it is at its glass.
 ///
 /// Each cell also holds how far away the nearest cell of the other kind is (in cells, diagonals count 1), so that a ray
 /// crosses a room in a few steps. The shader's DryRooms.hlsli does the same walk as <see cref="Along"/>.
@@ -18,8 +18,8 @@ public sealed class DryVolume
 {
     /// <summary>Largest grid looked at, in blocks of its bounding box.</summary>
     public const int MaxBlocks = 2000000;
-    private const int MaxFine = 4000000;        // cells; above it a cell is a whole block
-    public const int MaxSteps = 64;             // of a ray, as in the shader
+    private const int MaxFine = 4000000;        // cells; above it they are larger
+    public const int MaxSteps = 96;             // of a ray, as in the shader
 
     public readonly Vector3I Size;
     /// <summary>Cell size (m).</summary>
@@ -37,86 +37,186 @@ public sealed class DryVolume
         Data = data;
     }
 
-    /// <summary>Null when nothing is dry.</summary>
-    /// <param name="closed">the block at this position is closed all round (steel, a shut door): no room of its own</param>
-    /// <param name="tight">no water passes between these two neighbouring positions</param>
-    public static DryVolume Build(Vector3I min, Vector3I max, float blockSize, Func<Vector3I, bool> closed, Func<Vector3I, Vector3I, bool> tight)
+    // Room to work in, kept between builds. One build at a time.
+    private static readonly object working = new object();
+    private static byte[] kind = new byte[0];
+    private static ushort[] spill = new ushort[0];
+    private static int[] next = new int[0];
+    private static int[] first = new int[0];
+    private static readonly List<int> part = new List<int>();
+
+    private const float Quarter = 0.25f;        // cells: heights are counted in steps of this
+    private const int LeastRim = 3;             // steps an edge must stand over a cell: less is the cells' own stairs
+    private const float Useful = 3;             // m over the sea: no wave gets into an open hold above that
+
+    /// <summary>The airtight rooms only.</summary>
+    public static DryVolume Build(DryShape shape) => Build(shape, Vector3.Zero, 0);
+
+    /// <summary>
+    /// Null when nothing is dry. The sea is poured over the grid as it lies: water reaches a cell at the height of the
+    /// lowest edge on its way there. The cell is dry when that edge stands over the sea and over the cell, or when there is
+    /// no way at all (a room). So an open boat is dry inside until its rail goes under, and one with a hole is not.
+    /// </summary>
+    /// <param name="up">the sea's up in the grid's frame, length 1; zero: airtight rooms only</param>
+    /// <param name="level">the sea is where dot(up, p) = level, p in metres of the grid's frame</param>
+    public static DryVolume Build(DryShape shape, Vector3 up, float level)
     {
-        min -= 1;                               // a layer of open sea all round
-        Vector3I n = max + 1 - min + 1;
-        if ((long)n.X * n.Y * n.Z > MaxBlocks)
+        if (shape == null)
             return null;
-        const byte unknown = 0, sea = 1, wall = 2, room = 3;
-        var kind = new byte[n.X * n.Y * n.Z];
-        int[] step = { 1, n.X, n.X * n.Y };
-        var stack = new Stack<int>();
-        kind[0] = sea;
-        stack.Push(0);
-        while (stack.Count > 0)
+        lock (working)
+            return Pour(shape, up, level);
+    }
+
+    private static DryVolume Pour(DryShape shape, Vector3 up, float level)
+    {
+        Vector3I n = shape.Size;
+        long blocks = (long)n.X * n.Y * n.Z;
+        int fine = blocks * 64 <= MaxFine ? 4 : blocks * 8 <= MaxFine ? 2 : 1;
+        Vector3I m = n * fine;
+        int total = m.X * m.Y * m.Z;
+        float cell = shape.Block / fine;
+        if (kind.Length < total)
         {
-            int i = stack.Pop();
-            var p = new Vector3I(i % n.X, i / n.X % n.Y, i / step[2]);
-            for (int a = 0; a < 3; a++)
-            for (int sign = -1; sign <= 1; sign += 2)
+            kind = new byte[total];
+            spill = new ushort[total];
+            next = new int[total];
+        }
+        const byte air = 0, wall = 1, maybe = 2, dry = 3;
+        const ushort never = ushort.MaxValue;
+
+        // Heights in steps, from the grid's lowest corner
+        Vector3 origin = (new Vector3(shape.Min) - 0.5f) * shape.Block;
+        float lowest = Vector3.Dot(up, origin), range = 0;
+        for (int a = 0; a < 3; a++)
+        {
+            float reach = up.GetDim(a) * m[a] * cell;
+            lowest += Math.Min(reach, 0);
+            range += Math.Abs(reach);
+        }
+        float unit = Math.Max(cell * Quarter, range / 60000);
+        Vector3 rise = up * cell / unit;
+        float start = (Vector3.Dot(up, origin) - lowest) / unit + 0.5f * (rise.X + rise.Y + rise.Z);
+        int Height(int x, int y, int z) => (int)(start + rise.X * x + rise.Y * y + rise.Z * z + 0.5f);
+        int levels = (int)(range / unit) + 3;
+        float sea = (level - lowest) / unit, most = sea + Useful / unit;
+
+        if (first.Length < levels) first = new int[levels];
+        for (int i = 0; i < levels; i++) first[i] = -1;
+        int[] step = { 1, m.X, m.X * m.Y }, blockStep = { 1, n.X, n.X * n.Y };
+        for (int z = 0, i = 0; z < m.Z; z++)
+        for (int y = 0; y < m.Y; y++)
+        for (int x = 0; x < m.X; x++, i++)
+        {
+            int b = x / fine + n.X * (y / fine + n.Y * (z / fine));
+            kind[i] = (shape.Sides[b] & DryShape.ClosedBit) != 0 || shape.Walls[b] != 0 && Solid(shape.Walls[b], x % fine, y % fine, z % fine, fine) ? wall : air;
+            spill[i] = never;
+            if (x == 0 || y == 0 || z == 0 || x == m.X - 1 || y == m.Y - 1 || z == m.Z - 1)
+                Reach(i, Height(x, y, z));
+        }
+
+        bool Passes(int x, int y, int z, int a, int sign)
+        {
+            int at = a == 0 ? x : a == 1 ? y : z;
+            if (sign > 0 ? at == m[a] - 1 : at == 0) return false;
+            if (sign > 0 ? at % fine != fine - 1 : at % fine != 0) return true;
+            int b = x / fine + n.X * (y / fine + n.Y * (z / fine));
+            return (shape.Sides[sign > 0 ? b : b - blockStep[a]] & (1 << a)) == 0;
+        }
+        void Reach(int i, int h)
+        {
+            spill[i] = (ushort)h;
+            next[i] = first[h];
+            first[h] = i;
+        }
+
+        // From the lowest edge up: the first water to come is the lowest that can
+        for (int h = 0; h < levels; h++)
+            while (first[h] >= 0)
             {
-                var q = p;
-                q[a] += sign;
-                if (q[a] < 0 || q[a] >= n[a]) continue;
-                int j = i + sign * step[a];
-                if (kind[j] != unknown || tight(min + p, min + q)) continue;
-                kind[j] = sea;
-                stack.Push(j);
+                int i = first[h], x = i % m.X, y = i / m.X % m.Y, z = i / step[2];
+                first[h] = next[i];
+                for (int a = 0; a < 3; a++)
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    if (!Passes(x, y, z, a, sign)) continue;
+                    int j = i + sign * step[a];
+                    if (spill[j] != never || kind[j] == wall) continue;
+                    Reach(j, Math.Max(h, Height(x + (a == 0 ? sign : 0), y + (a == 1 ? sign : 0), z + (a == 2 ? sign : 0))));
+                }
+            }
+        for (int z = 0, i = 0; z < m.Z; z++)
+        for (int y = 0; y < m.Y; y++)
+        for (int x = 0; x < m.X; x++, i++)
+        {
+            if (kind[i] == wall) continue;
+            if (spill[i] == never) { kind[i] = maybe; continue; }
+            int h = Height(x, y, z);
+            if (h < most && spill[i] - Math.Max(h, sea) >= LeastRim) kind[i] = maybe;
+        }
+
+        // The hollow inside a single machine is no room, nor is a nook between blocks
+        Vector3I lo = Vector3I.MaxValue, hi = Vector3I.MinValue;
+        for (int s = 0; s < total; s++)
+        {
+            if (kind[s] != maybe) continue;
+            part.Clear();
+            part.Add(s);
+            kind[s] = air;
+            int owner = -1;
+            bool room = false;
+            for (int k = 0; k < part.Count; k++)
+            {
+                int i = part[k], x = i % m.X, y = i / m.X % m.Y, z = i / step[2];
+                int mine = shape.Owner[x / fine + n.X * (y / fine + n.Y * (z / fine))];
+                room |= mine == 0 || owner >= 0 && owner != mine;
+                owner = mine;
+                for (int a = 0; a < 3; a++)
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    int j = i + sign * step[a];
+                    if (!Passes(x, y, z, a, sign) || kind[j] != maybe) continue;
+                    kind[j] = air;
+                    part.Add(j);
+                }
+            }
+            if (!room || part.Count < fine * fine * fine) continue;
+            foreach (int i in part)
+            {
+                kind[i] = dry;
+                var c = new Vector3I(i % m.X, i / m.X % m.Y, i / step[2]);
+                lo = Vector3I.Min(lo, c);
+                hi = Vector3I.Max(hi, c);
             }
         }
-        bool any = false;
-        for (int i = 0; i < kind.Length; i++)
-        {
-            if (kind[i] != unknown) continue;
-            kind[i] = closed(min + new Vector3I(i % n.X, i / n.X % n.Y, i / step[2])) ? wall : room;
-            any |= kind[i] == room;
-        }
-        if (!any)
+        if (hi.X < lo.X)
             return null;
 
-        int fine = (long)n.X * n.Y * n.Z * 8 <= MaxFine ? 2 : 1;
-        Vector3I m = n * fine, lo = Vector3I.MaxValue, hi = Vector3I.MinValue;
-        // A wall is dry on the side of a room
-        bool Dry(int x, int y, int z)
-        {
-            var b = new Vector3I(x / fine, y / fine, z / fine);
-            int i = b.X + n.X * (b.Y + n.Y * b.Z);
-            if (kind[i] != wall) return kind[i] == room;
-            var c = new Vector3I(x, y, z);
-            for (int a = 0; a < 3; a++)
-            for (int sign = -1; sign <= 1; sign += 2)
-            {
-                if (fine == 2 && c[a] % 2 == 0 == sign > 0) continue;
-                if (kind[i + sign * step[a]] == room) return true;      // never outside the array: the outer layer is sea
-            }
-            return false;
-        }
-        for (int z = fine; z < m.Z - fine; z++)
-        for (int y = fine; y < m.Y - fine; y++)
-        for (int x = fine; x < m.X - fine; x++)
-            if (Dry(x, y, z))
-            {
-                lo = Vector3I.Min(lo, new Vector3I(x, y, z));
-                hi = Vector3I.Max(hi, new Vector3I(x, y, z));
-            }
-        // Only as much as is dry, with one wet cell around it
-        lo -= 1;
-        Vector3I size = hi + 1 - lo + 1;
+        // Only as much as is dry, with the walls around it and one wet cell more. A wall's cell is dry beside a dry one: the
+        // border lies in the wall and never shows on the dry side.
+        lo = Vector3I.Max(lo - 2, Vector3I.Zero);
+        Vector3I size = Vector3I.Min(hi + 2, m - 1) - lo + 1;
         var data = new byte[size.X * size.Y * size.Z];
-        for (int z = 1, i; z < size.Z - 1; z++)
-        for (int y = 1; y < size.Y - 1; y++)
-        for (int x = 1; x < size.X - 1; x++)
+        for (int z = 0, i = 0; z < size.Z; z++)
+        for (int y = 0; y < size.Y; y++)
+        for (int x = 0; x < size.X; x++, i++)
         {
-            i = x + size.X * (y + size.Y * z);
-            data[i] = (byte)(Dry(lo.X + x, lo.Y + y, lo.Z + z) ? 128 : 0);
+            int j = lo.X + x + m.X * (lo.Y + y + m.Y * (lo.Z + z));
+            bool isDry = kind[j] == dry;
+            if (kind[j] == wall && x > 0 && y > 0 && z > 0 && x < size.X - 1 && y < size.Y - 1 && z < size.Z - 1)
+                for (int o = 0; o < 27 && !isDry; o++)
+                    isDry = kind[j + o % 3 - 1 + (o / 3 % 3 - 1) * step[1] + (o / 9 - 1) * step[2]] == dry;
+            data[i] = (byte)(isDry ? 128 : 0);
         }
         Distances(data, size);
-        float cell = blockSize / fine;
-        return new DryVolume(size, cell, (new Vector3(min) - 0.5f) * blockSize + new Vector3(lo) * cell, data);
+        return new DryVolume(size, cell, origin + new Vector3(lo) * cell, data);
+    }
+
+    /// <summary>Is anything solid in this cell of a position, for cells of a quarter, a half (or a whole: then the sides alone count)?</summary>
+    private static bool Solid(ulong walls, int x, int y, int z, int fine)
+    {
+        if (fine == 4)
+            return (walls >> (x + 4 * (y + 4 * z)) & 1) != 0;
+        return fine == 2 && (walls >> (2 * x + 4 * (2 * y + 4 * 2 * z)) & 0x330033ul) != 0;
     }
 
     /// <summary>Two passes over the volume are exact when diagonal steps count 1.</summary>
@@ -211,7 +311,7 @@ public sealed class DryVolume
     }
 }
 
-/// <summary>One grid with watertight rooms, as of one tick.</summary>
+/// <summary>One grid with dry rooms or a dry hold, as of one tick.</summary>
 public struct DryGrid
 {
     public long GridId;
