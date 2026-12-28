@@ -4,8 +4,8 @@ Asked for by the user on 2026-12-27: "lets work on the surface, adding FFT to ma
 reflex", "it needs to react to all lighting in the game, not only the sun", "the skybox too", and to fix the dark line at the
 waterline. No milestone of its own number: it goes between the steps of [M8](m8-hull-water.md).
 
-**Status:** played in the game twice, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). The fixes for what the second run showed
-are built and compiled, **not played yet**. The user has not judged the look.
+**Status:** played in the game three times, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). The last change, for the band
+in the window, is built and compiled, **not played yet**. The user has not judged the look.
 
 ![Offline: before on the left, now on the right](img/sea-surface-offline.jpg)
 
@@ -98,7 +98,7 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
 
 - **The blue patches are gone** (`dusk` 0.0 % of the water, was 3.4), also in the window of the surface seen from below.
 - **The band in the window is weaker, not gone** (0.65, was 0.43; 0.75 asked for). By its colours the sea there got its own light, but only half of
-  the mirrored sky. Probable cause, from the code: the screen-space reflections took the wall above the window for something out at
+  the mirrored sky. Suspected, and **wrong** (third run): the screen-space reflections took the wall above the window for something out at
   sea. They accepted whatever the ray was behind by no more than 1.5 steps, also what is nearer than the water. Now the ray must have come
   from in front of it. `dryroom` takes three more pictures that settle it: without those reflections, where they hit, and the
   shadow.
@@ -107,9 +107,22 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
 - **Cost:** with the ship's water 44.0 fps, without 63.5. The sea alone at noon 7.50 ms, at dusk 7.02. The same scene differs by 0.4 ms from run to
   run, so what the map of the air costs does not show; it is less than that.
 
+**Third run, `night`, `bowwave`, `dryroom` (`13d85ca`):**
+
+- **The sea at night is dark again** (3, 3, 6).
+- **The band in the window is as before** (0.64), and just the same without screen-space reflections: they were not the cause. Their new rule
+  stays, as it is right for another case: in a model of the march (12 steps) the water behind a ship mirrored her with 67 of 649 rays,
+  now with none, and what a hull truly mirrors stays the same.
+- **What the band is:** the open sea outside, seen nearly flat. It looks like a line for two reasons of our own making. The plugin drew a
+  dark line where the waterline crosses the view (the meniscus of M6, 25 % darker, two pixels). And the water's own light is 0.6 of what it was
+  seen from above, but not from below, and at the waterline one sees both. Now the line is gone, and the own light is that from below with
+  the eye at the water, 0.6 from 3 m up (`BodyLightFrom`). Worked out from the picture's colours that gives 0.77 to 0.83.
+- **Cost:** with the ship's water 41.3 fps, without 51.9; the sea at night 8.90 ms (7.41 the run before). Between the runs of this day the
+  same boat scene gave 41 to 44 and 52 to 64 fps, so this says little.
+
 ## Still open
 
-- The two fixes above in the game: `dryroom`, `night`; and `boat` or `bowwave` for what a hull mirrors in the water.
+- The band in the window, in the game: `dryroom`, and `waterline` with the eye at the water.
 
 - The user's word on the look.
 - Taste: how dark the water's own light is (`BodyLight`), how steep the waves are (`SeaSpectrum.Variance`).

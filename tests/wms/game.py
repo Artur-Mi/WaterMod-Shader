@@ -89,6 +89,10 @@ SET = """
 Configure($pairs$); yield return null; yield return null; yield return null;
 """
 
+MIRRORS = """
+Console.Write(Get(Settings, "Reflections"));
+"""
+
 DRY = """
 Console.Write(string.Join("|", "rooms=" + ((Array)Static("Bridge.DryRooms", "Current")).Length, "camera_dry=" + Static("Render.DryWater", "CameraDry"), "dry_failed=" + ((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed")),
   "blocks=" + (Boat == null ? 0 : Boat.BlocksCount)));
@@ -398,7 +402,7 @@ def _dry_room(mcp, scene, folder):
         return picture
 
     marked, plain = "DebugView=Underwater;DryRooms=", "DebugView=None;DryRooms="
-    mirrors = mcp.run('Console.Write(Member(Settings, "Reflections"));', timeout=20).strip()
+    mirrors = mcp.run(MIRRORS, timeout=20).strip()
     now["wall_off"] = _wet(shot("wall_marked_off", low, wall, marked + "false"), 0.1, 0.9)
     now["wall"] = _wet(shot("wall_marked", low, wall, marked + "true"), 0.1, 0.9)
     line = shot("window_marked", inside, window, marked + "true")

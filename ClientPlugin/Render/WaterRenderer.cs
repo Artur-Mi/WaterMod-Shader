@@ -752,7 +752,7 @@ public static class WaterRenderer
             GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, (float)OceanQuadtree.RangeFactor, 0f),
             CameraCell = new Vector4(IntBits(st.Cell.X), IntBits(st.Cell.Y), IntBits(st.Cell.Z), st.HeightAboveTide),
             CameraFrac = new Vector4(st.Frac, NearClip()),
-            UnderwaterParams = new Vector4(st.Side, 0.25f, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
+            UnderwaterParams = new Vector4(st.Side, 0f, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
             SunDirAmbient = new Vector4(toSun, 0.04f),
             SeaColor = new Vector4(fog, 1f),
             SunColor = new Vector4(sun, 0f),
@@ -761,7 +761,8 @@ public static class WaterRenderer
 
         float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
-        g.ShadingParams = new Vector4(0.3f * BodyLight, 1.5e-3f, 0.75f, (float)(detailTime % ShoreClockWrap));
+        float own = MathHelper.Lerp(1f, BodyLight, MathHelper.Clamp((float)st.Height / BodyLightFrom, 0f, 1f));
+        g.ShadingParams = new Vector4(0.3f * own, 1.5e-3f, 0.75f, (float)(detailTime % ShoreClockWrap));
         // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
         var q = frameSettings;
         int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 24, SsrQuality.Low => 12, _ => 0 };
@@ -769,7 +770,7 @@ public static class WaterRenderer
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
         SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 2);
-        detailVectors[DetailVectorCount - 2] = new Vector4(0, 0, BodyLight, 0);
+        detailVectors[DetailVectorCount - 2] = new Vector4(0, 0, own, 0);
         detailVectors[DetailVectorCount - 1] = SeaAir.Up;
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
@@ -786,6 +787,12 @@ public static class WaterRenderer
     /// a real sea shows mostly the sky.
     /// </summary>
     private const float BodyLight = 0.6f;
+
+    /// <summary>
+    /// Metres above the water from which <see cref="BodyLight"/> holds in full. With the eye at the water it is 1, as under it: there one sees
+    /// both at once, and the sea above the line was a dark band over bright water (a window at the waterline, 2026-12-27).
+    /// </summary>
+    private const float BodyLightFrom = 3f;
 
     private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
 

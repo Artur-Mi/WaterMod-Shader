@@ -124,8 +124,7 @@ float4 ScreenSpaceReflection(float3 P, float3 R, float dist, float gloss, float3
         float sceneDepth = SceneViewDepth(SceneDepth.SampleLevel(PointSampler, CopyUv(uv), 0));
         float behind = rayDepth - sceneDepth;
         // Thickness: allow the ray to be behind the surface by about one step (objects are assumed that thick). And the ray must have
-        // come from in front of it: what is nearer than that it passes behind, as the wall around a window one looks out of, which
-        // the sea outside mirrored (a dark band along the waterline).
+        // come from in front of it: what is nearer than that it passes behind, as a ship with water behind it, which mirrored her.
         if (behind > 0 && behind < max(stepLen * 1.5, 0.3 + rayDepth * 0.01) && sceneDepth < 1e6
             && sceneDepth > min(depthPrev, rayDepth) - (0.1 + rayDepth * 0.01))
         {
@@ -974,7 +973,8 @@ VolumeOut UnderwaterVolumePS(float4 position)
     if (allDry)
         s = 1;
 #else
-    // The meniscus: a thin dark line where the waterline crosses the near plane, about two pixels wide.
+    // The meniscus: a dark line where the waterline crosses the near plane, about two pixels wide. Its strength is 0: the user saw a
+    // black line there, and it is no more (2026-12-27).
     float meniscus = (1 - saturate(abs(s) / max(fwidth(s) * 1.2, 1e-6))) * UnderwaterParams.y;
 #endif
     if (s <= 0)
