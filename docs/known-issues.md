@@ -26,6 +26,11 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 
 - **The sea's new surface:** played four times on 2026-12-27. Through a window the strip of sea above the waterline is still darker than
   the water below it (0.69 of it); in the open air it is not ([sea-surface.md](milestones/sea-surface.md#still-open)).
+- **The eye just under the surface** (less than about 20 cm, seen in the game on 2026-12-28): two faults while a wave passes, both also in the code before the
+  sea was drawn in two steps.
+  - *A dark strip at eye level,* about 20 of 900 pixels high. Likely cause, read from the code and not yet tried: the volume pass takes light away over the whole way
+    to the next wave, but `WaterInScatter` gives light only until the ray would leave a flat sea, half a metre on.
+  - *A straight edge above it,* the sky plain over it. Likely the near plane (5 cm), which cuts off the nearest piece of the surface.
 - **Clouds are not mirrored:** the game keeps them out of its sky maps.
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full
@@ -45,8 +50,8 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 Built, but the user has not reported on these yet. Check them, then log the result in the milestone and remove the
 line here.
 
-- **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat and a dry room. Still to see: no straight
-  edge in a lamp's light at night; the water seen from below; a second planet's sea in view.
+- **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
+  night and from below. Still to see: a second planet's sea in view.
 - **M1:** the 30-minute soak with no exceptions.
 - **M2:** smooth wave motion at low frame rates; waves freezing on pause; a small grid floating on the drawn surface.
 - **M3:** cliff and ship shadows on open water; the sunset reflecting; crest foam darkening in shadow.

@@ -309,7 +309,18 @@ GTX 1050 Ti, 1440 × 900, preset High; fps by level of the mirror, before and no
 - The look: open sea, dry room and window as before; the boat's foam and trail whole, no straight edge at a rectangle's border in six views.
 - `window_ssr` and `window_shadow` in `dryroom` are debug views: the dark or grey strip in them is the open sea above the line, painted on purpose.
 
-**Not played:** lamps on the water at night, the view from below, several seas in one view.
+**Then `night` and `below`,** the same day, with more views than the scenes have. Both pass, no warning in the log.
+
+- **The sea's own GPU time,** same views as on 2026-12-27: `night` 8.9 → 5.1 ms, `below` 5.7 → 2.9.
+- **Lamps, no straight edge.** With the test boat's two lamps at their full reach (120 m) their part of the sea was the whole picture in five views. Set to 20 m
+  and 50 m it was a rectangle in five of eight; across its borders the brightness steps no more than on the lines 4 to 24 pixels beside them, and nothing shows in
+  the 20 m pictures made 4 times brighter.
+- **What lamps cost,** 45 m ahead of the boat, in their light: `LocalLights` Off 69.9 fps, Surface 64.7, Full (preset High) 55.9.
+- **Under water,** 6 m down: 96.2 fps, with the plugin off 130.5. The surface from below looks as before.
+- **A dark strip with the eye just under the surface,** less than about 20 cm (`waterline` only looks from above it): see
+  [known issues](../known-issues.md#open-todos).
+
+**Not played:** several seas in one view.
 
 ## Still open
 
