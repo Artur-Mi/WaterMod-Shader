@@ -49,6 +49,11 @@ namespace FluidBox
                     hull = Hull.Blocky("skiff", 12, 4.5f, 1.25f, false, 2.5f, 2.25f);
                     ahead = 10; behind = 25; side = 12;
                     break;
+                case "hold":        // a big ship at rest, holed at --breach seconds: how the sea comes into it (M8 step 7b)
+                    hull = Hull.Hollow();
+                    ahead = 8; behind = 8; side = 9; depthDefault = 9;
+                    speed = Program.F(o, "speed", 0);
+                    break;
                 case "launch":      // a slim small ship with a pointed bow
                     hull = Hull.Pointed("launch", 18, 4, 1, 5, 2.6f);
                     ahead = 10; behind = 25; side = 12;
@@ -145,6 +150,12 @@ namespace FluidBox
             int filmed = 0, filmFrom = (int)(Program.F(o, "from", 3) * rate);
 
             float liftMax = 0, push = Program.F(o, "push", 1);
+            float stopAt = Program.F(o, "stop", 1e9f), brake = Program.F(o, "brake", 20);
+            bool runOn = stopAt < 1e8f && Program.F(o, "runon", 1) > 0;
+            var run = new ClientPlugin.Render.HullBox.RunOn();
+            float breach = Program.F(o, "breach", 1);
+            bool breached = false;
+            double handHeld = 0;
             const float ramp = 1.5f, turnStart = 3, turnRamp = 1;
             int frames = (int)Math.Round(seconds * rate);
             var timer = new StageTimer(gpu);
@@ -161,8 +172,17 @@ namespace FluidBox
                 for (int sub = 0; sub < substeps; sub++)
                 {
                     float t = ((frame - 1) * substeps + sub + 1) * s.Dt;
+                    if (hull.Holed && !breached && t >= breach) { breached = true; hull.Breach(); }
                     float a = Math.Min(t / ramp, 1);
                     float v = speed * a * a * (3 - 2 * a);
+                    // --stop T: the ship brakes from then on, by --brake m/s2; its box runs on ahead as in the game, or stops with it (--runon 0)
+                    if (t > stopAt) v = Math.Max(0, v - brake * (t - stopAt));
+                    if (runOn)
+                    {
+                        run.Next(v, s.Dt, Math.Max(boxX - ahead - Math.Min(Math.Max(L / 2, 4), 10), 0));
+                        hx = behind + L / 2 - run.Metres;
+                        hull.X = hx + offset;
+                    }
                     float tr = Math.Max(0, Math.Min((t - turnStart) / turnRamp, 1));
                     float yawRate = turn * tr;
                     heading += yawRate * s.Dt;
@@ -210,6 +230,7 @@ namespace FluidBox
                     fluid.WantPot = frame == frames && sub == substeps - 1;
                     fluid.Step(frame > rate ? timer : null);
                 }
+                if (hull.Holed && breached && frame % (int)rate == 0) HoldReport(fluid, hull, frame / rate - breach, ref handHeld);
                 if (frame % (int)rate == 0 && o.ContainsKey("trace"))
                 {
                     // Counter: [0] living after the last sort, [1] refilled since it, [2] / [3] died so far when the
@@ -234,6 +255,19 @@ namespace FluidBox
                     look2?.Update(frame / rate, 1 / rate, cornerX, cornerZ, boxYaw, wx, wz);
                     if (film && frame > filmFrom)
                     {
+                        if (filmView.Contains(","))
+                        {
+                            // Several views of one run, a folder each
+                            foreach (var one in filmView.Split(','))
+                            {
+                                var u = Look.Views[one];
+                                string into = Path.Combine(filmDir, one);
+                                if (filmed == 0) { Directory.CreateDirectory(into); foreach (var old in Directory.GetFiles(into, "*.jpg")) File.Delete(old); }
+                                Look.SaveJpeg(look.Frame(u.eye, u.target, u.fov, null, true), Path.Combine(into, $"{filmed:0000}.jpg"));
+                            }
+                            filmed++;
+                            continue;
+                        }
                         var v = Look.Views[filmView];
                         var img = look.Frame(v.eye, v.target, v.fov, null, true);
                         if (look2 != null) img = Views.Grid(new List<List<Image>> { new List<Image> { img, look2.Frame(v.eye, v.target, v.fov, null, true) } });
@@ -283,6 +317,29 @@ namespace FluidBox
             timer.Dispose();
             Views.Grid(rows).Save(Path.Combine(outDir, name + ".png"));
             Console.WriteLine("Wrote out/" + name + ".png");
+        }
+
+        /// <summary>--boat hold, once a second: the water in the ship against the root law by hand (0.6 A sqrt(2 g h), D18), what is in its walls, and
+        /// how thick the water lies before the hole.</summary>
+        static void HoldReport(Fluid fluid, Hull hull, float since, ref double hand)
+        {
+            var s = fluid.S;
+            int held = 0, walls = 0, near = 0;
+            var lies = new int[8];
+            foreach (var p in fluid.ReadParticles())
+            {
+                if (p.PadP == 0) continue;
+                float x = p.X * s.Dx, y = p.Y * s.Dx, z = p.Z * s.Dx;
+                if (hull.Sdf(x, y, z) < -0.05f) { walls++; continue; }
+                if (!(x - hull.X > -22 && x - hull.X < 15 && Math.Abs(z - hull.Z) < 7 && y - hull.Y > -4.6f)) continue;
+                held++;
+                if (x - hull.X > 2 && x - hull.X < 11 && z - hull.Z > -2 && z - hull.Z < 3) { near++; lies[Math.Min(7, Math.Max(0, (int)((y - hull.Y + 4.5f) / 0.1f)))]++; }
+            }
+            double volume = held * s.Dx * s.Dx * s.Dx / 8, area = 37 * 14, dt = 0.01;
+            for (int i = 0; i < 100; i++)
+                for (int q = 0; q < 10; q++)
+                    hand += 0.6 * 5 * 0.25 * Math.Sqrt(2 * 9.81 * Math.Max(0, -Math.Max(-3.5 + (q + 0.5) * 0.25, hand / area - 4.5))) * dt;
+            Console.WriteLine($"  {since,4:0} s after the breach: {volume,5:0} m3 in the ship, by hand {hand,5:0}; {walls} particles in its walls; before the hole {near * s.Dx * s.Dx * s.Dx / 8 / 45:0.00} m on average, by tenths of a metre: {string.Join(" ", lies)}");
         }
 
         /// <summary>The living particles against the pool, and the calm level far from the hull (more than 8 m from it
@@ -353,7 +410,7 @@ namespace FluidBox
                             float y = j + (((sub >> 1) & 1) + (float)rng.NextDouble()) * 0.5f;
                             float z = k + ((sub >> 2) + (float)rng.NextDouble()) * 0.5f;
                             if (y * s.Dx >= depth) continue;
-                            if (hull.Sdf(x * s.Dx, y * s.Dx, z * s.Dx) < 0.1f * s.Dx) continue;
+                            if (hull.Sdf(x * s.Dx, y * s.Dx, z * s.Dx) < 0.1f * s.Dx || hull.InHold(x * s.Dx, y * s.Dx, z * s.Dx)) continue;
                             if (j < bandBottom) continue;   // P6: under the narrow band, the grid alone
                             list.Add(new Particle { X = x, Y = y, Z = z, PadP = 1 });
                         }

@@ -60,6 +60,12 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
             best = in_;
             n = -sign(d) * (near == in_);
             paint = b % 2 ? float3(0.7, 0.7, 0.68) : float3(0.05, 0.13, 0.35);
+            [branch] if (b >= 4)
+            {
+                // Tiles of a metre in the flooded room
+                int3 tile = (int3)floor(o + d * in_ + 100 - n * 0.01);
+                paint = lerp(0.22, 0.5, (tile.x + tile.y + tile.z) & 1);
+            }
         }
     }
     return best;

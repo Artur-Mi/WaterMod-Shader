@@ -115,7 +115,7 @@ HOLD = """
 var middle = (Vector3D)AppDomain.CurrentDomain.GetData("wms-middle"); string text = "volume=none|cells=0|hold=False|cell=0";
 foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
 {
-    var v = Get(g, "Volume"); int n = 0; foreach (var b in (byte[])Get(v, "Data")) if (b >= 128) n++;
+    var v = Get(g, "Volume"); int n = 0; foreach (var b in (byte[])Get(v, "Data")) if (b >> 4 == 1) n++;      // the high half: 1 dry, 2 and more a flooding room (DryVolume.Data)
     text = "volume=" + Get(v, "Size") + "|cells=" + n + "|hold=" + Call(v, "IsDry", (Vector3)middle) + "|cell=" + Get(v, "Cell");
 }
 var hull = Static("Bridge.HullShape", "Current"); text += "|speed=" + N(hull == null ? 0 : ((Vector3)Get(hull, "Velocity")).Length());
@@ -138,6 +138,26 @@ grid.CubeBlocks.Add(Block("BatteryBlock", "LargeBlockBatteryBlock", 1, 1, 3)); (
 var place = Place($place$); grid.PositionAndOrientation = new MyPositionAndOrientation(At($place$, new Vector3D(-5, -5, -5)), place.Forward, place.Up);
 if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the room");
 for (int i = 0; i < 120; i++) yield return null;
+"""
+
+# What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
+FLOOD = """
+string text = "rooms=0|water=0|holds=0|level=-99|shut=False|dry=False";
+foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
+{
+    var flood = Get(Get(g, "Volume"), "Flood"); if (flood == null) { text = text.Replace("dry=False", "dry=True"); break; }
+    var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
+    text = "rooms=" + rooms.Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False";
+}
+Console.Write(text + "|flood_failed=" + ((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
+"""
+
+HOLE = """
+var at = Vector3I.Round($at$); if (!Boat.CubeExists(at)) throw new Exception("no block there"); Boat.RazeBlock(at); for (int i = 0; i < 5; i++) yield return null; Console.Write(!Boat.CubeExists(at));
+"""
+
+SHUT = """
+foreach (var d in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyDoor>()) if ($open$) d.OpenDoor(); else d.CloseDoor(); yield return null;
 """
 
 DOOR = """
@@ -631,10 +651,12 @@ def _open_boat(mcp, scene, folder):
         faults.append("dry rooms switched themselves off")
     if not file:
         if now["hold"] != "True": faults.append("the sea stands in an open boat whose rail is above it")
+        mcp.run(SET, timeout=20, pairs="Flooding=false")     # at once, not over its rail bit by bit: that is the scene "flooding"
         mcp.run(SINK, timeout=60, place=scene.place, sea=4)
         now["hold_sunk"] = read()["hold"]
         if now["hold_sunk"] != "False": faults.append("its rail is under the sea, and it is still dry inside")
         mcp.run(SINK, timeout=60, place=scene.place, sea=heights[0])
+        mcp.run(SET, timeout=20, pairs="Flooding=true")
     else:
         mcp.run(SINK, timeout=60, place=scene.place, sea=heights[0])
     mcp.run(SET, timeout=20, pairs="HullWater=true")
@@ -706,6 +728,7 @@ def _dry_room(mcp, scene, folder):
         mcp.run(AIM, timeout=20, place=scene.place, eye=low, target=out)
         mcp.run(WAIT, timeout=60, ticks=660)
         now["ms_dry" if on == "true" else "ms_off"] = _look(mcp)["ms"]
+    mcp.run(SET, timeout=20, pairs="Flooding=false")         # else it fills bit by bit: that is the scene "flooding"
     now["door"] = mcp.run(DOOR, timeout=60).strip()
     now["wall_door_open"] = _wet(shot("wall_marked_door_open", low, wall, marked + "true"), 0.1, 0.9)
     now["dry_failed"] = read()["dry_failed"]
@@ -723,6 +746,68 @@ def _dry_room(mcp, scene, folder):
     return faults, now
 
 
+def _flooding(mcp, scene, folder):
+    """(faults, numbers): the room fills through its door bit by bit, drains when that is shut again, and fills to the sea when a block breaks."""
+    faults, now, inside = [], {}, (-2.5, 1.2, 0)
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
+    for _ in range(25):                                      # its shaders, and ten seconds until a hole counts as one
+        now = read()
+        if now["dry"] == "True" or now["flood_failed"] == "True":
+            break
+        mcp.run(WAIT, timeout=60, ticks=120)
+    if now["dry"] != "True":
+        return ["the room was not found, or it is not dry at first"], now
+    mcp.run(WAIT, timeout=90, ticks=900)
+
+    def shot(name, eye=inside, target=(6, -1.2, 0)):
+        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+        (folder / f"{name}.jpg").write_bytes(mcp.picture())
+
+    def follow(name, seconds, done):
+        """What it holds, about once a second, until done(reading)."""
+        held = []
+        for n in range(seconds):
+            state = read()
+            held.append(float(state["water"]))
+            if n % 3 == 0: shot(f"{name}_{n:02}")
+            if done(state): break
+            mcp.run(WAIT, timeout=30, ticks=40)
+        now[name] = [round(x) for x in held]
+        return held, state
+
+    shot("before")
+    mcp.run(SHUT, timeout=20, open=True)
+    held, state = follow("door_open", 12, lambda s: float(s["water"]) > 90)
+    now["holds"] = state["holds"]
+    if max(held) < 60: faults.append(f"the door is open under water, and only {max(held):.0f} m3 came in")
+    if any(b > a + 60 for a, b in zip(held, held[1:])): faults.append("it filled at a stroke")
+    shot("stands", inside, (-1, -4, -3))
+    shot("into", (0, 2.5, 3), (2, -4, -3))
+    shot("under", (-2.5, float(state["level"]) - 5 - 0.6, 0), (6, 0, 0))
+    mcp.run(SHUT, timeout=20, open=False)
+    mcp.run(WAIT, timeout=30, ticks=120)
+    held, state = follow("door_shut", 40, lambda s: s["dry"] == "True")
+    if any(b > a + 1 for a, b in zip(held[1:], held[2:])): faults.append("it goes on filling with the door shut")
+    if state["dry"] != "True": faults.append(f"it did not drain ({held[-1]:.0f} m3 left)")
+    shot("drained")
+    if mcp.run(HOLE, timeout=30, at=scene.hole).strip() != "True": faults.append("the block did not break")
+    held, state = follow("hole", 40, lambda s: s["rooms"] == "0")
+    if len(held) < 5: faults.append("through the hole it filled at a stroke")
+    if state["rooms"] != "0" or state["dry"] == "True": faults.append("with a hole in it, it did not fill up to the sea")
+    shot("full")
+    shot("full_outside", (-17, 3, 8), (0, -2, 0))
+    now["flood_failed"] = read()["flood_failed"]
+    if now["flood_failed"] == "True": faults.append("the flooding switched itself off")
+    mcp.run(FPS, fps=1000)
+    try:                                                     # the frame rate at the window once it is over
+        mcp.run(AIM, timeout=20, place=scene.place, eye=inside, target=(6, -1.2, 0))
+        mcp.run(WAIT, timeout=90, ticks=700)
+        now["fps_full"] = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))["fps"]
+    finally:
+        mcp.run(FPS, fps=60)
+    return faults, now
+
+
 def run(mcp, scene, log):
     """(faults, numbers). Leaves tests/out/<scene>/."""
     folder = OUT / scene.name
@@ -734,7 +819,7 @@ def run(mcp, scene, log):
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
             mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave)
-        if scene.dry_room:
+        if scene.dry_room or scene.flooding:
             mcp.run(ROOM, timeout=60, place=scene.place)
         # the shaders come when the sea is first drawn, beside the game (13 s when none are shipped); the timer reports every 5 s
         began, slowest = time.monotonic(), 0
@@ -803,6 +888,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.dry_room:
             wrong, numbers = _dry_room(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.flooding:
+            wrong, numbers = _flooding(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.open_boat:

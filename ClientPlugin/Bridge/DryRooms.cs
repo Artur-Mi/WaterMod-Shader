@@ -25,6 +25,9 @@ namespace ClientPlugin.Bridge;
 ///
 /// Read again all the time, because a door changes nothing that could be counted. Fails alone: an error switches it off
 /// for the session.
+///
+/// Step 7b: a room that is open to the sea since the reading before fills through its holes, and one that is tight again drains
+/// (<see cref="Flood"/>). Not in the first seconds of a grid: what is read then may not be all there yet.
 /// </summary>
 public static class DryRooms
 {
@@ -51,6 +54,7 @@ public static class DryRooms
         public Vector3 Up;
         public float Level;
         public double Above = double.NaN;       // m, the grid's middle over the sea, evened out
+        public int SettledAt = int.MaxValue;    // tick from which on a change is a flood
     }
 
     private sealed class Job
@@ -61,6 +65,8 @@ public static class DryRooms
         public DryVolume Volume;
         public Vector3 Up;
         public float Level;
+        public bool Flooding;
+        public double[] Waters;                 // of the flooding rooms when it began
         public Exception Error;
         public double Milliseconds;
         public volatile bool Done;
@@ -69,7 +75,7 @@ public static class DryRooms
     private static readonly List<Entry> entries = new List<Entry>();
     private static readonly List<MyEntity> found = new List<MyEntity>();
     private static Job job;
-    private static bool failed;
+    private static bool failed, flooding;
     private static int tick, restUntil, errors;
 
     public static bool Failed => failed;
@@ -89,8 +95,9 @@ public static class DryRooms
     }
 
     /// <summary>Every tick, after the bridge.</summary>
-    public static void Update(bool wanted)
+    public static void Update(bool wanted, bool rising)
     {
+        flooding = rising;
         if (failed)
             return;
         try
@@ -105,6 +112,8 @@ public static class DryRooms
             if (tick % LookEvery == 1)
                 LookAround(camera.Position);
             Read();
+            foreach (var x in entries)
+                if (x.Volume?.Flood != null && !x.Grid.Closed) Rise(x);
             Publish();
         }
         catch (Exception e)
@@ -176,9 +185,18 @@ public static class DryRooms
                 if ((done.Volume == null) != (done.For.Volume == null))
                     Log.Info(done.Volume == null ? $"Dry rooms: '{done.For.Grid.DisplayName}' has none any more"
                         : $"Dry rooms: '{done.For.Grid.DisplayName}', {done.Volume.Size.X} x {done.Volume.Size.Y} x {done.Volume.Size.Z} cells of {done.Volume.Cell} m, read in {done.Milliseconds:F1} ms");
-                // The same rooms stay the same object: nothing to send to the GPU again
+                // The levels rose on while it was read
+                Flood was = done.For.Volume?.Flood, now = done.Volume?.Flood;
+                if (was != null && now != null && done.Waters != null)
+                    now.Take(was, done.Waters);
+                if ((was == null) != (now == null))
+                    Log.Info(now == null ? $"Flooding: '{done.For.Grid.DisplayName}': over"
+                        : $"Flooding: '{done.For.Grid.DisplayName}': {now.Describe()}");
+                // The same rooms stay the same object
                 if (done.Volume == null || !done.Volume.Same(done.For.Volume))
                     done.For.Volume = done.Volume;
+                if (done.For.SettledAt == int.MaxValue)
+                    done.For.SettledAt = tick + Settling;
             }
             restUntil = tick + (int)Math.Min(done.Milliseconds * 0.06 * 5, 600);     // a sixth of one thread at most
         }
@@ -192,8 +210,9 @@ public static class DryRooms
             return;
         next.ReadAt = tick;
         bool moved = Afloat(next);
-        var mine = job = new Job { For = next, Min = next.Grid.Min, Max = next.Grid.Max, Up = next.Up, Level = next.Level };
         var known = next.Volume;
+        var mine = job = new Job { For = next, Min = next.Grid.Min, Max = next.Grid.Max, Up = next.Up, Level = next.Level,
+            Flooding = flooding && tick >= next.SettledAt, Waters = known?.Flood?.Waters() };
         var shape = next.Shape;
         ThreadPool.QueueUserWorkItem(_ =>
         {
@@ -202,8 +221,8 @@ public static class DryRooms
             {
                 lock (stamps)           // a job may still run when the session it was for has ended
                     mine.Shape = ReadShape(mine.For.Grid, mine.Min, mine.Max);
-                bool same = !moved && mine.Shape != null && mine.Shape.Same(shape);
-                mine.Volume = same ? known : DryVolume.Build(mine.Shape, mine.Up, mine.Level);
+                bool same = !moved && known?.Flood == null && mine.Shape != null && mine.Shape.Same(shape);
+                mine.Volume = same ? known : DryVolume.Build(mine.Shape, mine.Up, mine.Level, mine.Flooding, known, mine.Waters);
             }
             catch (Exception e) { mine.Error = e; }
             mine.Milliseconds = watch.Elapsed.TotalMilliseconds;
@@ -219,7 +238,23 @@ public static class DryRooms
     /// <summary>The sea's up and height in the grid's frame, kept while they change little. True: they are new.</summary>
     private static bool Afloat(Entry entry)
     {
-        var grid = entry.Grid;
+        double above = OverTheSea(entry.Grid, out Vector3 localUp, out Vector3 localCentre);
+        // Put somewhere else at once: no evening out, and what is dry there is no flood
+        bool jumped = double.IsNaN(entry.Above) || Math.Abs(above - entry.Above) > 3;
+        if (jumped && entry.SettledAt != int.MaxValue) entry.SettledAt = tick + Settling;
+        entry.Above = jumped ? above : entry.Above + (above - entry.Above) * Evened;
+        bool turned = !entry.Afloat || Vector3.Dot(localUp, entry.Up) < 0.9994f;       // 2 degrees
+        if (turned) entry.Up = localUp;
+        float level = Vector3.Dot(entry.Up, localCentre) - (float)entry.Above - Margin;
+        bool risen = turned || Math.Abs(level - entry.Level) > 0.08f;
+        if (risen) entry.Level = level;
+        entry.Afloat = true;
+        return risen;
+    }
+
+    /// <summary>How high the grid's middle is over the sea with its waves (m), and in the grid's frame the sea's up and that middle.</summary>
+    private static double OverTheSea(MyCubeGrid grid, out Vector3 localUp, out Vector3 localCentre)
+    {
         Vector3D centre = grid.PositionComp.WorldAABB.Center;
         double best = double.MaxValue, above = 0;
         Vector3D up = Vector3D.Up;
@@ -237,18 +272,23 @@ public static class DryRooms
             above = height;
             up = dir;
         }
-        // Put somewhere else at once: no evening out
-        entry.Above = double.IsNaN(entry.Above) || Math.Abs(above - entry.Above) > 3 ? above : entry.Above + (above - entry.Above) * Evened;
         MatrixD back = MatrixD.Transpose(grid.WorldMatrix);
-        var localUp = (Vector3)Vector3D.TransformNormal(up, back);
-        var localCentre = (Vector3)Vector3D.TransformNormal(centre - grid.WorldMatrix.Translation, back);
-        bool turned = !entry.Afloat || Vector3.Dot(localUp, entry.Up) < 0.9994f;       // 2 degrees
-        if (turned) entry.Up = localUp;
-        float level = Vector3.Dot(entry.Up, localCentre) - (float)entry.Above - Margin;
-        bool risen = turned || Math.Abs(level - entry.Level) > 0.08f;
-        if (risen) entry.Level = level;
-        entry.Afloat = true;
-        return risen;
+        localUp = (Vector3)Vector3D.TransformNormal(up, back);
+        localCentre = (Vector3)Vector3D.TransformNormal(centre - grid.WorldMatrix.Translation, back);
+        return above;
+    }
+
+    // ---- the rooms that fill and drain (step 7b)
+
+    private const int Settling = 600;           // ticks
+
+    private static void Rise(Entry entry)
+    {
+        var flood = entry.Volume.Flood;
+        double above = OverTheSea(entry.Grid, out _, out Vector3 localCentre);
+        flood.Run(1f / 60, Vector3.Dot(flood.Up, localCentre) - (float)above);
+        if (flood.Changed)
+            entry.ReadAt = Math.Min(entry.ReadAt, tick - ReadEvery);     // a room is the sea now, or dry: ask at once
     }
 
     private static void Publish()
@@ -265,7 +305,15 @@ public static class DryRooms
         n = 0;
         foreach (var x in entries)
             if (n < list.Length && x.Volume != null && !x.Grid.Closed)
-                list[n++] = new DryGrid { GridId = x.Grid.EntityId, RenderId = x.RenderId, World = x.Grid.WorldMatrix, Volume = x.Volume };
+            {
+                list[n] = new DryGrid { GridId = x.Grid.EntityId, RenderId = x.RenderId, World = x.Grid.WorldMatrix, Volume = x.Volume };
+                if (x.Volume.Flood != null)
+                {
+                    OverTheSea(x.Grid, out Vector3 up, out _);
+                    list[n].Surfaces = x.Volume.Flood.Show(up, out list[n].Levels);
+                }
+                n++;
+            }
         current = list;
     }
 

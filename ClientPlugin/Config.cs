@@ -41,6 +41,12 @@ public enum SsrQuality
     High,
 }
 
+public enum HullWaterDetail
+{
+    Normal,
+    Fine,
+}
+
 public enum LocalLightsMode
 {
     Off,
@@ -64,6 +70,7 @@ public class Config : INotifyPropertyChanged
     private Color seaColor = new Color(20, 90, 90);
     private WaterDebugView debugView = WaterDebugView.None;
     private WaterQuality quality = WaterQuality.High;
+    private WaterQuality basedOn = WaterQuality.High;
     private SsrQuality ssr = SsrQuality.Medium;
     private float glow = 1f;
     private bool ripples = true;
@@ -71,8 +78,10 @@ public class Config : INotifyPropertyChanged
     private bool gpuTiming = false;
     private bool useModUnderwaterFog = false;
     private bool dryRooms = true;
+    private bool flooding = true;
     private bool seaWaves = true;
-    private bool hullWater = false;
+    private bool hullWater = true;
+    private HullWaterDetail hullDetail = HullWaterDetail.Normal;
     private bool hullSpray = true;
     private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
@@ -101,7 +110,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref enabled, value);
     }
 
-    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, Local lights, Local light count and Local light shadows. Changing one of those switches to Custom.")]
+    [Dropdown(description: "Quality preset: sets Refraction, Reflections, Caustics, Ripples, Glow, Mesh detail, the dynamic water (simulated from High on, finer on Ultra), Local lights, Local light count and Local light shadows. Changing one of those switches to Custom.")]
     public WaterQuality Quality
     {
         get => quality;
@@ -110,6 +119,13 @@ public class Config : INotifyPropertyChanged
             if (SetField(ref quality, value))
                 ApplyPreset(value);
         }
+    }
+
+    /// <summary>The preset that was chosen last, which <see cref="WaterQuality.Custom"/> varies. Not in the dialog: what has no setting of its own goes by it.</summary>
+    public WaterQuality BasedOn
+    {
+        get => basedOn;
+        set => SetField(ref basedOn, value);
     }
 
     [Slider(2.5f, 6f, 0.25f, description: "Mesh density: a patch splits when the camera is closer than this many patch sizes. Higher is smoother far away and costs more vertices.")]
@@ -233,25 +249,39 @@ public class Config : INotifyPropertyChanged
     }
 
     [Separator("Dynamic water")]
-    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. In the works; costs a strong GPU's worth while a ship moves")]
+    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. On from the High preset on. Costs only while a ship moves near you, but then a good part of the frame rate on a slower graphics card.")]
     public bool HullWater
     {
         get => hullWater;
-        set => SetField(ref hullWater, value);
+        set => SetDriven(ref hullWater, value);
+    }
+
+    [Dropdown(description: "How fine the simulated water is. Fine: smaller waves, thinner foam and more drops, for strong graphics cards: more than twice the cost of Normal. Set by the Ultra preset.")]
+    public HullWaterDetail HullDetail
+    {
+        get => hullDetail;
+        set => SetDriven(ref hullDetail, value);
     }
 
     [Checkbox(description: "Drops and spray thrown up by the simulated water. Needs Hull water. Off is a little cheaper.")]
     public bool HullSpray
     {
         get => hullSpray;
-        set => SetField(ref hullSpray, value);
+        set => SetDriven(ref hullSpray, value);
     }
 
     [Checkbox(description: "No water inside airtight rooms, nor inside open boats until their rail goes under")]
     public bool DryRooms
     {
         get => dryRooms;
-        set => SetField(ref dryRooms, value);
+        set => SetDriven(ref dryRooms, value);
+    }
+
+    [Checkbox(description: "Dry rooms and open boats fill with water when their hull breaks, a door opens or their rail goes under, and drain when they are tight again, instead of at once. Only what you see: the ship's weight is up to the Water Mod. Needs Dry rooms.")]
+    public bool Flooding
+    {
+        get => flooding;
+        set => SetDriven(ref flooding, value);
     }
 
     [Separator("Lights")]
@@ -347,6 +377,12 @@ public class Config : INotifyPropertyChanged
             LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full;
             LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f };
             LocalLightShadows = q >= 2;
+            HullWater = q >= 2;
+            HullDetail = q >= 3 ? HullWaterDetail.Fine : HullWaterDetail.Normal;
+            HullSpray = true;       // costs nothing without HullWater
+            DryRooms = true;
+            Flooding = true;
+            BasedOn = preset;
         }
         finally
         {

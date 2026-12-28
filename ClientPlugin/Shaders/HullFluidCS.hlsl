@@ -1716,6 +1716,14 @@ static const float Fresh = 1 - exp(-Dt / 0.2);          // averaged over 0.2 s i
 #include "HullPatchKernels.hlsli"
 #endif
 
+// Foam and drops that run out of the box ahead or abeam thin out over its last metres, or they would end there as at a wall. Not
+// astern: there the trail goes on. b: m along the box and across
+float ToSides(float2 b)
+{
+    float2 size = N.xz * Dx;
+    return smoothstep(0, 5, size.x - b.x) * smoothstep(0, 4, min(b.y, size.y - b.y));
+}
+
 #if defined(K_PBLEND)
 // Once per frame: the patch between the last two steps, so that 20 to 30 steps a second do not show as jumps.
 Texture2D<float4> Before : register(t0);
@@ -1752,6 +1760,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float2 t = float2(dot(FoamBoxU.xyz, m), dot(FoamBoxV.xyz, m)) - 0.5;
     float depth = BoxSize.w - d.PosLife.y * Dx;
     float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
+    if (foam) a *= ToSides(d.PosLife.xz * Dx);
     float r = foam ? 1.0 + 1.1 * ((FoamHash(id.x * 7 + 3) & 0xffffff) / 16777216.0) : 2.2 + 1.5 * saturate(depth);
     // A texel is larger than a fleck of foam: share its area (r in eighths of a metre) between the four around it
     int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256;
@@ -1845,11 +1854,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // Nothing pops at the box's sides
     float2 size = N.xz * Dx;
     o.Strength *= saturate(min(min(b.x, size.x - b.x), min(b.z, size.y - b.z)) / 2);
-    o.Strength *= OffDeck(b);
+    o.Strength *= ToSides(b.xz) * OffDeck(b) * min(pow(Dx / 0.5, 3), 1);      // with finer cells a drop stands for less water
     if (o.Strength <= 0.01) return;
     o.Mist = smoothstep(7, 16, length(v));          // only fast water is torn into mist
     o.Pos = float3(b.x, b.y + SwellAt(b.xz).x, b.z);
-    o.Vel = v - float3(1, 0, 1) * (HullAt0.xyz + cross(HullSpin.xyz, b));
+    o.Vel = v - float3(1, 0, 1) * (HullAt0.xyz + cross(HullSpin.xyz, b)) - float3(PatchParams.w, 0, 0);
     uint at;
     InterlockedAdd(Args[1], 1, at);
     Args[0] = 6;                                    // cleared to 0 before: without drops nothing is drawn

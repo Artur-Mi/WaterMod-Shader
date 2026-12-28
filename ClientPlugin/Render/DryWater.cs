@@ -27,10 +27,12 @@ public static class DryWater
         public Vector4I Head;
         public Vector4 X0, Y0, Z0, X1, Y1, Z1, X2, Y2, Z2, X3, Y3, Z3;
         public Vector4I Size0, Size1, Size2, Size3;
+        public Vector4 Up0, Up1, Up2, Up3;
+        public Vector4 Low0, High0, Low1, High1, Low2, High2, Low3, High3;
     }
 
     private static Constants c;
-    private static readonly DryVolume[] sent = new DryVolume[MaxGrids];
+    private static readonly byte[][] sent = new byte[MaxGrids][];
     private static readonly int[] starts = new int[MaxGrids];
     private static readonly DryGrid[] grids = new DryGrid[MaxGrids];
     private static readonly MatrixD[] drawn = new MatrixD[MaxGrids];
@@ -41,12 +43,19 @@ public static class DryWater
     /// <summary>The camera is in a dry room or right beside one, in this frame.</summary>
     public static bool CameraDry { get; private set; }
 
+    /// <summary>Rooms with water of their own are among them (step 7b).</summary>
+    public static bool Flooding { get; private set; }
+    public static int Count => count;
+    public static ref readonly DryGrid Grid(int i) => ref grids[i];
+    /// <summary>Where the renderer draws that grid in this frame.</summary>
+    public static ref readonly MatrixD Drawn(int i) => ref drawn[i];
+
     public static void ResetForSession() => failed = false;
 
     public static void Clear()
     {
         count = 0;
-        CameraDry = false;
+        CameraDry = Flooding = false;
     }
 
     /// <summary>Once per frame, before the sea is drawn. False: no dry room near the camera.</summary>
@@ -74,17 +83,20 @@ public static class DryWater
                 var volume = list[i].Volume;
                 Vector3D eye = camera - m.Translation;
                 var local = new Vector3((float)Vector3D.Dot(eye, m.Right), (float)Vector3D.Dot(eye, m.Up), (float)Vector3D.Dot(eye, m.Backward));
-                CameraDry |= volume.IsNear(local);
+                DryLevels levels = list[i].Levels;
+                CameraDry |= volume.IsNear(local, levels);
+                Flooding |= volume.Flood != null;
+                var up = new Vector4(levels.Up * volume.Cell, Vector3.Dot(levels.Up, volume.Origin));
                 Vector3 q = (local - volume.Origin) / volume.Cell;
                 var x = new Vector4((Vector3)m.Right / volume.Cell, q.X);
                 var y = new Vector4((Vector3)m.Up / volume.Cell, q.Y);
                 var z = new Vector4((Vector3)m.Backward / volume.Cell, q.Z);
                 switch (i)
                 {
-                    case 0: c.X0 = x; c.Y0 = y; c.Z0 = z; break;
-                    case 1: c.X1 = x; c.Y1 = y; c.Z1 = z; break;
-                    case 2: c.X2 = x; c.Y2 = y; c.Z2 = z; break;
-                    default: c.X3 = x; c.Y3 = y; c.Z3 = z; break;
+                    case 0: c.X0 = x; c.Y0 = y; c.Z0 = z; c.Up0 = up; c.Low0 = levels.Low; c.High0 = levels.High; break;
+                    case 1: c.X1 = x; c.Y1 = y; c.Z1 = z; c.Up1 = up; c.Low1 = levels.Low; c.High1 = levels.High; break;
+                    case 2: c.X2 = x; c.Y2 = y; c.Z2 = z; c.Up2 = up; c.Low2 = levels.Low; c.High2 = levels.High; break;
+                    default: c.X3 = x; c.Y3 = y; c.Z3 = z; c.Up3 = up; c.Low3 = levels.Low; c.High3 = levels.High; break;
                 }
             }
             Send(n);
@@ -92,7 +104,7 @@ public static class DryWater
             c.Size1 = SizeOf(1, n);
             c.Size2 = SizeOf(2, n);
             c.Size3 = SizeOf(3, n);
-            c.Head = new Vector4I(n, CameraDry ? 1 : 0, 0, 0);
+            c.Head = new Vector4I(n, CameraDry ? 1 : 0, Flooding ? 1 : 0, 0);
             count = n;
             return true;
         }
@@ -112,7 +124,7 @@ public static class DryWater
     {
         bool same = cells?.Buffer != null && !cells.Buffer.IsDisposed && n == sentCount;
         for (int i = 0; same && i < n; i++)
-            same = sent[i] == grids[i].Volume;
+            same = sent[i] == grids[i].Volume.Data;
         if (same)
             return;
         foreach (int other in new[] { WaterRenderer.GlobalsSize, WaterRenderer.InstancesSize, WaterLights.CbSize, Marshal.SizeOf(typeof(HullConstants)) })
@@ -137,7 +149,7 @@ public static class DryWater
         if (old?.Buffer != null && !old.Buffer.IsDisposed)
             MyManagers.Buffers.Dispose(old);
         for (int i = 0; i < MaxGrids; i++)
-            sent[i] = i < n ? grids[i].Volume : null;
+            sent[i] = i < n ? grids[i].Volume.Data : null;
         sentCount = n;
     }
 

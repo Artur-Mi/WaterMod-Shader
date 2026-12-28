@@ -58,6 +58,7 @@ namespace FluidBox
             faults = 0;
             Shapes();
             Pace();
+            Boxes();
             for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
             Placement(gpu, 5, true);
             DryCheck.Run(gpu, Say);
@@ -71,11 +72,12 @@ namespace FluidBox
         static void Pace()
         {
             var rnd = new Random(1);
+            foreach (double dx in new[] { 0.5, 0.375 })            // High, Ultra
             foreach (double top in new[] { 3.0, 8.65, 14 })
             foreach (double fps in new[] { 120.0, 60, 41.7, 30.9, 25, 20 })
             {
                 var time = new HullBox.StepTime();
-                time.SetSpeed(top, 0.5);
+                time.SetSpeed(top, dx);
                 time.Reset();
                 int steps = 0;
                 double halves = 0, game = 0, water = 0;
@@ -83,7 +85,7 @@ namespace FluidBox
                 for (int frame = 0; frame < 60 * fps; frame++)
                 {
                     double seconds = (0.8 + 0.4 * rnd.NextDouble()) / fps;
-                    time.SetSpeed(top * (1 + 0.3 * Math.Sin(frame / fps)), 0.5);     // speeds up and slows down
+                    time.SetSpeed(top * (1 + 0.3 * Math.Sin(frame / fps)), dx);     // speeds up and slows down
                     time.Add(seconds);
                     bool count = frame > 10 * fps;
                     if (count) game += seconds;
@@ -95,8 +97,50 @@ namespace FluidBox
                         if (count) { water += time.Now; steps++; }
                     }
                 }
-                Say($"the water's time against the game's at {fps} fps, {top} m/s, {steps / game:0} steps a second", Math.Abs(water / game - 1), 0.02, "");
+                Say($"the water's time against the game's at {fps} fps, {top} m/s, cells of {dx} m, {steps / game:0} steps a second", Math.Abs(water / game - 1), 0.02, "");
             }
+        }
+
+        /// <summary>The box of a ship that brakes (HullBox.RunOn) and the one of Ultra.</summary>
+        static void Boxes()
+        {
+            var box = new HullBox();
+            bool fits = box.LayOut(20, 7.5f, 1.5f, true);
+            Say($"Ultra's box: {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m", fits && box.Dx == 0.375f && box.Nx * box.Ny * box.Nz <= 330000 ? 0 : 1, 0, "wrong");
+            box.LayOut(20, 7.5f, 1.5f);
+            Say($"High's box: {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m", box.Dx == 0.5f && box.Nx * box.Ny * box.Nz <= 140000 ? 0 : 1, 0, "wrong");
+            box.LayOut(90, 20, 6, true);
+            Say($"Ultra with a ship too large for it: cells of {box.Dx} m", box.Dx > 0.375f ? 0 : 1, 0, "wrong");
+
+            const float furthest = 26;
+            var ends = new List<double>();
+            foreach (float fps in new[] { 20f, 40, 120 })
+            {
+                // From 25 m/s by 30 m/s2 to a stop, 6 s there, then off again at 8 m/s
+                var run = new HullBox.RunOn();
+                float ship = 25, dt = 1 / fps, was = 0, over = 25;
+                double jump = 0, out_ = 0, back = 0;
+                for (float t = 0; t < 20; t += dt)
+                {
+                    ship = t < 1 ? 25 : t < 8 ? Math.Max(0, ship - 30 * dt) : Math.Min(8, ship + 2 * dt);
+                    run.Next(ship, dt, furthest);
+                    out_ = Math.Max(out_, Math.Max(-run.Metres, run.Metres - furthest));
+                    // Over the water the box may slow down as the water ahead of it does, not stop dead
+                    float now = ship + (run.Metres - was) / dt;
+                    if (t > 1 && t < 8) { jump = Math.Max(jump, over - now - 15 * dt); back = Math.Max(back, -now); }
+                    over = now; was = run.Metres;
+                    if (t < 8) { if (t + dt >= 8) ends.Add(run.Metres); }
+                }
+                Say($"a ship that brakes at {fps} fps: its box beyond its reach", out_, 0.001, "m");
+                Say($"a ship that brakes at {fps} fps: its box goes back over its foam", back, 0.6, "m/s");
+                Say($"a ship that brakes at {fps} fps: where its box is once it has sailed on", run.Metres, 0.1, "m");
+                Say($"a ship that brakes at {fps} fps: its box stops dead", jump, 2, "m/s");
+            }
+            Say($"its box runs {ends[0]:0.0}, {ends[1]:0.0} and {ends[2]:0.0} m ahead at 20, 40 and 120 fps", ends.Max() - ends.Min(), 1.5, "m");
+            var gentle = new HullBox.RunOn();
+            double most = 0;
+            for (float v = 10; v > 0; v -= 3 / 60f) { gentle.Next(v, 1 / 60f, furthest); most = Math.Max(most, gentle.Metres); }
+            Say("a ship that slows down gently: how far its box leaves it", most, 0.01, "m");
         }
 
         static void Shapes()
@@ -206,7 +250,7 @@ namespace FluidBox
             var ship = new HullState(1, 1, field, 0, world0, v, spin, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
 
             var box = new HullBox();
-            if (!box.LayOut(ship, water, world0, out _, out _, out _) || !box.Place(ship, water, world0)) { faults++; Console.WriteLine("FAIL no box"); return; }
+            if (!box.LayOut(ship, water, world0, false, out _, out _, out _) || !box.Place(ship, water, world0)) { faults++; Console.WriteLine("FAIL no box"); return; }
             var on = new FieldOnGpu(gpu, field, box.Nx * box.Nz);
             var test = gpu.Compile("FieldTest.hlsl", "FIELD_TEST");
             gpu.FieldMode = true;

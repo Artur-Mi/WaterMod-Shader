@@ -35,6 +35,9 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   frame rate with and without and leaves pictures from the side, the bow, the stern and above. Played 2026-12-27: passes, with
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
+- `flooding` (M8 step 7b) opens the door of `dryroom`'s room under water: the water must come in bit by bit and drain once the door is shut;
+  then a block is broken out and it must fill up to the sea. **Not played yet.** Without the game: `python3 tools/fluid.py field` (the
+  volumes, the rates and the drawn cells), `python3 tools/fluid.py surface --waterline 4` (pictures of a room filling).
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
   it is found (red), and the frame rate on each: the levels take turns every
   second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.
@@ -69,7 +72,7 @@ the key: it runs any code on this machine.**
 `python3 tests/run.py` does all of it, side by side. On their own:
 
 1. `python tools/compile_shaders.py` from the repository root. It flattens includes like `ShaderSet` and compiles all
-   permutations (139) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
+   permutations (141) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
    ([architecture](architecture.md#shaders-and-permutations)); a scene in the game fails when they do not fit. What has not changed since it last compiled is not
    compiled again (`build/shaders/compiled.txt`; delete it to compile all). It finds the game's `Content/Shaders` from `<Bin64>`
    in `Directory.Build.props.user` or from Steam, or takes the folder as an argument. On Linux it uses the game's own

@@ -114,6 +114,7 @@ namespace FluidBox
 
         // P6: the hull's pose when K_SOLID last ran (its faces only change when it moves in the box); the box's moves
         // since the last sort, composed (x' = R x + t, cells); refills since the last sort.
+        int solidPrims = -1;
         float solidX = float.NaN, solidY, solidZ, solidYaw;
         double accCos = 1, accSin, accTx, accTz;
         int seedsSinceSort;
@@ -276,9 +277,10 @@ namespace FluidBox
                 t?.Mark("move box");
             }
             SetK();
-            if (Hull.Riding || float.IsNaN(solidX) || Hull.X != solidX || Hull.Y != solidY || Hull.Z != solidZ || Hull.Yaw != solidYaw)
+            if (Hull.Riding || float.IsNaN(solidX) || Hull.Prims.Count != solidPrims || Hull.X != solidX || Hull.Y != solidY || Hull.Z != solidZ || Hull.Yaw != solidYaw)
             {
                 Run(csSolid, Groups(NumFaces), new GpuBuffer[0], new[] { Open });
+                solidPrims = Hull.Prims.Count;      // a plate of it may break out
                 solidX = Hull.X; solidY = Hull.Y; solidZ = Hull.Z; solidYaw = Hull.Yaw;
                 t?.Mark("solid");
             }

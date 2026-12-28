@@ -27,31 +27,36 @@ public sealed class HullBox
 {
     private const float Ahead = 10, Behind = 16, Beside = 12, Above = 4, LeastDepth = 6, MostDepth = 12;    // m
     private const float UsefulLength = 55;      // m: a box this long shows a bow and some wake; shorter ones get bigger cells
-    private const int MaxCells = 140000;        // D8
+    private const int MaxCells = 140000, MaxFineCells = 330000;        // D8; the second for Ultra
     private const double TicksPerSecond = 60;   // of game time: the simulation's steps are counted in game time
-    private static readonly float[] CellSizes = { 0.5f, 0.75f, 1 };
+    private const float FineCell = 0.375f;      // m, tried before the others for HullWaterDetail.Fine
+    private static readonly float[] CellSizes = { FineCell, 0.5f, 0.75f, 1 };
 
     public HullConstants H;
     public int Nx, Ny, Nz;
     /// <summary>Cell size and the calm sea's height over the floor (m).</summary>
     public float Dx, Rest;
-    /// <summary>The bow wave nears this height over the sea (m) and never passes it: a twelfth of the ship's width, one cell at most.</summary>
+    /// <summary>The bow wave nears this height over the sea (m) and never passes it: a twelfth of the ship's width, one cell or 0.5 m at most.</summary>
     public float Highest;
-    public static float HighestFor(float beam, float dx) => MathHelper.Clamp(beam / 12, 0.2f, dx);
-    /// <summary>From the hull's middle to the box's, along the ship (m).</summary>
+    public static float HighestFor(float beam, float dx) => MathHelper.Clamp(beam / 12, 0.2f, Math.Max(dx, 0.5f));
+    /// <summary>From the hull's middle to the box's, along the ship (m), while the ship does not brake.</summary>
     public float Shift;
+    /// <summary>How far the box has run on ahead of there.</summary>
+    public RunOn Lead;
+    private float furthest;
 
     /// <summary>The box's low corner in the world and its axes.</summary>
     public Vector3D Corner, X, Y, Z;
     private Vector3D lastCorner, lastX, lastY, lastZ;
     private bool haveLast;
 
-    /// <summary>The whole hull at 0.5 m if it fits, else the bow part of it; bigger cells when that would be too short.</summary>
-    public bool LayOut(float length, float beam, float draft)
+    /// <summary>The whole hull at 0.5 m if it fits, else the bow part of it; bigger cells when that would be too short. fine: smaller ones first.</summary>
+    public bool LayOut(float length, float beam, float draft, bool fine = false)
     {
         haveLast = false;
         foreach (float dx in CellSizes)
         {
+            if (dx < 0.5f && !fine) continue;
             int rest = Cells(MathHelper.Clamp(draft + 3, LeastDepth, MostDepth), dx);
             Dx = dx;
             Highest = HighestFor(beam, dx);
@@ -59,8 +64,10 @@ public sealed class HullBox
             Ny = rest + Cells(Above, dx);
             Nz = Cells(beam + 2 * Beside, dx);
             float whole = length + Ahead + Behind;
-            Nx = Math.Min(Cells(whole, dx), MaxCells / (Ny * Nz));
+            Nx = Math.Min(Cells(whole, dx), (fine ? MaxFineCells : MaxCells) / (Ny * Nz));
             Shift = length / 2 + Ahead - Nx * dx / 2;
+            furthest = Math.Max(Nx * dx - Ahead - MathHelper.Clamp(length / 2, 4, 10), 0);       // some of the ship stays in it
+            Lead = default;
             H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
             if (Nx * dx >= Math.Min(whole, UsefulLength))
                 return true;
@@ -71,7 +78,7 @@ public sealed class HullBox
     private static int Cells(float metres, float dx) => (int)Math.Ceiling(metres / dx - 1e-3f);
 
     /// <summary>For a ship at world (its grid's matrix, as drawn). False when it stands on end.</summary>
-    public bool LayOut(HullState ship, WaterSnapshot water, in MatrixD world, out float length, out float beam, out float draft)
+    public bool LayOut(HullState ship, WaterSnapshot water, in MatrixD world, bool fine, out float length, out float beam, out float draft)
     {
         Vector3 size = ship.Field.Max - ship.Field.Min;
         length = Vector3.Dot(size, Vector3.Abs(new Vector3(ship.Ahead)));
@@ -80,7 +87,7 @@ public sealed class HullBox
         Vector3D middle = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world) - water.Center;
         double r = middle.Normalize();
         draft = (float)(water.Radius + Vector3D.Dot(middle, water.TideDirection) * water.TideHeight - r + height / 2);
-        return LayOut(length, beam, draft);
+        return LayOut(length, beam, draft, fine);
     }
 
     /// <summary>Puts the box around the ship as it lies now. False when the ship stands on end.</summary>
@@ -91,7 +98,7 @@ public sealed class HullBox
         ahead -= up * Vector3D.Dot(ahead, up);
         if (ahead.Normalize() < 0.3)
             return false;
-        Y = Vector3D.Normalize(middle + ahead * Shift - water.Center);
+        Y = Vector3D.Normalize(middle + ahead * (Shift + Lead.Metres) - water.Center);
         X = Vector3D.Normalize(ahead - Y * Vector3D.Dot(ahead, Y));
         Z = Vector3D.Cross(X, Y);
         double level = water.Radius + Vector3D.Dot(Y, water.TideDirection) * water.TideHeight;
@@ -141,6 +148,38 @@ public sealed class HullBox
         haveLast = true;
     }
 
+    /// <summary>Once a frame, before <see cref="Place"/>; seconds of game time since the last.</summary>
+    public void Run(HullState ship, float seconds) => Lead.Next((float)Vector3D.Dot(ship.Velocity, X), seconds, furthest);
+
+    /// <summary>
+    /// A ship that brakes hard leaves its bow wave and foam running on ahead: at the end of a box that stopped with it they stood as before
+    /// a wall. So the box runs on, slowing down as such water does, and waits there for the ship to sail on.
+    /// </summary>
+    public struct RunOn
+    {
+        private const float Slowing = 4;        // m/s2, of the water ahead; a ship that brakes no harder keeps its box where it is
+        /// <summary>How far ahead of its place it is (m), and how fast it goes from there (m/s, against the ship).</summary>
+        public float Metres, Speed;
+        private float overWater;
+        /// <summary>The box still follows the water, with the ship behind.</summary>
+        public bool Running => Speed > 0.5f;
+        /// <summary>The box's own speed through the water (m/s).</summary>
+        public float OverWater => overWater;
+
+        /// <param name="ship">its speed ahead (m/s)</param>
+        public void Next(float ship, float seconds, float furthest)
+        {
+            overWater = Math.Max(ship, overWater - Slowing * seconds);
+            float past = overWater - ship;
+            if (past > 0.5f)
+                Speed = Math.Min(past, (float)Math.Sqrt(2 * Slowing * Math.Max(furthest - Metres, 0)));     // softly to its end
+            else
+                // It lies still until the ship has caught up with it: going back, it would wipe the foam away that lies behind it
+                Speed = Math.Max(-Math.Min(Math.Max(Math.Abs(ship), 0.5f), 1.5f * Metres), Speed - 5 * seconds);
+            Metres = MathHelper.Clamp(Metres + Speed * seconds, 0, furthest);
+        }
+    }
+
     /// <summary>
     /// How much time a step of the simulation stands for (D3). The ship may go 0.8 of a cell in it: further, and water flies loose where it
     /// should not. So a slow ship needs fewer steps, and they are what costs. Fewer still run when the game is slow, and the ship goes its
@@ -150,22 +189,26 @@ public sealed class HullBox
     public struct StepTime
     {
         public const double Shortest = 1.0 / 30, Longest = 1.0 / 20;    // s, of a usual step; looked at offline from 1/30 to 1/20
-        private const double Least = 1.0 / 36, Most = 1.0 / 16, CellsInAStep = 0.8;
-        private double since, late;
+        private const double Most = 1.0 / 16, CellsInAStep = 0.8;
+        private double since, late, shortest;                           // the smaller cells of HullWaterDetail.Fine need shorter steps
         /// <summary>What a step should take at the ship's speed (s): how often they are due. Set by <see cref="SetSpeed"/>.</summary>
         public double Usual;
         /// <summary>Of a step now (s).</summary>
         public double Now;
         public void Reset() { since = 0; late = 1; Now = Usual; }
         /// <summary>speed: of the hull through the water, where it is fastest (m/s); dx: a cell (m). Before anything else.</summary>
-        public void SetSpeed(double speed, double dx) => Usual = MathHelper.Clamp(CellsInAStep * dx / Math.Max(speed, 0.01), Shortest, Longest);
+        public void SetSpeed(double speed, double dx)
+        {
+            shortest = Shortest * Math.Min(dx / 0.5, 1);
+            Usual = MathHelper.Clamp(CellsInAStep * dx / Math.Max(speed, 0.01), shortest, Longest);
+        }
         /// <summary>Game time that went by. A long gap is no measure of the pace.</summary>
         public void Add(double seconds) => since = seconds > 0.5 ? Now : since + seconds;
         /// <summary>A step starts.</summary>
         public void Next()
         {
             late += (Math.Min(since, 0.15) / Usual - late) * 0.05;
-            Now = MathHelper.Clamp(Usual * late, Least, Most);
+            Now = MathHelper.Clamp(Usual * late, shortest / 1.2, Most);
             since = 0;
         }
     }
@@ -256,9 +299,10 @@ public sealed class HullBox
     }
 
     /// <summary>For the sea's shaders: from metres off the camera to the box's metres.</summary>
-    public void SetView(Vector3D camera)
+    /// <param name="late">how much older than this frame the waves are that it shows (s): a box that runs on was not so far then</param>
+    public void SetView(Vector3D camera, float late = 0)
     {
-        Vector3D from = camera - Corner;
+        Vector3D from = camera - (Corner - X * (Lead.Speed * late));
         H.BoxAxisX = new Vector4((Vector3)X, (float)Vector3D.Dot(from, X));
         H.BoxAxisY = new Vector4((Vector3)Y, (float)Vector3D.Dot(from, Y));
         H.BoxAxisZ = new Vector4((Vector3)Z, (float)Vector3D.Dot(from, Z));

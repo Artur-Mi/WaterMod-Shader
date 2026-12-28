@@ -143,12 +143,14 @@ public static class HullFluid
         int tx = (nx + 3) / 4, ty = (ny + 3) / 4, tz = (nz + 3) / 4, tiles = tx * ty * tz, keys = tiles * 64;
         int pool = (int)(nx * nz * bandCells * 8 * 1.3f);
         loosePerStep = 8 * (ny * (nx + nz) + nx * nz / 2);
+        // Finer cells hold more particles, each of less water: as many more of them would throw up drops and foam (looked at offline)
+        float share = Math.Min((float)Math.Pow(dx / 0.5, 3), 1);
         k = new SimConstants
         {
             Nx = nx, Ny = ny, Nz = nz, NumParticles = pool, OffV = offV, OffW = offW, NumFaces = faces, Dx = dx, Dt = (float)stepTime.Now,
             Gravity = 9.81f, Omega = 1.7f, PPC = 8, RestY = rest / dx, NumKeys = keys, NumTiles = tiles, TilesX = tx, TilesY = ty, TilesZ = tz,
             Boundary = 3, SpongeCells = sponge, SpongeRate = 4, BandY = rest / dx - bandCells, AccMove = new Vector4(1, 0, 0, 0), NumDiffuse = WhitePool,
-            WhiteK = new Vector4(10, 20, 10, 0.1f), WhiteTauA = new Vector4(10, 30, 0.2f, 1), WhiteTauB = new Vector4(5, 30, 0.5f, 5),
+            WhiteK = new Vector4(10 * share, 20 * share, 10 * share, 0.1f), WhiteTauA = new Vector4(10, 30, 0.2f, 1), WhiteTauB = new Vector4(5, 30, 0.5f, 5),
             WhiteMisc = new Vector4(8, 0.3f, 10, 0.25f), WhitePhi = new Vector4(0.2f, 0.8f, 0, 0),
         };
         particles = Make("Particles", pool, 48); sorted = Make("Sorted", pool, 48); counter = Make("Counter", 8, 4);
@@ -242,7 +244,7 @@ public static class HullFluid
     /// <summary>Every frame. Outside the timer's brackets: some 0.01 ms.</summary>
     private static void BlendPatch(MyRenderContext rc)
     {
-        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), strength, k.Dt, 0);
+        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), strength, k.Dt, box.Lead.Speed);
         BeginHalf(rc);
         RunOver(rc, Kernel.PatchBlend, 2 * k.Nx, 2 * k.Nz, patches[4], patches[5 - patchNow], patches[patchNow]);
     }
@@ -531,13 +533,14 @@ public static class HullFluid
     private static long laidOutFor;
     private static Vector3I laidOutAhead, laidOutUp;
     private static Vector3 laidOutSize;
-    private static bool tooWide;
+    private static bool tooWide, laidOutFine;
 
     /// <summary>
     /// The ship and its box as they are drawn in this frame. The place comes from the renderer's own object of the grid:
     /// the game thread may already be a tick further than what is on the screen. False: no ship to simulate.
     /// </summary>
-    private static bool PrepareShip(WaterSnapshot[] waters)
+    /// <param name="seconds">of game time since the last frame</param>
+    private static bool PrepareShip(WaterSnapshot[] waters, double seconds)
     {
         ship = HullShape.Current;
         shipWater = null;
@@ -555,10 +558,12 @@ public static class HullFluid
 
         var f = ship.Field;
         Vector3 size = f.Max - f.Min;
-        if (laidOutFor != ship.GridId || laidOutAhead != ship.Ahead || laidOutUp != ship.Up || (size - laidOutSize).AbsMax() > 2)
+        bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
+        if (laidOutFor != ship.GridId || laidOutFine != fine || laidOutAhead != ship.Ahead || laidOutUp != ship.Up || (size - laidOutSize).AbsMax() > 2)
         {
-            tooWide = !box.LayOut(ship, shipWater, shipWorld, out float length, out float beam, out float draft);
+            tooWide = !box.LayOut(ship, shipWater, shipWorld, fine, out float length, out float beam, out float draft);
             laidOutFor = ship.GridId;
+            laidOutFine = fine;
             laidOutAhead = ship.Ahead;
             laidOutUp = ship.Up;
             laidOutSize = size;
@@ -566,7 +571,10 @@ public static class HullFluid
             Log.Info(tooWide ? $"Hull water: a hull of {length:F0} x {beam:F0} m is too wide to simulate"
                 : $"Hull water: hull {length:F0} x {beam:F0} m, {draft:F1} m deep; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m");
         }
-        return !tooWide && box.Place(ship, shipWater, shipWorld);
+        if (tooWide)
+            return false;
+        box.Run(ship, (float)seconds);
+        return box.Place(ship, shipWater, shipWorld);
     }
 
     private static void MoveShip(long now)
@@ -583,12 +591,12 @@ public static class HullFluid
     {
         Vector3D v = ship.Velocity;
         float speed = (float)(v - box.Y * Vector3D.Dot(v, box.Y)).Length();
-        moving = speed > (moving ? 1.5f : 2.5f);
+        moving = speed > (moving ? 1.5f : 2.5f) || moving && box.Lead.Running;
         strength = MathHelper.Clamp(strength + (float)seconds * (moving ? 1 : -0.25f), 0, 1);
         return moving || strength > 0;
     }
     /// <summary>How fast the hull goes through the water at the end that swings most when it turns (m/s).</summary>
-    private static double SpeedInBox() => ship.Velocity.Length() + Math.Abs(Vector3D.Dot(ship.Spin, box.Y)) * 0.5 * box.Nx * box.Dx;
+    private static double SpeedInBox() => Math.Max(ship.Velocity.Length(), box.Lead.OverWater) + Math.Abs(Vector3D.Dot(ship.Spin, box.Y)) * 0.5 * box.Nx * box.Dx;
 
     private static bool moving;
     private static float strength;
@@ -601,6 +609,7 @@ public static class HullFluid
         starting = true;
         halves = 0;
         strength = 0;
+        box.Lead = default;
         box.DropMove();
         if (restingSince == 0)
             restingSince = now;
@@ -628,7 +637,7 @@ public static class HullFluid
     {
         if (!viewReady || Failed)
             return;
-        box.SetView(camera);
+        box.SetView(camera, 1.5f * k.Dt);
         IConstantBuffer cb = rc.GetObjectCB(Marshal.SizeOf(typeof(HullConstants)));
         var m = MyMapping.MapDiscard(rc, cb);
         m.WriteAndPosition(ref box.H);
@@ -742,8 +751,8 @@ public static class HullFluid
             long now = Stopwatch.GetTimestamp();
             if (real)
             {
-                bool there = PrepareShip(waters);
                 double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
+                bool there = PrepareShip(waters, Math.Min(since, 0.1) * pace);
                 if (there)
                     pace = shipWater.TicksPerSecond / 60;
                 lastFrame = now;

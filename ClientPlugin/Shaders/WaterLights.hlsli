@@ -72,10 +72,24 @@ bool LightTouchesPixel(uint i, float2 pixel)
     return all(pixel >= r.xy) && all(pixel <= r.zw);
 }
 
+// M8 step 7b: while the water of a flooding room is lit, the lamps are over or under that, not the sea: a point of it, and its up.
+static bool RoomWater = false;
+static float3 RoomWaterAt = 0, RoomWaterUp = 0;
+
+// Height above the mean sea surface (m)
+float LightHeight(uint i)
+{
+#ifdef DRY_ROOMS
+    if (RoomWater)
+        return dot(Lights[i].PosRange.xyz - RoomWaterAt, RoomWaterUp);
+#endif
+    return Lights[i].UpHeight.w;
+}
+
 // 1 for a light above the water, 0 under it; blended over +-0.5 m so a light crossing the surface does not pop.
 float LightAboveWater(uint i)
 {
-    return saturate(0.5 + Lights[i].UpHeight.w);
+    return saturate(0.5 + LightHeight(i));
 }
 
 // Metres of water on the straight path from light i to x (camera-relative world). Depths are measured from the mean sea
@@ -83,7 +97,7 @@ float LightAboveWater(uint i)
 float WaterPathFromLight(uint i, float3 x)
 {
     float3 c = Lights[i].PosRange.xyz;
-    float zl = -Lights[i].UpHeight.w;
+    float zl = -LightHeight(i);
     float zx = zl - dot(Lights[i].UpHeight.xyz, x - c);
     float len = length(x - c);
     if (zl >= 0 && zx >= 0)

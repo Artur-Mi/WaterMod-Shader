@@ -1,7 +1,8 @@
 # M8: Hull water
 
-Status (2026-12-27): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
-the sea) played in game by the scene `bowwave`, dearer than its budget. The user has not confirmed any of them in game yet.
+Status (2026-12-28): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
+the sea) played in game by the scene `bowwave`, dearer than its budget. The user has not confirmed any of them in game yet. Step 7b (flooding): the levels are built
+and checked offline, not played; the simulated burst exists in the prototype only.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -20,9 +21,12 @@ against the 2.0 ms proposed: the middle row of the gate. The budget itself is st
 
 **Steps 3 and 4:** real ships' hulls, and dry rooms.
 
-**Step 5 is in the sea** (seen in the pictures of the scene `bowwave`; the user's word on the look is open): with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
+**Step 5 is in the sea** (seen in the pictures of the scene `bowwave`; the user's word on the look is open): with `HullWater` on (on from High since 2026-12-28), the nearest moving ship's simulated water lifts and tilts the sea
 around it. The gate's trims are **not** in: the band is still 3 m deep and the box 55 × 31.5 m, as in the look the user
 accepted; whether they are needed is decided on the cost the scene `bowwave` reports. The foam trail (step 6) and the spray (step 7) are played in the game too, by the same scene; the look is not yet confirmed by the user.
+
+**Step 7b, flooding:** rooms with a hole fill as a level, through the hole's real size, and drain when tight again (`Flood`,
+`FloodSurfaces`). Built and checked offline, not played in the game. The simulated burst (D18) runs in the prototype: `fluid.py follow --boat hold`.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -154,6 +158,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   1/16 s): the ship goes its whole way whatever the frame rate, and steps of a fixed 1/30 s made a thin band of foam out of the
   bow wave (2026-12-27). *Changed 2026-12-28:* how many steps are due goes by the ship's speed, 20 to 30 a second, so that it moves 0.8 of a
   cell in one (0.5 m cells: 20 up to 8 m/s, 25 at 10, 30 from 12 on), with turning counted at the hull's ends. Further than that, water flies loose.
+  With the finer cells of Ultra it is 20 to 38 steps, for the same reason.
 - **D4. No readback.** Nothing goes from the GPU to the CPU except the timer's queries.
 - **D5. It is drawn as part of the sea, not as an object of its own.** Per step a small kernel turns the particles into a
   height and slope patch over the box; `WaterVS` adds the height to the swell and `WaterPS` the slope to the normal, both
@@ -168,6 +173,12 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D8. The box follows the hull's size, under a cap of 140 000 cells.** Cells are 0.5 m when the box fits; else the box
   covers the bow only, then 0.75 or 1 m cells (the frigate: 1.3 ms per step at 1 m). Hulls under about 6 m get none:
   the jetski needs 0.25 m cells and about 28 ms per frame.
+  *Added 2026-12-28:* `HullDetail` Fine (Ultra) takes 0.375 m cells under a cap of 330 000; a ship too large for that gets the
+  layout above. The number of drops and foam particles is kept per volume of water, not per cell, or the finer water turns white.
+- **D21. The box runs on when a ship brakes** (asked for by the user, 2026-12-28: "so we don't see a wall stopping the foam"). The foam ahead of a
+  ship that stops hard keeps its speed and met the box's front as a straight wall. So the box leaves the ship behind and slows down by
+  4 m/s² only, as far as its layout allows, then lies still in the sea until the ship catches up (`HullBox.RunOn`). A ship that slows
+  down more gently than that keeps its box. Foam and drops also thin out over the last 5 m before the front and 4 m before the sides, not astern, where the trail leaves the box.
 - **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
   works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
   6; cells closed off from the sides count as solid, layer by layer, so an open boat stays dry. The GPU looks it up in
@@ -222,10 +233,13 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     large block at 2 m depth lets in 23 m³/s; the test room (420 m³) fills in about 20 s. The same sum tells the simulation's
     rate from outside whether it is believable. When the simulated room is full or calm, it is handed to the level and the
     box is free again; at the height of the sea the room is given up and is the sea.
+  - *As built (2026-12-28), the levels:* a hole counts as one 10 s after the ship was first seen whole. An opening counts only as far as it lies under the higher
+    water, so an open boat fills over its rail like over a weir. A room fills to the sea and is the sea then; closed again, it drains in about 30 s.
   - *Open questions, the user's:* does a hole low in the hull leave an air pocket (the simulation knows no air pressure, so its
     first version fills to the top)? Does a room closed again drain (proposed: in about 30 s, the game has no bilge pump)?
 - **D19. What a flooding room draws.** A cell is dry when it is in a dry room and above that room's water: a room number per
-  cell beside D14's byte, and up to 8 levels in b11. The surface is step 5's height patch, with the room's ceiling over it;
+  cell in D14's byte (its upper half: 0 wet, 1 dry, 2 to 9 a flooding room), and up to 8 levels per grid in b11. Without the simulation the surface is a level
+  square cut to the room's cells, drawn in the sea's first step so that all of the sea's light is on it, with foam around the hole. With it, the surface is step 5's height patch, with the room's ceiling over it;
   the jet, which a height patch cannot show, is step 7's spray, drawn denser; the foam is step 6's map.
 - **D20. Flooding is only drawn.** The Water Mod keeps the physics and is not told: it counts an airtight room as buoyant until
   the game says it is not one any more, then drops it whole (and only for ships with an air vent). So the ship gets heavy at
@@ -243,7 +257,8 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
 | t0 (vertex), t8, t22 (pixel) | step 7: the list of drops; their pictures, then the half-size sum; the scene's depth | spray |
 | t5, t6 | step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both), volume (t5) |
-| b11, t7 (pixel) | step 4: up to 4 grids with dry rooms (272 bytes), and their cells | surface, volume |
+| b11, t7 (pixel) | step 4: up to 4 grids with dry rooms and their levels (464 bytes), and their cells | surface, volume |
+| b11 (vertex) | step 7b: up to 16 rooms with water of their own (1024 bytes) | the sea's first step |
 
 Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41 MB); 8 face arrays of 426 190 × 4 bytes
 (14 MB); cell arrays (8 MB); sort keys (2 MB); spray, foam and bubbles 262 144 × 32 bytes (8 MB). 74 MB in all.
@@ -251,7 +266,8 @@ Buffers for the 110 × 20 × 63 cell box: particles 2 × 432 432 × 48 bytes (41
 Files:
 
 - Moved: `tools/fluidbox/Shaders/Fluid.hlsl` to `ClientPlugin/Shaders/HullFluidCS.hlsl`.
-- New: `ClientPlugin/Render/HullFluid.cs` (step 1); `ClientPlugin/Bridge/HullShape.cs` (steps 3 and 4); `HullSpray` shaders (step 7).
+- New: `ClientPlugin/Render/HullFluid.cs` (step 1); `ClientPlugin/Bridge/HullShape.cs` (steps 3 and 4); `HullSpray` shaders (step 7);
+  `Bridge/Flood.cs`, `Render/FloodSurfaces.cs`, `Render/FloodLay.cs`, `FloodVS.hlsl`, `FloodPS.hlsl` (step 7b).
 - Changed: `ShaderSet.cs`, `WaterRenderer.cs`, `GpuTimer.cs`, `Config.cs`, `tools/compile_shaders.py`, `tools/fluidbox/Gpu.cs`,
   `tests/wms/scenes.py`; later `WaterVS.hlsl`, `WaterPS.hlsl`, `WaterCommon.hlsli`, `WaterQualitySettings.cs`.
 
@@ -262,8 +278,9 @@ Files:
 | `HullWaterProbe` (step 1, removed in step 8) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
 | `DryRooms` (step 4) | checkbox | on | on on all | "No water inside airtight rooms and open boats." |
 | `Flooding` (step 7b) | checkbox | on | on on all; simulated only with `HullWater`, else the level | "Rooms fill with water when their hull breaks, instead of at once. Only what you see: the ship's weight is up to the Water Mod." |
-| `HullWater` (step 5) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
-| `HullSpray` (step 7) | checkbox | on | not driven | "Drops and spray thrown up by the simulated water. Needs Hull water." |
+| `HullWater` (step 5) | checkbox | on (the user, 2026-12-28; off until then) | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
+| `HullDetail` (2026-12-28) | list | Normal | Normal / Normal / Normal / Fine | Finer cells for the ship's water. Needs Hull water. |
+| `HullSpray` (step 7) | checkbox | on | on on all | "Drops and spray thrown up by the simulated water. Needs Hull water." |
 
 Since 2026-12-28 they stand in a section of their own in the dialog, "Dynamic water" (the user's wish), but for the probe.
 
@@ -348,7 +365,7 @@ from inside and through the window from outside; two rooms with a door between; 
 
 - One hull at a time; none for small craft, characters or cargo dropped in the sea.
 - Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
-- Waves end at the box's edge; only foam goes on.
+- Waves end at the box's edge; only foam goes on. After a hard stop low ripples can still end in a line ahead of the foam.
 - On long hulls, the bow only.
 - One breach at a time is simulated, and none on small ships; other rooms fill as a flat level. While the camera is inside a
   ship with a breach, no ship has a bow wave.
@@ -629,3 +646,18 @@ from inside and through the window from outside; two rooms with a door between; 
     | The user's boat, dry holds on / off | 32.7 / 35.3 | 35.9 / 34.6 |
 
     One run each, and runs differ by 1 to 3 fps: about 2 fps gained on `bowwave`, about 1 on the user's boat, none seen on `openboat`.
+- 2026-12-28, **Ultra's finer water, the box that runs on, and flooding as a level** (steps 7b.1 and 7b.2). Nothing of this is played in the game yet.
+  - `HullWater` is on from High (the user's wish), `HullDetail` Fine on Ultra: 0.375 m cells, thinner foam and more, smaller drops.
+    Cost: [performance.md](../performance.md).
+  - **Hard stop** (D21): 25 m/s to rest at 30 m/s² offline (`follow --stop 3 --brake 30`, `--runon 0` for the old way). Before, the foam ended in a straight wall at the front and
+    sides; now in ragged edges. `field` checks the box's run at 20, 40 and 120 fps: 25.6 m ahead at each, and back at the ship once it sails on.
+  - **Levels** (D18): `field` compares volumes and hole sizes with sums by hand; the test room is full after 16.7 s (17.1 by hand), no water is lost
+    between two rooms, and the drawn cells agree with the shader's rays. Pictures: `surface --waterline 4`.
+  - **The burst, in the prototype** (`follow --boat hold --breach 1 --film hold,breach`): a hollow hull of 46 × 16 m, its hold 4.5 m under the waterline, a hole of 5 × 2.5 m, a
+    bulkhead with a doorway, four crates. The water arcs in, spreads over the floor, breaks on the bulkhead and pours on through the doorway.
+    1 138 m³ after 22 s against 1 120 by the root law, no particle in a wall. So D18's sum and the simulation agree, and walls hold.
+    It costs about 9 ms a step, against 3.6 for the test boat: this hull is large (124 × 26 × 68 cells, 973 000 particles).
+    Its pictures are ray-marched, not the game's height patch: how the burst looks with that is still to be drawn (gate of step 7b).
+  - Cost of the levels, offline at 1440 x 900: views into a flooding room take 4.7 to 10.7 ms, 8.2 on average, against 1.8 for a dry room's window.
+    From the 73 to 86 fps the window had in the game that makes about 50 while the room is in view and has water in it. Without such a room, nothing.
+  - The sea without a flooding room is as before: seven ordinary, 16 waterline and eight dry-room views, no pixel differs.

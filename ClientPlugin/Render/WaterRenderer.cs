@@ -160,6 +160,7 @@ public static class WaterRenderer
         SeaMirrorMap.ResetForSession();
         HullSpray.ResetForSession();
         DryWater.ResetForSession();
+        FloodSurfaces.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -294,6 +295,7 @@ public static class WaterRenderer
             bool surfaceReady = ShaderSet.Ready(ShaderSet.Variant(settings.Refraction || dryPlanet >= 0, settings.Preset), true);
             bool volumeReady = ShaderSet.Ready(volumeSet, true), placeReady = ShaderSet.Ready(ShaderSet.Place, true);
             dryFrame = surfaceReady && volumeReady && placeReady;
+            FloodSurfaces.Prepare();
         }
         if (dryFrame)
             volumePlanet = dryPlanet;
@@ -321,7 +323,9 @@ public static class WaterRenderer
                 var st = cameraStates[i];
                 quadtree.Select(water.Center - cameraPos, water.Radius, water.TideDirection, water.TideHeight,
                     st.Amplitude, st.Timer, water.WaveScale, ref viewProj, HullFluid.Reach);
-                if (quadtree.Count == 0)
+                // From inside a ship there may be no sea in view, but the water in one of its rooms (step 7b)
+                bool rooms = i == nearest && dryFrame && DryWater.Flooding;
+                if (quadtree.Count == 0 && !rooms)
                     continue;
 
                 patches += quadtree.Count;
@@ -338,7 +342,7 @@ public static class WaterRenderer
                 }
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
-                DrawSea(rc, cameraPos, ref viewProj);
+                DrawSea(rc, cameraPos, ref viewProj, rooms);
                 if (volumePending && i == volumePlanet)
                 {
                     seaSide = seaDepth;     // the volume pass still asks it
@@ -697,7 +701,7 @@ public static class WaterRenderer
     /// triangle over the screen lights each of those pixels once, piece by piece with the shader that has what the piece needs. After
     /// <see cref="Begin"/> and <see cref="WriteGlobals"/>.
     /// </summary>
-    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, ref Matrix viewProj)
+    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, ref Matrix viewProj, bool rooms)
     {
         var gbuffer = MyGBuffer.Main;
         var size = gbuffer.LBuffer.Size;
@@ -724,6 +728,8 @@ public static class WaterRenderer
         rc.VertexShader.Set(ShaderSet.VertexShader);
         rc.PixelShader.Set(ShaderSet.Pixel(ShaderSet.Place, dryFrame));
         DrawInstances(rc);
+        if (rooms)
+            FloodSurfaces.Draw(rc, cameraPos);
 
         if (Config.Current.DebugView != WaterDebugView.None)
             parts.Whole(size.X, size.Y, SeaParts.Debug);

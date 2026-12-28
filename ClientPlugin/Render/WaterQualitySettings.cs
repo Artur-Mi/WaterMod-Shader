@@ -23,7 +23,8 @@ public sealed class WaterQualitySettings
     public static WaterQualitySettings FromConfig(Config c) => new WaterQualitySettings
     {
         Label = c.Quality.ToString(),
-        Preset = c.Quality,
+        // The shadow filter goes by it: one setting changed by hand must not make the whole sea dearer
+        Preset = c.Quality == WaterQuality.Custom ? c.BasedOn : c.Quality,
         Refraction = c.Refraction,
         Reflections = c.Reflections,
         Caustics = c.Caustics,
@@ -36,7 +37,7 @@ public sealed class WaterQualitySettings
         DryRooms = c.DryRooms,
     };
 
-    /// <summary>The preset's values, as <see cref="Config"/> applies them.</summary>
+    /// <summary>The preset's values, as <see cref="Config"/> applies them. The hull water is not among them: it is no part of the sea's pass.</summary>
     public static WaterQualitySettings ForPreset(WaterQuality preset)
     {
         int q = (int)preset;

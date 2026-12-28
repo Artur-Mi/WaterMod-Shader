@@ -84,6 +84,35 @@ namespace FluidBox
             return h;
         }
 
+        /// <summary>A big ship's hull, hollow and open above, 46 x 16 m: a hold 4.5 m under the waterline with a bulkhead, a doorway in that and
+        /// crates. In its starboard side a plate of 5 x 2.5 m, which <see cref="Breach"/> takes out.</summary>
+        public static Hull Hollow()
+        {
+            var h = new Hull { Name = "hold", Length = 46, Beam = 16, Draft = 5.5f, Holed = true };
+            h.Add(-23, 15, -5.5f, -4.5f, -8, 8);
+            h.Add(-23, 15, -4.5f, 3, -8, -7);
+            h.Add(-23, -22, -4.5f, 3, -7, 7);
+            h.Add(15, 23, -5.5f, 3, -8, 8);
+            var bow = h.Prims[3]; bow.Prow = true; h.Prims[3] = bow;
+            h.Add(-23, 4, -4.5f, 3, 7, 8);
+            h.Add(9, 15, -4.5f, 3, 7, 8);
+            h.Add(4, 9, -4.5f, -3.5f, 7, 8);
+            h.Add(4, 9, -1, 3, 7, 8);
+            h.Add(-5, -4, -4.5f, 0.5f, -7, -1.5f);
+            h.Add(-5, -4, -4.5f, 0.5f, 1.5f, 7);
+            h.Add(8.5f, 11, -4.5f, -2, -5, -2.5f);
+            h.Add(0, 2.5f, -4.5f, -2, -4.5f, -2);
+            h.Add(-12, -9.5f, -4.5f, -2, 1, 3.5f);
+            h.Add(-17, -14.5f, -4.5f, -2, -5, -2.5f);
+            h.Add(4, 9, -3.5f, -1, 7, 8);
+            return h;
+        }
+        /// <summary>It has a hold that is dry at first, and the plate is the last of its boxes until the breach.</summary>
+        public bool Holed;
+        public void Breach() => Prims.RemoveAt(Prims.Count - 1);
+        /// <summary>In the hold (box metres); the hull lies straight in the box.</summary>
+        public bool InHold(float px, float py, float pz) => Holed && px - X > -22.5f && px - X < 15.5f && Math.Abs(pz - Z) < 7.5f && py - Y > -5;
+
         public float Sdf(float px, float py, float pz)
         {
             if (Prims.Count == 0) return 1e9f;

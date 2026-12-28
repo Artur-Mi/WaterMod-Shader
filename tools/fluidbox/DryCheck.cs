@@ -13,21 +13,13 @@ namespace FluidBox
     /// </summary>
     static class DryCheck
     {
-        [StructLayout(LayoutKind.Sequential)]
-        struct Constants
-        {
-            public Vector4I Head;
-            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 12)] public Vector4[] Rows;
-            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)] public Vector4I[] Sizes;
-        }
-
         public static void Run(Gpu gpu, Action<string, double, double, string> say)
         {
             Submarine(say);
             OpenBoat(say);
+            FloodCheck.Run(gpu, say);
             double wrong = 0, along = 0, first = 0, onGpu = 0, points = 0;
             int rooms = 0;
-            var test = gpu.Compile("DryTest.hlsl", "DRY_TEST");
             for (int seed = 1; seed <= 12; seed++)
             {
                 var rnd = new Random(seed);
@@ -71,7 +63,7 @@ namespace FluidBox
                     Vector3 o = centre + new Vector3((float)rnd.NextDouble() - 0.5f, (float)rnd.NextDouble() - 0.5f, (float)rnd.NextDouble() - 0.5f) * new Vector3(n + 3) * 2.5f;
                     Vector3 d = Vector3.Normalize(new Vector3((float)rnd.NextDouble() - 0.5f, (float)rnd.NextDouble() - 0.5f, (float)rnd.NextDouble() - 0.5f));
                     float length = (float)rnd.NextDouble() * 30;
-                    want[i].X = volume.Along(o, d, 0, length, out want[i].Y);
+                    want[i].X = volume.Along(o, d, 0, length, default, out want[i].Y);
                     inside[i] = volume.IsDry(o);
                     if (i < 300)
                     {
@@ -92,24 +84,7 @@ namespace FluidBox
                     ask[2 * i] = new Vector4((Vector3)Vector3D.Transform((Vector3D)o, turn), length);
                     ask[2 * i + 1] = new Vector4((Vector3)Vector3D.TransformNormal((Vector3D)d, turn), 0);
                 }
-                var raw = new byte[272];
-                void Put(int at, params float[] v) => Buffer.BlockCopy(v, 0, raw, at, v.Length * 4);
-                void PutInts(int at, params int[] v) => Buffer.BlockCopy(v, 0, raw, at, v.Length * 4);
-                PutInts(0, 1, 0, 0, 0);
-                Vector3 back = (Vector3)Vector3D.TransformNormal(-turn.Translation, MatrixD.Transpose(turn));
-                Vector3 q0 = (back - volume.Origin) / volume.Cell;
-                Vector3 x = (Vector3)turn.Right / volume.Cell, y = (Vector3)turn.Up / volume.Cell, z = (Vector3)turn.Backward / volume.Cell;
-                Put(16, x.X, x.Y, x.Z, q0.X, y.X, y.Y, y.Z, q0.Y, z.X, z.Y, z.Z, q0.Z);
-                PutInts(208, volume.Size.X, volume.Size.Y, volume.Size.Z, 0);
-                var cb = gpu.ConstantsBytes(272);
-                gpu.Ctx.UpdateSubresource(raw, cb);
-                var cells = new uint[(volume.Data.Length + 3) / 4];
-                Buffer.BlockCopy(volume.Data, 0, cells, 0, volume.Data.Length);
-                var from = gpu.StructuredStride(16, 2 * rays, ask);
-                var data = gpu.StructuredStride(4, cells.Length, cells);
-                var to = gpu.StructuredStride(16, rays, null);
-                gpu.Run(test, null, (rays + 63) / 64, new[] { from, data }, new[] { to }, cb);
-                var got = to.Read<Vector4>();
+                var got = OnGpu(gpu, volume, default, turn, ask);
                 var off = new List<double>();
                 int other = 0;
                 for (int i = 0; i < rays; i++)
@@ -126,6 +101,33 @@ namespace FluidBox
             say("rooms: where a ray meets the first water", first, 0.05, "m");
             say("rooms: the GPU's rays against these (99 %)", onGpu, 0.01, "m");
             say("rooms: points the GPU puts elsewhere", points, 1, "points");
+        }
+
+        /// <summary>The shader's walk (DryRooms.hlsli) along rays, two rows each: start and length, direction. Dry metres, those before the first water, starts dry.</summary>
+        public static Vector4[] OnGpu(Gpu gpu, DryVolume volume, DryLevels levels, MatrixD turn, Vector4[] ask)
+        {
+            int rays = ask.Length / 2;
+            var raw = new byte[464];
+            void Put(int at, params float[] v) => Buffer.BlockCopy(v, 0, raw, at, v.Length * 4);
+            void PutInts(int at, params int[] v) => Buffer.BlockCopy(v, 0, raw, at, v.Length * 4);
+            PutInts(0, 1, 0, volume.Flood != null ? 1 : 0, 0);
+            Vector3 back = (Vector3)Vector3D.TransformNormal(-turn.Translation, MatrixD.Transpose(turn));
+            Vector3 q0 = (back - volume.Origin) / volume.Cell;
+            Vector3 x = (Vector3)turn.Right / volume.Cell, y = (Vector3)turn.Up / volume.Cell, z = (Vector3)turn.Backward / volume.Cell;
+            Put(16, x.X, x.Y, x.Z, q0.X, y.X, y.Y, y.Z, q0.Y, z.X, z.Y, z.Z, q0.Z);
+            PutInts(208, volume.Size.X, volume.Size.Y, volume.Size.Z, 0);
+            Vector3 up = levels.Up * volume.Cell;
+            Put(272, up.X, up.Y, up.Z, Vector3.Dot(levels.Up, volume.Origin));
+            Put(336, levels.Low.X, levels.Low.Y, levels.Low.Z, levels.Low.W, levels.High.X, levels.High.Y, levels.High.Z, levels.High.W);
+            var cb = gpu.ConstantsBytes(464);
+            gpu.Ctx.UpdateSubresource(raw, cb);
+            var cells = new uint[(volume.Data.Length + 3) / 4];
+            Buffer.BlockCopy(volume.Data, 0, cells, 0, volume.Data.Length);
+            var from = gpu.StructuredStride(16, 2 * rays, ask);
+            var data = gpu.StructuredStride(4, cells.Length, cells);
+            var to = gpu.StructuredStride(16, rays, null);
+            gpu.Run(gpu.Compile("DryTest.hlsl", "DRY_TEST"), null, (rays + 63) / 64, new[] { from, data }, new[] { to }, cb);
+            return to.Read<Vector4>();
         }
 
         /// <summary>No border within a hair of the ray's way there: rounding cannot decide which cell comes first.</summary>
@@ -150,10 +152,10 @@ namespace FluidBox
                 var glass = outer ? new Vector3I(5, 2, 2) : new Vector3I(3, 2, 2);
                 bool Tight(Vector3I p, Vector3I q) => Steel(p) || Steel(q) || p == window && q == glass || q == window && p == glass;
                 var v = DryVolume.Build(DryShape.Read(Vector3I.Zero, new Vector3I(4), 2.5f, Steel, Tight));
-                v.Along(new Vector3(5, 5, 5), Vector3.Right, 0, 100, out float lead);
+                v.Along(new Vector3(5, 5, 5), Vector3.Right, 0, 100, default, out float lead);
                 worst = Math.Max(worst, Math.Abs(lead - (outer ? 6.25 : 3.75)));
                 // Through steel the border is a cell deep in the wall
-                v.Along(new Vector3(5, 5, 5), Vector3.Up, 0, 100, out lead);
+                v.Along(new Vector3(5, 5, 5), Vector3.Up, 0, 100, default, out lead);
                 worst = Math.Max(worst, Math.Abs(lead - 4.375));
             }
             // A hole lets the sea in

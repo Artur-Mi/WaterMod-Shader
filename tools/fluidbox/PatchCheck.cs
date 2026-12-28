@@ -128,7 +128,7 @@ namespace FluidBox
             const int n = HullBox.FoamN, pool = 1024, grid = 41;
             const float dt = 0.1f, spread = 0.2f;
             var box = new HullBox();
-            box.LayOut(ship, water, world, out _, out _, out _);
+            box.LayOut(ship, water, world, false, out _, out _, out _);
             var ctx = gpu.Ctx.ComputeShader;
             gpu.FieldMode = true;
             ComputeShader splat = gpu.Compile("HullFluidCS.hlsl", "K_FOAMSPLAT"), foam = gpu.Compile("HullFluidCS.hlsl", "K_FOAM");

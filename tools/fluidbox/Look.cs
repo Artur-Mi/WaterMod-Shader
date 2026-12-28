@@ -113,9 +113,11 @@ namespace FluidBox
                 ComparisonFunction = Comparison.Never, MaximumLod = float.MaxValue,
             });
             const string f = "Look.hlsl";
-            csSplat = gpu.Compile(f, "K_SPLAT"); csField = gpu.Compile(f, "K_FIELD"); csSmooth = gpu.Compile(f, "K_SMOOTH");
-            csFoamSplat = game ? gpu.Compile(f, "K_FOAMSPLAT", ("GAME", "1")) : gpu.Compile(f, "K_FOAMSPLAT"); csFoam = gpu.Compile(f, "K_FOAM"); csMarch = game ? gpu.Compile(f, "K_MARCH", ("GAME", "1")) : gpu.Compile(f, "K_MARCH");
-            csSpray = gpu.Compile(f, "K_SPRAY", ("SOURCE", "0")); csSprayWater = gpu.Compile(f, "K_SPRAY", ("SOURCE", "1")); csCompose = game ? gpu.Compile(f, "K_COMPOSE", ("GAME", "1")) : gpu.Compile(f, "K_COMPOSE");
+            // HOLD: the hull is hollow, with water of its own in it
+            ComputeShader Kernel(string name, params (string, string)[] with) => gpu.Compile(f, name, fluid.Hull.Holed ? with.Concat(new[] { ("HOLD", "1") }).ToArray() : with);
+            csSplat = Kernel("K_SPLAT"); csField = Kernel("K_FIELD"); csSmooth = Kernel("K_SMOOTH");
+            csFoamSplat = game ? Kernel("K_FOAMSPLAT", ("GAME", "1")) : Kernel("K_FOAMSPLAT"); csFoam = Kernel("K_FOAM"); csMarch = game ? Kernel("K_MARCH", ("GAME", "1")) : Kernel("K_MARCH");
+            csSpray = Kernel("K_SPRAY", ("SOURCE", "0")); csSprayWater = Kernel("K_SPRAY", ("SOURCE", "1")); csCompose = game ? Kernel("K_COMPOSE", ("GAME", "1")) : Kernel("K_COMPOSE");
             cb = gpu.Constants<Constants>();
             hullCb = gpu.ConstantsBytes(Hull.ConstantFloats * 4);
             if (game) quads = new GameLook(gpu, s);
@@ -292,6 +294,9 @@ namespace FluidBox
             ["stem"] = (new Vec3(20, 8, 13), new Vec3(6, 0, 2), 46),
             ["fhead"] = (new Vec3(110, 34, 0), new Vec3(30, -2, 0), 40),
             ["fstem"] = (new Vec3(66, 22, 34), new Vec3(32, 1, 4), 46),
+            ["stop"] = (new Vec3(-10, 15, 19), new Vec3(17, 0, 0), 58),        // the water ahead of a boat that brakes (--stop)
+            ["hold"] = (new Vec3(-15, 17, -18), new Vec3(2, -4, 1), 52),       // into the holed ship (--boat hold), and by its hole
+            ["breach"] = (new Vec3(-2.5f, 2.2f, -5.5f), new Vec3(6, -3.2f, 5), 68),
             ["over"] = (new Vec3(25, 27, 0), new Vec3(7, 0, 0), 50),
             ["fover"] = (new Vec3(66, 62, 0), new Vec3(30, 0, 0), 50),
             // Small boats, from where the game's scene openboat looks

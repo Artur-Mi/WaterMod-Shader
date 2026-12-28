@@ -21,7 +21,7 @@ static void Set(object o, string name, object value)
 }
 static object Call(object o, string name, params object[] args)
 {
-    var m = o.GetType().GetMethod(name, BF); if (m == null) throw new Exception(o.GetType().Name + " has no method " + name + ": renamed?");
+    var m = o.GetType().GetMethods(BF).FirstOrDefault(x => x.Name == name && x.GetParameters().Length == args.Length); if (m == null) throw new Exception(o.GetType().Name + " has no method " + name + ": renamed?");
     try { return m.Invoke(o, args); } catch (TargetInvocationException e) { throw new Exception(name + ": " + e.InnerException); }
 }
 

@@ -28,7 +28,7 @@ cbuffer HullField : register(HULL_REG)
     float4 BoxAxisX;    // for the sea: world metres from the camera to box metres, as the ship is drawn this frame
     float4 BoxAxisY;
     float4 BoxAxisZ;
-    float4 PatchParams; // the height patch (step 5): x: from the last step but one (0) to the last (1); y: strength, 0: none; z: time between them (s)
+    float4 PatchParams; // the height patch (step 5): x: from the last step but one (0) to the last (1); y: strength, 0: none; w: how fast the box runs ahead of a ship that brakes (m/s); z: time between them (s)
     float4 FoamBoxU;    // the foam map (step 6), for its kernels: box metres to texels, x * x + y * z + z; w: texels it moved on by
     float4 FoamBoxV;
     float4 FoamAxisU;   // for the sea: world metres from the camera to texels

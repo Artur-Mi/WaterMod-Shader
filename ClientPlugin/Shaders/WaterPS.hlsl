@@ -15,10 +15,14 @@
 #include "SeaWaves.hlsli"
 #include "SeaAir.hlsli"
 
+// M8 step 7b: the water shaded now is a flooding room's. The game's own maps then stand for its sky: they are taken where the camera is, with the
+// room around it.
+static bool Indoors = false;
+
 // The light of the whole sky on water that lies level, ships and rooms around the camera left out where the map of the air is there.
 float3 SkyLight(float3 up, float farFactor)
 {
-    [branch] if (AirUp.w > 0)
+    [branch] if (AirUp.w > 0 && !Indoors)
         return SeaAirLight();
     return AmbientDiffuse(1, up, farFactor);
 }
@@ -378,7 +382,7 @@ float3 MirroredSky(float3 R, float gloss, float farFactor)
     uint w, h, levels, boxW, boxH, boxLevels;
     SkyboxIBLCloseTex.GetDimensions(0, w, h, levels);
     float level = max((1 - gloss) * (levels - frame_.Light.SkipIBLevels), 0) + frame_.Light.SkipIBLevels;
-    [branch] if (AirUp.w < 0)
+    [branch] if (AirUp.w < 0 || Indoors)
         return SampleIBL(float3(-R.x, R.y, R.z), level, farFactor) * frame_.Light.ambientSpecularFactor;
     SkyboxTex.GetDimensions(0, boxW, boxH, boxLevels);
     float3 box = SkyboxTex.SampleLevel(TextureSampler, ApplySkyboxOrientation(-R), level + max(log2((float)boxW / w), 0)).rgb * frame_.Light.skyboxBrightness;
@@ -417,6 +421,26 @@ float4 WaterSurfacePS(float4 position)
     float dist = length(P);
     float3 V = -P / max(dist, 1e-4);
     float3 up = normalize(P - PlanetCenterRadius.xyz);
+    float strength = DetailParams.x;
+    float seaState = DetailParams.w;
+#ifdef DRY_ROOMS
+    // M8 step 7b: the water in a flooding room (FloodPS.hlsl). No swell, only what the water coming in stirs up.
+    float churned = 0;
+    float2 churnedAt = 0;       // metres along two axes of the grid, for the foam to lie still in it
+    [branch] if (swell.w > 0.5 * ROOM_WATER)
+    {
+        Indoors = RoomWater = true;
+        RoomWaterAt = P;
+        RoomWaterUp = up;
+        churned = swell.x;
+        uint g = (uint)(swell.z + 0.5);
+        float3 q = DryPoint(g, P) / length(DryRow[3 * g].xyz), a = abs(DryUp[g].xyz);
+        churnedAt = a.y >= max(a.x, a.z) ? q.xz : a.x >= a.z ? q.yz : q.xy;
+        swell = 0;
+        seaState = 1;
+        strength *= lerp(0.12, 0.9, churned);
+    }
+#endif
 
 #ifdef NO_DEBUG
     static const uint debugView = DEBUG_NONE;
@@ -439,7 +463,7 @@ float4 WaterSurfacePS(float4 position)
     }
 #ifdef DRY_ROOMS
     // Seen out of a dry room, the waterline is on the window: both sides can show, wherever the camera is.
-    if (DryHead.y > 0)
+    if (DryHead.y > 0 || Indoors)
         above = placed > 0;
 #endif
 #ifndef NO_DEBUG
@@ -463,7 +487,7 @@ float4 WaterSurfacePS(float4 position)
 #ifdef NO_SHIP
     float3 hullGrad = 0;
 #else
-    float4 hullWater = HullPatchAt(P);
+    float4 hullWater = Indoors ? 0 : HullPatchAt(P);
     float3 hullGrad = BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z;
 #endif
 
@@ -479,8 +503,6 @@ float4 WaterSurfacePS(float4 position)
     bool sameX = dot(offX, offX) < 4 * dot(dPdx, dPdx), sameY = dot(offY, offY) < 4 * dot(dPdy, dPdy);
     float crest = swell.w * WaveParams.x;
 
-    float strength = DetailParams.x;
-    float seaState = DetailParams.w;
     float lostVariance = 0;
     float rippleBreakup = 0;
 
@@ -533,7 +555,7 @@ float4 WaterSurfacePS(float4 position)
 #ifndef NO_SHIP
     // M8 step 6: the foam a ship leaves behind, and the churned water under it.
     float2 hullFoam = 0, foamAt = 0, foamRough = 0;     // foam, bubbles; metres in the world; slope
-    [branch] if (above && FoamParams.x > 0)
+    [branch] if (above && FoamParams.x > 0 && !Indoors)
     {
         float2 texel = HullFoamTexel(P);
         [branch] if (all(texel > 0) && all(texel < FOAM_N))
@@ -562,6 +584,18 @@ float4 WaterSurfacePS(float4 position)
                 lostVariance += 0.01 * churn;
             }
         }
+    }
+#endif
+
+#ifdef DRY_ROOMS
+    [branch] if (churned > 0.01)
+    {
+        // Short steep ripples, as in the water a ship churns up
+        float clock = ShadingParams.w;
+        float2 rough = FoamNoise(churnedAt * 1.3 + clock * float2(1.1, -0.8)).yz * 0.16 + FoamNoise(churnedAt * 3.7 - clock * float2(0.9, 1.4)).yz * 0.08 * saturate(1 - footprint * 3);
+        float3 side = normalize(cross(up, abs(up.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
+        grad += (side * rough.x + cross(up, side) * rough.y) * churned;
+        lostVariance += 0.015 * churned;
     }
 #endif
 
@@ -697,7 +731,7 @@ float4 WaterSurfacePS(float4 position)
     float mirrors = SeaMirrors(dot(n, V), variance);
     float3 facing = SeaFacing(n, V, variance), facingX = ToNext(ddx_fine(facing), sameX), facingY = ToNext(ddy_fine(facing), sameY);
     float4 mirrored = 0;
-    [branch] if (above && QualityParams.x > 0 && mirrors > 0.025)
+    [branch] if (above && QualityParams.x > 0 && mirrors > 0.025 && !Indoors)
     {
         MirrorLevel level = { (uint)QualityParams.x, (uint)SkyParams.x, QualityParams.y, MirrorPlace.xy, MirrorPlace.zw };
         mirrored = SeaMirror(P, V, facing, facingX, facingY, up, variance, level) * saturate((mirrors - 0.025) / 0.01);
@@ -807,7 +841,7 @@ float4 WaterSurfacePS(float4 position)
             float rise = max(deepBelow - dot(P - bed0, up), 0) / max(thickness - wayBelow, 1);
             shoal = lerp(vertical0, max(deepBelow + rise * wayBelow, 0), longWay);
         }
-        float foamAmount = ShoreFoam(P, shoal, footprint, seaState) * saturate(DetailParams.y);
+        float foamAmount = Indoors ? 0 : ShoreFoam(P, shoal, footprint, seaState) * saturate(DetailParams.y);
         float3 foamLit = ShadingParams.z * (bodyLight + localFoam);
         shaded = lerp(shaded, foamLit, foamAmount);
 
@@ -857,7 +891,7 @@ float4 WaterSurfacePS(float4 position)
             + SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // The reflected ray runs down into an endless water body from depth 0.
         float3 R = reflect(-V, nb);
-        float3 waterBody = WaterInScatter(bodyLight, 0, min(dot(R, upAir), 0), 1e4);
+        float3 waterBody = WaterInScatter(bodyLight, Indoors ? max(UnderwaterParams.y - dot(upAir, P), 0) : 0, min(dot(R, upAir), 0), 1e4);
 #ifdef DRY_ROOMS
         [branch] if (DryAt(V * -CameraFrac.w))
             waterBody *= OutOfWater;    // seen out of a room, as the water before it
@@ -936,7 +970,7 @@ float4 WaterSurfacePS(float4 position)
     float foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
     foam *= saturate(0.45 + 0.9 * rippleBreakup);
     foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
-    foam = saturate(foam);
+    foam = Indoors ? 0 : saturate(foam);
 
     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
     // looking towards a low sun, on the upper part of high and steep crests; lit by sun x shadow, tinted by the sea
@@ -944,7 +978,7 @@ float4 WaterSurfacePS(float4 position)
     // M7 fix: the first form (a cos^4 lobe, the upper half of every wave, boosted at grazing angles, tint pushed towards
     // green) lit most of the sea in front of a low sun, far brighter than the water body there: a green haze over the
     // waves at dusk instead of glowing crests.
-    [branch] if (above && QualityParams.z > 0 && debugView != DEBUG_LIGHTING)
+    [branch] if (above && QualityParams.z > 0 && debugView != DEBUG_LIGHTING && !Indoors)
     {
         float3 toSunG = -frame_.Light.directionalLightVec;
         float back = saturate(dot(-V, toSunG));
@@ -992,6 +1026,14 @@ float4 WaterSurfacePS(float4 position)
         float3 white = ShadingParams.z * grain * tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
         shaded = lerp(shaded, white, cover);
         foam = max(foam, cover);
+    }
+#endif
+
+#ifdef DRY_ROOMS
+    [branch] if (churned > 0.02 && above && debugView != DEBUG_LIGHTING)
+    {
+        foam = HullFoamCover(churnedAt, churned * 0.5, footprint) * saturate(DetailParams.y);
+        shaded = lerp(shaded, ShadingParams.z * (SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor + localFoam), foam);
     }
 #endif
 
@@ -1050,7 +1092,8 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float dryPath = DryAlong(0, dir, tNear, min(tHit, SKY_THICKNESS), lead);
     float tStart = tNear + lead;
     // The view ends inside the room: no water on the way at all.
-    bool allDry = lead > 0 && tHit - tStart < 0.01;
+    // The water in a flooding room ends the view, too, as exactly as the depth map knows it.
+    bool allDry = lead > 0 && tHit - tStart < 0.01 + (DryHead.z > 0 ? 0.01 * tHit : 0);
     [branch] if (allDry && tHit < SKY_THICKNESS && debugView == DEBUG_NONE)
     {
         // So do most views in there: only less daylight the deeper the point is. What follows would come to the same at twice the cost.
@@ -1059,9 +1102,9 @@ VolumeOut UnderwaterVolumePS(float4 position)
         {
             float dim = exp(-UnderwaterColor.w * deep);
             float3 kept = 0;
-            [branch] if (LightParams.w > 0)
+            [branch] if (LightParams.w > 0 && SeaDepth.Load(int3(pixel, 0)) == 0)
             {
-                // Lamps and what glows keep their light
+                // Lamps and what glows keep their light (the maps know nothing of the water in a room)
                 SurfaceInterface g = read_gbuffer(pixel);
                 kept = WaterLocalLight.Load(int3(pixel, 0)).rgb + g.albedo * g.emissive * frame_.Post.BloomEmissiveness;
             }
@@ -1097,7 +1140,8 @@ VolumeOut UnderwaterVolumePS(float4 position)
         seen = 0;
 #endif
 #ifdef DRY_ROOMS
-    bool told = DryHead.y <= 0 && WavesTellSide(abs(seen) * rayLen, s);
+    // A room's own water says nothing about the sea's sides.
+    bool told = DryHead.y <= 0 && WavesTellSide(abs(seen) * rayLen, s) || DryHead.z > 0 && seen != 0 && RoomAt(ray * abs(seen) - upC * 0.02);
 #else
     bool told = WavesTellSide(abs(seen) * rayLen, s);
 #endif

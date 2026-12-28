@@ -210,6 +210,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         d = length(m) - R0;
         if (deep) d = min(d, -0.35 * FH);         // no holes where the particles only lie unevenly
         d += 0.6 * FH * saturate(1 - (w - Isolated) / Isolated);
+#if defined(HOLD)
+        // A thin sheet on the floor goes on into the floor, or the smoothing takes it away
+        float2 at2 = ToWorld((f.xz + 0.5) * FH); float3 at3 = float3(at2.x, 0, at2.y); at3.y = (f.y + 0.5) * FH - Rest + (at3.y - HullLocal(at3).y);
+        if (HullSdf(at3) < 0) d = -far;
+#endif
     }
     Field[f] = clamp(d, -far, far);
 }
@@ -261,6 +266,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #if defined(GAME)
     // Texels of 0.25 m are larger than a fleck of foam: share its area between the four around it. (A fleck covers
     // about r * r * pi / 2 of the reference's 0.125 m texels.)
+    float2 at0 = d.PosLife.xz * Dx;
+    if (foam) a *= smoothstep(0, 5, BoxSize.x - at0.x) * smoothstep(0, 4, min(at0.y, BoxSize.y - at0.y));       // ToSides (HullFluidCS.hlsl)
     b = (int2)floor(t - 0.5); float2 f = t - 0.5 - b; a *= r * r * 1.571 / 4 * 256;
     if (any(b < 0) || any(b >= FoamN - 1)) return;
     int at = 2 * (b.x + FoamN * b.y) + (foam ? 0 : 1);
@@ -351,6 +358,10 @@ float Water(float3 w, out float inBox) { inBox = 1; return w.y - Swell(w.xz) - M
 float Water(float3 w, out float inBox)
 {
     float y = w.y - Swell(w.xz); float2 b = ToBox(w.xz);
+#if defined(HOLD)
+    float3 in_ = HullLocal(w);              // the water in the ship lies with the ship, not with the swell under it
+    if (abs(in_.x) < 23 && abs(in_.z) < 7.5) y = in_.y;
+#endif
     float edge = min(min(b.x, BoxSize.x - b.x), min(b.y, BoxSize.y - b.y));
     inBox = smoothstep(0.3, EdgeFade, edge);
     if (inBox <= 0) return y;
@@ -472,7 +483,16 @@ float3 WaterColour(float3 p, float3 v, float dist)
 #else
     [loop] for (int i = 0; i < 12; i++) { if (Water(p + d * way) > 0.02) { air = 1; break; } way *= 1.42; if (way > 5) break; }
 #endif
-    float hull = HullTrace(p - n * 0.03, d, min(way, 5), 20); float3 behind = 0;
+#if defined(HOLD)
+    if (d.y < 0) { air = 0; way = 6; }      // a pocket between the particles is no far side of a crest: under it is more water, then the floor
+#endif
+#if defined(HOLD)
+    if (d.y < 0) way = 30;                  // down to the floor however slanting, or it ends at a line where the view gets longer than 5 m
+    float hull = HullTrace(p - n * 0.03, d, way, 60);
+#else
+    float hull = HullTrace(p - n * 0.03, d, min(way, 5), 20);
+#endif
+    float3 behind = 0;
     if (hull < 1e8) { way = hull; float3 q = p + d * hull; behind = float3(0.10, 0.11, 0.12) * (0.3 + 0.7 * saturate(HullNormal(q).y + 0.4)); }
     else if (air > 0) behind = d.y > 0 ? Sky(d) : lerp(Sky(d), float3(0.03, 0.09, 0.12), saturate(0.45 - 4 * d.y));
     else way = 12;
@@ -510,7 +530,12 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float th = HullTrace(Eye, d, 200, 90), tw = 1e9;
 
     // Only the layer the water can be in
-    const float top = HullHeave.w, low = -3.5; float t0 = 0, t1 = 3000;
+#if defined(HOLD)
+    const float top = HullHeave.w, low = -6;
+#else
+    const float top = HullHeave.w, low = -3.5;
+#endif
+    float t0 = 0, t1 = 3000;
     if (abs(d.y) > 1e-5) { float a = (top - Eye.y) / d.y, b = (low - Eye.y) / d.y; t0 = max(0, min(a, b)); t1 = min(t1, max(a, b)); }
     t1 = min(t1, th);
     float t = t0, before = t0; bool wasAir = Water(Eye + d * t0) > 0;

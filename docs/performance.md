@@ -69,6 +69,10 @@ the GPU more to do. Compare numbers only at the same load, or record the clock.
 **The table by preset is from before 2026-12-28.** Since then the sea's pass has got dearer (FFT waves, light, mirror) and then, on 2026-12-28, much cheaper:
 at High 7.5 to 2.9 ms on the open sea in the game, 64 to 84 fps, and 34 to 45 fps with a boat under way ([sea-surface.md](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)).
 
+**Ultra's finer ship's water** (`HullDetail` Fine, 2026-12-28), offline only, GTX 1050 Ti, the test boat at 10 m/s: 8.0 ms a step at 35 steps a second
+against 3.6 at 30 for High, and 3.0 ms a picture for its patch and drops against 1.8. Worked out from this: about 10 fps less than High on this card while a ship is under way,
+nothing with no ship under way. Not measured in the game.
+
 ## Where the time goes, and what could cut it
 
 From M5: two full-screen copies every frame (LBuffer and depth, ~0.3–0.4 ms on the 1050 Ti); the full-resolution

@@ -1,0 +1,269 @@
+using System;
+using System.Linq;
+using ClientPlugin.Bridge;
+using VRageMath;
+
+namespace FluidBox
+{
+    /// <summary>
+    /// Part of the command "field": rooms that fill and drain (Flood.cs, M8 step 7b), against sums by hand: how much a room holds, how
+    /// fast water comes in through a hole, what goes from room to room, and that nothing gets lost when a grid is read again.
+    /// </summary>
+    static class FloodCheck
+    {
+        const float Block = 2.5f, Tick = 1 / 60f, G = 9.81f;
+
+        /// <summary>Steel around n.X x n.Y x n.Z blocks of air from 0 on; hole: positions of the steel that are missing.</summary>
+        static DryShape Box(Vector3I n, Func<Vector3I, bool> wall, params Vector3I[] holes)
+        {
+            bool Steel(Vector3I p) => !holes.Contains(p) && p.X >= -1 && p.Y >= -1 && p.Z >= -1 && p.X <= n.X && p.Y <= n.Y && p.Z <= n.Z
+                && (p.X == -1 || p.Y == -1 || p.Z == -1 || p.X == n.X || p.Y == n.Y || p.Z == n.Z || wall != null && wall(p));
+            return DryShape.Read(new Vector3I(-1), n, Block, Steel, (p, q) => Steel(p) || Steel(q));
+        }
+
+        /// <summary>One reading after another, as DryRooms.Read does it.</summary>
+        static DryVolume Again(DryShape shape, Vector3 up, float sea, DryVolume before)
+        {
+            var waters = before?.Flood?.Waters();
+            var v = DryVolume.Build(shape, up, sea, true, before, waters);
+            if (v?.Flood != null && before?.Flood != null) v.Flood.Take(before.Flood, waters);
+            return v;
+        }
+
+        public static void Run(Gpu gpu, Action<string, double, double, string> say)
+        {
+            // The test room of the game: 3 x 3 x 3 blocks inside, its middle under 4 m of sea; one block of a side goes
+            var n = new Vector3I(3);
+            var hole = new Vector3I(-1, 1, 1);
+            var up = Vector3.Up;
+            float sea = 2.5f + 4, volume = 27 * Block * Block * Block, floor = -1.25f, area = Block * Block, side = 9 * area;
+            var tight = Again(Box(n, null), up, sea, null);
+            // Shut in the sea, as a room closed under water: full, and draining. (DryRooms.cs does not ask so of a grid it has just met.)
+            say("flooding: a room shut under water starts full", Math.Abs(tight.Flood.Rooms.Single().Water / tight.Flood.Rooms[0].Total - 1), 0.001, "");
+            tight = DryVolume.Build(Box(n, null), up, sea);
+            var holed = Again(Box(n, null, hole), up, sea, tight);
+            var room = holed.Flood?.Rooms.Length == 1 ? holed.Flood.Rooms[0] : null;
+            if (room == null) { say("flooding: a hole makes one room that fills", 1, 0, "wrong"); return; }
+            // The hole's own block was steel, a quarter of which counted as the room's
+            say("flooding: what the test room holds, by hand", Math.Abs(room.Total / (volume + area * Block / 4) - 1), 0.01, "");
+            say("flooding: how large its hole is", Math.Abs(room.Openings.Where(o => o.To == 0).Sum(o => o.Area) / area - 1), 0.01, "");
+            say("flooding: water in it at first", room.Water, 0.01, "m3");
+            // By hand: as long as the water stands under the hole, the sea stands h over each quarter of a metre of it; then the root law
+            double level = floor, held = 0, time = 0, dt = 0.001;
+            double[] at = new double[3];
+            for (int i = 0; i < 200000 && sea - level > 0.05; i++)
+            {
+                double flow = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    double y = 2.5 - 1.25 + (k + 0.5) * 0.625;
+                    flow += 0.6 * area / 4 * Math.Sqrt(2 * G * Math.Max(sea - Math.Max(level, y), 0));
+                }
+                held += flow * dt;
+                time += dt;
+                double full = held / (volume + area * Block / 4);
+                if (full > 0.25 && at[0] == 0) at[0] = time;
+                if (full > 0.75 && at[1] == 0) at[1] = time;
+                if (full >= 1) break;
+                level = floor + held / side;
+            }
+            at[2] = time;
+            double worst = 0, t = 0;
+            var got = new double[3];
+            for (; t < 200 && !room.Done; t += Tick)
+            {
+                holed.Flood.Run(Tick, sea);
+                if (room.Water > 0.25 * room.Total && got[0] == 0) got[0] = t;
+                if (room.Water > 0.75 * room.Total && got[1] == 0) got[1] = t;
+            }
+            got[2] = t;
+            for (int i = 0; i < 3; i++) worst = Math.Max(worst, Math.Abs(got[i] / at[i] - 1));
+            say($"flooding: the test room is full after {t:0.0} s, by hand {at[2]:0.0} s", worst, 0.03, "");
+
+            // Read again every half second on the way, and rolled over by up to 20 degrees meanwhile: no water lost or made
+            var v = Again(Box(n, null, hole), up, sea, tight);
+            var plain = Again(Box(n, null, hole), up, sea, tight);
+            double lost = 0, slip = 0;
+            for (int i = 0; i < 9; i++)
+            {
+                for (int k = 0; k < 30; k++) { v.Flood.Run(Tick, sea); plain.Flood.Run(Tick, sea); }
+                double was = v.Flood.Rooms[0].Water;
+                v = Again(Box(n, null, hole), up, sea, v);
+                lost = Math.Max(lost, Math.Abs(v.Flood.Rooms[0].Water - was));
+                slip = Math.Max(slip, Math.Abs(v.Flood.Rooms[0].Water - plain.Flood.Rooms[0].Water));
+            }
+            say("flooding: water lost when a grid is read again", lost, 0.5, "m3");
+            say("flooding: nine readings on the way against none", slip, 5, "m3");
+            double tilt = 0;
+            for (int i = 1; i <= 10; i++)
+            {
+                double was = v.Flood.Rooms[0].Water;
+                var leaning = Vector3.Normalize(new Vector3((float)Math.Sin(i * 0.035), 1, 0));
+                v = Again(Box(n, null, hole), leaning, sea, v);
+                tilt = Math.Max(tilt, Math.Abs(v.Flood.Rooms[0].Water - was));
+            }
+            say("flooding: water lost as it rolls by 2 degrees at a time", tilt, 1, "m3");
+
+            // The hole is closed again: it drains in half a minute, and is a dry room after that
+            v = Again(Box(n, null), up, sea, plain);
+            bool shut = v.Flood != null && v.Flood.Rooms.Length == 1 && v.Flood.Rooms[0].Shut;
+            double part = shut ? v.Flood.Rooms[0].Water / v.Flood.Rooms[0].Total : 0;
+            for (t = 0; shut && t < 100 && !v.Flood.Rooms[0].Done; t += Tick) v.Flood.Run(Tick, sea);
+            v = Again(Box(n, null), up, sea, v);
+            say($"flooding: shut, it drains {part:P0} in {t:0.0} s", shut ? Math.Abs(t / (30 * part) - 1) : 1, 0.05, "");
+            say("flooding: and is dry after that", v.Flood == null && v.IsDry(new Vector3(2.5f)) ? 0 : 1, 0, "wrong");
+
+            TwoRooms(say);
+            Boat(say);
+            Levels(gpu, say);
+        }
+
+        /// <summary>Two rooms of 3 x 3 x 3 with a wall between them that has an open door, one of them holed.</summary>
+        static void TwoRooms(Action<string, double, double, string> say)
+        {
+            string which = "";
+            int asked = 0;
+            var n = new Vector3I(7, 3, 3);
+            Vector3I hole = new Vector3I(-1, 1, 1), door = new Vector3I(3, 0, 1);
+            Func<Vector3I, bool> between = p => p.X == 3, open = p => p.X == 3 && p != door;
+            float sea = 2.5f + 4;
+            int wrong = 0;
+            void Want(bool right) { asked++; if (!right) { wrong++; which += " " + asked; } }
+            // With the door shut only the holed room fills; the other stays dry
+            var tight = DryVolume.Build(Box(n, between), Vector3.Up, sea);
+            var v = Again(Box(n, between, hole), Vector3.Up, sea, tight);
+            Vector3 near = new Vector3(2.5f, 1, 2.5f), far = new Vector3(12.5f, 1, 2.5f);
+            Want(v.Flood?.Rooms.Length == 1);
+            Want(v.IsDry(far) && !v.IsDry(near));
+            // It opens when the first room is half full: the water goes on into the other
+            for (int i = 0; i < 150; i++) v.Flood.Run(Tick, sea);
+            double before = v.Flood.Rooms[0].Water;
+            v = Again(Box(n, open, hole), Vector3.Up, sea, v);
+            Want(v.Flood?.Rooms.Length == 2);
+            var wet = v.Flood.Rooms.OrderByDescending(r => r.Water).ToArray();
+            Want(Math.Abs(wet[0].Water - before) < 3 && wet[1].Water < 0.5);
+            Want(Math.Abs(wet[0].Openings.Where(o => o.To == wet[1].Number).Sum(o => o.Area) - Block * Block) < 0.1 && wet[1].Openings.All(o => o.To == wet[0].Number));
+            say("flooding: two rooms with a door" + which, wrong, 0, "wrong");
+            // What leaves one is in the other: with the sea just under the hole, nothing comes in
+            double all = v.Flood.Rooms.Sum(r => r.Water), drift = 0;
+            for (int i = 0; i < 1200; i++)
+            {
+                v.Flood.Run(Tick, 1.2f);
+                drift = Math.Max(drift, v.Flood.Rooms.Sum(r => r.Water) - all);
+            }
+            say("flooding: water made between two rooms", drift, 0.01, "m3");
+            say("flooding: their levels in the end", Math.Abs(v.Flood.Rooms[0].Level - v.Flood.Rooms[1].Level), 0.02, "m");
+            // The sea again, and read as the game reads: at last all of it is the sea
+            int readings = 0;
+            for (; readings < 400 && v?.Flood != null; readings++)
+            {
+                for (int k = 0; k < 30; k++) v.Flood.Run(Tick, sea);
+                v = Again(Box(n, open, hole), Vector3.Up, sea, v);
+            }
+            say($"flooding: both are the sea after {readings / 2f:0} s", v == null && readings < 120 ? 0 : 1, 0, "wrong");
+        }
+
+        /// <summary>An open hold of 6 x 1 x 3 blocks of 0.5 m whose rail goes under: it fills over the rail, and drains when the rail is up again.</summary>
+        static void Boat(Action<string, double, double, string> say)
+        {
+            const float block = 0.5f;
+            bool Steel(Vector3I p) => p.X >= -1 && p.Z >= -1 && p.X <= 12 && p.Z <= 4 && (p.Y == -1 || p.Y >= 0 && p.Y < 3 && (p.X == -1 || p.Z == -1 || p.X == 12 || p.Z == 4));
+            var shape = DryShape.Read(new Vector3I(-1), new Vector3I(12, 4, 4), block, Steel, (p, q) => Steel(p) || Steel(q));
+            int wrong = 0;
+            string which = "";
+            int asked = 0;
+            void Want(bool right) { asked++; if (!right) { wrong++; which += " " + asked; } }
+            // The rail is at 1.25 m
+            var v = DryVolume.Build(shape, Vector3.Up, 0.6f);
+            Want(v != null && v.IsDry(new Vector3(3, 0.5f, 1)));
+            // Read with the sea 0.3 m lower than it stands (DryRooms.Margin)
+            var under = Again(shape, Vector3.Up, 1.35f, v);
+            Want(under?.Flood?.Rooms.Length == 1 && !under.Flood.Rooms[0].Shut);
+            if (under?.Flood == null) { say("flooding: an open boat", wrong + 1, 0, "wrong"); return; }
+            var hold = under.Flood.Rooms[0];
+            Want(hold.Openings.All(o => o.Height > 1.1f));
+            double t = 0;
+            for (; t < 60 && !hold.Done; t += Tick) under.Flood.Run(Tick, 1.65f);
+            Want(t > 0.5 && t < 20);
+            under = Again(shape, Vector3.Up, 1.35f, under);
+            Want(under == null);
+            // Lifted out again: full, and draining
+            under = Again(shape, Vector3.Up, 0.6f, under);
+            Want(under?.Flood?.Rooms.Length == 1 && under.Flood.Rooms[0].Shut);
+            say($"flooding: an open boat fills over its rail in {t:0.0} s, and drains" + which, wrong, 0, "wrong");
+        }
+
+        /// <summary>A half-full box in a grid that lies askew: metres of dry way along rays, here and on the GPU, against small steps.</summary>
+        static void Levels(Gpu gpu, Action<string, double, double, string> say)
+        {
+            var n = new Vector3I(7, 3, 3);
+            var tight = DryVolume.Build(Box(n, p => p.X == 3), Vector3.Up, 6.5f);
+            var up = Vector3.Normalize(new Vector3(0.12f, 1, -0.2f));
+            var v = Again(Box(n, p => p.X == 3, new Vector3I(-1, 1, 1)), up, 6.5f, tight);
+            for (int i = 0; i < 400; i++) v.Flood.Run(Tick, 6.5f);
+            var surfaces = v.Flood.Show(up, out DryLevels levels);
+            const int rays = 3000;
+            var rnd = new Random(5);
+            var turn = MatrixD.CreateFromYawPitchRoll(1, 0.3, 2);
+            turn.Translation = new Vector3D(3, -2, 5);
+            var ask = new Vector4[2 * rays];
+            var want = new Vector2[rays];
+            var inside = new bool[rays];
+            double along = 0, first = 0;
+            float R() => (float)rnd.NextDouble() - 0.5f;
+            for (int i = 0; i < rays; i++)
+            {
+                Vector3 o = new Vector3(7.5f, 2.5f, 2.5f) + new Vector3(R() * 25, R() * 14, R() * 14), d = Vector3.Normalize(new Vector3(R(), R(), R()));
+                float length = (float)rnd.NextDouble() * 25;
+                want[i].X = v.Along(o, d, 0, length, levels, out want[i].Y);
+                inside[i] = v.IsDry(o, levels);
+                if (i < 400)
+                {
+                    double sum = 0, lead = 0;
+                    bool leading = true;
+                    const double step = 0.004;
+                    for (double t = step / 2; t < length; t += step)
+                    {
+                        bool dry = v.IsDry(o + d * (float)t, levels);
+                        leading &= dry;
+                        if (dry) sum += step;
+                        if (leading) lead += step;
+                    }
+                    along = Math.Max(along, Math.Abs(sum - want[i].X));
+                    first = Math.Max(first, Math.Abs(lead - want[i].Y));
+                }
+                ask[2 * i] = new Vector4((Vector3)Vector3D.Transform((Vector3D)o, turn), length);
+                ask[2 * i + 1] = new Vector4((Vector3)Vector3D.TransformNormal((Vector3D)d, turn), 0);
+            }
+            say("flooding: dry metres along a ray over a room's water", along, 0.05, "m");
+            say("flooding: where such a ray meets the water", first, 0.05, "m");
+            var got = DryCheck.OnGpu(gpu, v, levels, turn, ask);
+            var off = new double[rays];
+            int other = 0;
+            for (int i = 0; i < rays; i++)
+            {
+                off[i] = Math.Max(Math.Abs(got[i].X - want[i].X), Math.Abs(got[i].Y - want[i].Y));
+                if (got[i].Z > 0.5f != inside[i]) other++;
+            }
+            Array.Sort(off);
+            say("flooding: the GPU's rays against these (99 %)", off[(int)(0.99 * rays)], 0.01, "m");
+            say("flooding: points the GPU puts elsewhere", other, 2, "points");
+
+            // The square that is drawn: level, over all of the room, facing up
+            var s = surfaces.Single();
+            ClientPlugin.Render.FloodLay.Lay(s, up, out Vector3 u, out Vector3 w);
+            double miss = Math.Max(Math.Abs(Vector3.Dot(u, up)), Math.Abs(Vector3.Dot(w, up)));
+            if (Vector3.Dot(Vector3.Cross(u, w), up) < 0) miss = 9;
+            miss = Math.Max(miss, Math.Abs(Vector3.Dot(up, s.Middle) - levels.Of(s.Number)));
+            for (int i = 0; i < 4000; i++)
+            {
+                var p = new Vector3(7.5f + R() * 20, 0, 2.5f + R() * 12);
+                p.Y = (levels.Of(s.Number) - 0.02f - up.X * p.X - up.Z * p.Z) / up.Y;
+                if (v.At(p) >> 4 != s.Number) continue;
+                Vector3 from = p - s.Middle;
+                miss = Math.Max(miss, Math.Max(Math.Abs(Vector3.Dot(from, u)) / u.LengthSquared(), Math.Abs(Vector3.Dot(from, w)) / w.LengthSquared()) - 1);
+            }
+            say("flooding: the drawn square lies level and covers the room", miss, 0.001, "");
+        }
+    }
+}
