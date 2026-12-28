@@ -40,7 +40,7 @@ public static class ConfigStorage
         try
         {
             using (var streamReader = File.OpenText(path))
-                return (Config)xmlSerializer.Deserialize(streamReader) ?? Config.Default;
+                return Config.Loaded(() => (Config)xmlSerializer.Deserialize(streamReader)) ?? Config.Default;
         }
         catch (Exception)
         {

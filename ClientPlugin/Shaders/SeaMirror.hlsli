@@ -1,34 +1,39 @@
-// What the sea mirrors of the ships and shores on the screen (PLAN 5.8, M5). Also compiled by the prototype's picture of a boat on the
-// sea (tools/fluidbox/Shaders/SeaPictureCS.hlsl). The includer gives, for a place on the screen (uv, 0..1):
-//   float  MirrorDepth(float2 uv)                    the view depth of what stands there (m), very deep for the sky
-//   float3 MirrorColor(float2 uv)                    its colour
-//   float2 ProjectToUv(float3 q, out float depth)    where a point is on the screen, and its view depth
-//
-// Two parts. SeaMirrorWay follows one ray per pixel and says how far it goes. The four pixels of a square then share the nearest of
-// their answers (the includer does that), and SeaMirrored looks at the image around there: as far as the waves inside the pixel and
-// those too small to be drawn spread it. One ray alone gives grain: the next pixel is on another ripple and meets something else.
+// What the sea mirrors of the ships, shores and trees on the screen (PLAN 5.8). It looks into the small copy that SeaMirrorCS.hlsl makes
+// of what stands above the water. Also compiled by the prototype's picture of a boat on the sea (tools/fluidbox/Shaders/SeaPictureCS.hlsl).
+// The includer gives:
+//   Texture2D<float2> MirrorThings, Texture2D<float4> MirrorLight    the copy, with its mip levels
+//   MIRROR_SAMPLER                                                   linear, also between the levels, clamped
+//   float2 ProjectToUv(float3 q, out float depth)                    where a point is on the screen (0..1), and its view depth
+//   float2 TurnToUv(float3 d, float2 uv)                             how that changes for a point at uv, 1 m deep, moved by d
 #ifndef SEA_MIRROR_HLSLI
 #define SEA_MIRROR_HLSLI
 
-#define MIRROR_TAPS 6           // looks per pixel around the place found
-#define MIRROR_GROWTH 1.3      // of the steps
+#define MIRROR_GROWTH 1.6      // of the stretches that the ray's way over the screen is cut into
+
+struct MirrorLevel
+{
+    uint Looks;         // stretches of the way, one wide look each; 0: no mirror
+    uint Taps;          // looks at the image, side by side along its smear
+    float Reach;        // m
+    float2 Texels;      // the screen's size in texels of the copy
+    float2 Cover;       // the part of the copy that the screen fills
+};
 
 // How far a mirrored ray may lie behind what it hits (m).
 float MirrorSlack(float depth) { return 0.12 + 0.012 * depth; }
 
-// Follows the ray from P along R (metres from the camera): metres to what it meets, 0: nothing, the sky.
-//
-// The steps are laid out on the screen, not in metres: the first few pixels long, each longer than the one before. (Until 2026-12-28
-// they were metres, the first one 7 m of them: most rays stepped over a boat, and which did changed from pixel to pixel.) Between two
-// looks the ray's depth is known, so a thing is not missed when only one of the two shows it: the ray meets its plane in between, and
-// two more looks there settle it.
-// offset: 0..1, which part of the first step to take: the pixels of a square look at different places.
-float SeaMirrorWay(float3 P, float3 R, uint steps, float reach, float offset, float2 res)
+// The mirror image a pixel sees. P: its place, metres from the camera; V: to the camera; n: the wave's normal, turned as SeaFacing does;
+// nx, ny: how that changes to the next pixel; up; variance: of the slopes a pixel cannot show. rgb: the thing's light times a; a: its share.
+float4 SeaMirror(float3 P, float3 V, float3 n, float3 nx, float3 ny, float3 up, float variance, MirrorLevel level)
 {
+    float3 R = reflect(-V, n);
+    R = normalize(R + up * max(0.02 - dot(R, up), 0));      // one that dives meets the next wave
     // Rays that come back towards the camera meet sides of things that are not on the screen
-    if (steps == 0 || dot(R, -normalize(P)) >= 0.4)
+    float back = dot(R, V);
+    if (level.Looks == 0 || back >= 0.4)
         return 0;
-    float z0, z1;
+
+    float reach = level.Reach, z0, z1;
     float2 a = ProjectToUv(P, z0), b = ProjectToUv(P + R * reach, z1);
     if (z1 < 0.5 * z0)
     {
@@ -38,70 +43,100 @@ float SeaMirrorWay(float3 P, float3 R, uint steps, float reach, float offset, fl
     }
     // Along the line on the screen 1 / depth goes evenly. As far as the screen's border
     float2 way = b - a, room = (way > 0 ? 1 - a : a) / max(abs(way), 1e-6);
-    float end = saturate(min(room.x, room.y)), w0 = 1 / z0, w1 = 1 / z1 - w0;
-    if (length(way * res) * end < 1)
+    float end = saturate(min(room.x, room.y)), w0 = 1 / z0, w1 = 1 / z1 - w0, texels = length(way * level.Texels);
+    if (texels * end < 0.5)
         return 0;
 
-    float whole = pow(MIRROR_GROWTH, steps) - 1, grown = pow(MIRROR_GROWTH, offset - 1);
-    float s = 0, z = z0, seen = MirrorDepth(a), at = 0;
-    [loop] for (uint i = 0; i < steps; i++)
+    // Does anything stand along the way? One look per stretch of it, as wide as the stretch is long. Over open sea that is all
+    float whole = pow(MIRROR_GROWTH, level.Looks) - 1, grown = 1, lo = 0, hi = 0, lod = 0;
+    float2 thing = 0;
+    uint i = 0;
+    [loop] for (; i < level.Looks; i++)
     {
         grown *= MIRROR_GROWTH;
-        float sn = min(end * (grown * MIRROR_GROWTH - 1) / whole, end), zn = 1 / (w0 + w1 * sn), seenNow = MirrorDepth(a + way * sn);
-        // Behind what stands here, in front of it before. Or in front of what stood there before, and past it now
-        float plane = seenNow < zn && seenNow > z - MirrorSlack(z) ? seenNow : seen < zn && seen >= z ? seen : 0;
-        [branch] if (plane > 0)
+        hi = end * (grown - 1) / whole;
+        lod = max(log2(texels * (hi - lo)), 0);
+        thing = MirrorThings.SampleLevel(MIRROR_SAMPLER, (a + way * (0.5 * (lo + hi))) * level.Cover, lod);
+        [branch] if (thing.x > 0.002)
+            break;
+        lo = hi;
+    }
+    [branch] if (thing.x <= 0.002)
+        return 0;
+
+    // The waves inside the pixel, and those too small to be drawn, turn the ray: they smear the image to an ellipse on the screen, in texels
+    // for a thing as far from the water as it is deep
+    float3 across = normalize(cross(up, V)), along = cross(across, up);
+    float smear = sqrt(0.5 * variance), nv = dot(n, V), z;
+    float3 turns[4] = { along * smear, across * smear, nx * 0.29, ny * 0.29 };
+    float xx = 1e-4, xy = 0, yy = 1e-4;
+    [unroll] for (uint m = 0; m < 4; m++)
+    {
+        float2 d = TurnToUv(2 * (dot(turns[m], V) * n + nv * turns[m]), b) * level.Texels;
+        xx += d.x * d.x; xy += d.x * d.y; yy += d.y * d.y;
+    }
+    float mid = 0.5 * (xx + yy), apart = sqrt(max(0.25 * (xx - yy) * (xx - yy) + xy * xy, 0));
+    float widest = sqrt(mid + apart), narrow = sqrt(max(mid - apart, 0));
+    float2 axis = abs(xy) > 1e-5 ? normalize(float2(xy, mid + apart - xx)) : xx > yy ? float2(1, 0) : float2(0, 1);
+
+    // Where does the ray meet it? The wide look tells how deep the thing is, and the ray comes to that depth at one place: look there again,
+    // closer, but no closer than the smear
+    float at = 0, best = 0.02, slope = abs(w1) < 1e-7 ? 1e-7 : w1;
+    [loop] for (; i < level.Looks; i++)
+    {
+        [branch] if (thing.x > 0.002)
         {
-            float m = sn, off = 1e9;
-            [unroll] for (uint k = 0; k < 2; k++)
+            float gap = hi - lo, from = lo - 0.5 * gap, to = hi + 0.5 * gap, want = (thing.y / thing.x - w0) / slope, s = clamp(want, from, to);
+            [unroll] for (uint k = 1; k <= 3; k++)
             {
-                m = abs(w1) < 1e-7 ? sn : clamp((1 / plane - w0) / w1, s, sn);
-                plane = MirrorDepth(a + way * m);
-                off = abs(plane - 1 / (w0 + w1 * m));
+                float finest = log2(max(narrow, widest * 0.3) * reach * s / z1 + 1);
+                thing = MirrorThings.SampleLevel(MIRROR_SAMPLER, (a + way * s) * level.Cover, max(lod - 1.5 * k, finest));
+                want = thing.x > 0.002 ? (thing.y / thing.x - w0) / slope : want;
+                s = clamp(want, from, to);
             }
-            if (off < MirrorSlack(z) + 0.05 * abs(zn - z))
+            // A thing beyond this stretch is a later one's. One before it: the ray is behind it already, a little if it hits it.
+            // One it only comes near shows in part, if nothing better follows
+            float z = 1 / (w0 + w1 * s), off = 1 / max(w0 + w1 * want, 1e-5) - z;
+            if (abs(off) < MirrorSlack(z) && thing.x > best)
             {
-                at = m;
-                break;
+                at = max(s, 0);
+                best = thing.x;
+                if (best > 0.4)
+                    break;
             }
         }
-        s = sn;
-        z = zn;
-        seen = seenNow;
+        lo = hi;
+        grown *= MIRROR_GROWTH;
+        hi = end * (grown - 1) / whole;
+        lod = max(log2(texels * (hi - lo)), 0);
+        thing = MirrorThings.SampleLevel(MIRROR_SAMPLER, (a + way * (0.5 * (lo + hi))) * level.Cover, lod);
     }
-    // From the share of the line on the screen to metres along the ray
-    return at > 0 ? max(reach * at / (z1 * (w0 + w1 * at)), 0.02) : 0;
-}
+    if (best <= 0.02)
+        return 0;
 
-// The mirror image a pixel sees. n: the wave's normal, turned as SeaFacing does; nx, ny: how it changes to the next pixel; way: metres
-// to what the rays around here meet; variance: of the slopes a pixel cannot show; mine: 0..3, which pixel of the square this is. rgb: the thing's light times a, a: its share.
-float4 SeaMirrored(float3 P, float3 V, float3 n, float3 nx, float3 ny, float3 up, float variance, float way, uint mine)
-{
-    // Slopes along the line of sight lift and lower the image, those across it hardly move it. Evenly spread, 3.46 is their width
-    float3 across = normalize(cross(up, V)), along = cross(across, up) * (3.46 * sqrt(0.5 * variance));
+    // The image there, smeared: looks side by side along the ellipse
+    float zAt = 1 / (w0 + w1 * at), metres = reach * at / z1 * zAt, scale = metres / zAt;
+    float2 uv = a + way * at;
+    widest = min(sqrt(0.1 + widest * widest * scale * scale), 0.2 * level.Texels.y);
+    narrow = min(sqrt(0.1 + narrow * narrow * scale * scale), widest);
+    float space = 3.46 * widest / level.Taps;
+    lod = max(log2(max(space, 2 * narrow)), 0);
+    // Below the thing's foot is the water before it, which the ray cannot meet: that says nothing. Beside and above it the ray goes on
+    float2 foot = (ProjectToUv(P + R * metres - up * (metres * dot(R, up)), z) - uv) * level.Texels;
+    float down = max(length(foot), 1e-3), step = dot(axis, foot) / down, half_ = max(0.5 * exp2(lod), 0.5);
     float4 sum = 0;
-    float known = 0;
-    [unroll] for (uint i = 0; i < MIRROR_TAPS; i++)
+    float open = 0;
+    [loop] for (uint j = 0; j < level.Taps; j++)
     {
-        // Evenly over the pixel and over the slopes, other places in each pixel of the square
-        uint j = 4 * i + mine;
-        float2 h = frac(float2((j + 0.5) / (4 * MIRROR_TAPS), j * 0.6180340 + 0.25)) - 0.5;
-        float3 R = reflect(-V, normalize(n + nx * h.x + ny * h.y + along * (frac(j * 0.3819660 + 0.2) - 0.5)));
-        R += up * max(0.02 - dot(R, up), 0);
-        float z;
-        float2 uv = ProjectToUv(P + R * way, z);
-        float ahead = MirrorDepth(uv) - z, slack = MirrorSlack(z);
-        // Far behind the ray's end: the sky or something else there. Far before it: a rail near the eye hides what is mirrored, so
-        // that look says nothing
-        float there = ahead < slack + 0.1 * way && z > 0, told = ahead > -(1 + slack + 0.3 * way);
-        float2 border = saturate(min(uv, 1 - uv) / 0.08);
-        there *= told * border.x * border.y * saturate((0.4 - dot(R, V)) / 0.4);
-        sum += float4(MirrorColor(uv) * there, there);
-        known += told;
+        float aside = space * (j + 0.5 - 0.5 * level.Taps);
+        float2 there = uv + axis * aside / level.Texels, border = saturate(min(there, 1 - there) / 0.08);
+        thing = MirrorThings.SampleLevel(MIRROR_SAMPLER, there * level.Cover, lod);
+        float ahead = thing.x / max(thing.y, 1e-6) - zAt, slack = MirrorSlack(zAt);
+        // Far behind the ray's end is something else. Far before it, a rail near the eye hides what is mirrored: that says nothing
+        float is = saturate(2 - ahead / (slack + 0.15 * metres)), told = thing.x > 0.002 ? saturate(2 + ahead / (0.5 + slack + 0.3 * metres)) : 1;
+        sum += MirrorLight.SampleLevel(MIRROR_SAMPLER, there * level.Cover, lod) * (is * told * border.x * border.y);
+        open += max(saturate(0.5 + 0.5 * (down - aside * step) / half_), thing.x) - thing.x * (1 - told);
     }
-    return sum / max(known, 1);
+    return sum / max(open, 0.05) * saturate((0.4 - back) / 0.4);
 }
-
-// The nearer of two answers of SeaMirrorWay
-float NearerWay(float a, float b) { return a < 0.01 ? b : b < 0.01 ? a : min(a, b); }
 #endif

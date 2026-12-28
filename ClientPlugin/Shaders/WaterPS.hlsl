@@ -88,9 +88,17 @@ float2 ProjectToUv(float3 q, out float viewDepth)
     return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
-// What the sea mirrors of what is on the screen: read from the scene copies
-float MirrorDepth(float2 uv) { return SceneViewDepth(SceneDepth.SampleLevel(PointSampler, CopyUv(uv), 0)); }
-float3 MirrorColor(float2 uv) { return SceneColor.SampleLevel(LinearSampler, CopyUv(uv), 0).rgb; }
+// How a point's place on the screen changes, one at uv and 1 m deep, that moves by d
+float2 TurnToUv(float3 d, float2 uv)
+{
+    float3 clip = mul(float4(d, 0), ViewProj).xyw;
+    return 0.5 * float2(clip.x, -clip.y) - (uv - 0.5) * clip.z;
+}
+
+// The small copy of what stands above the water (SeaMirrorCS.hlsl, Render/SeaMirrorMap.cs)
+Texture2D<float2> MirrorThings : register(t12);
+Texture2D<float4> MirrorLight : register(t13);
+#define MIRROR_SAMPLER LinearSampler
 #include "SeaMirror.hlsli"
 #endif
 
@@ -573,28 +581,16 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float edgeWeight = 1;
     float3 sceneBehind = 0;
 #ifdef WATER_REFRACTION
-    // Ships, cliffs and shores in the mirror (PLAN 5.8, M5), rgb already times a. Out here, as the four pixels of a square share what
-    // they find, and that works only where all four pass. Looking steeply down almost nothing is mirrored: no need to look.
+    // Ships, cliffs and shores in the mirror (PLAN 5.8, M5), rgb already times a. Out here, as the change of the normal to the next pixel
+    // needs all four pixels of a square. Looking steeply down almost nothing is mirrored: no need to look.
     float mirrors = SeaMirrors(dot(n, V), variance);
-    float3 facing = SeaFacing(n, V, variance);
-    uint mirrorPixel = (pixel.x & 1) + 2 * (pixel.y & 1);
-    float mirrorWay = 0;
+    float3 facing = SeaFacing(n, V, variance), facingX = ddx_fine(facing), facingY = ddy_fine(facing);
+    float4 mirrored = 0;
     [branch] if (above && QualityParams.x > 0 && mirrors > 0.025)
     {
-        float3 ray = reflect(-V, facing);
-        ray = normalize(ray + up * max(0.02 - dot(ray, up), 0));
-        mirrorWay = SeaMirrorWay(P, ray, (uint)QualityParams.x, QualityParams.y, ((mirrorPixel * 3 & 3) + 0.5) / 4, frame_.Screen.resolution);
+        MirrorLevel level = { (uint)QualityParams.x, (uint)SkyParams.x, QualityParams.y, MirrorPlace.xy, MirrorPlace.zw };
+        mirrored = SeaMirror(P, V, facing, facingX, facingY, up, variance, level) * saturate((mirrors - 0.025) / 0.01);
     }
-    // The other pixel of the row, then of the column
-    float2 other = 1 - 2 * float2(pixel & 1);
-    mirrorWay = NearerWay(mirrorWay, mirrorWay + other.x * ddx_fine(mirrorWay));
-    mirrorWay = NearerWay(mirrorWay, mirrorWay + other.y * ddy_fine(mirrorWay));
-    float3 facingX = ddx_fine(facing), facingY = ddy_fine(facing);
-    float4 mirrored = 0;
-    [branch] if (mirrorWay > 0.01)
-        mirrored = SeaMirrored(P, V, facing, facingX, facingY, up, variance, mirrorWay, mirrorPixel) * saturate((mirrors - 0.025) / 0.01);
-    float4 mirroredRow = mirrored + 0.5 * other.x * ddx_fine(mirrored);
-    mirrored = lerp(mirrored, mirroredRow + 0.5 * other.y * ddy_fine(mirroredRow), 0.8);
 
     if (above && debugView != DEBUG_LIGHTING)
     {

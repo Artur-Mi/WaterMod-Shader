@@ -20,6 +20,8 @@ cbuffer Picture : register(b0)
 };
 #if defined(SEA_COPY)
 RWStructuredBuffer<float4> CopyOut : register(u0);
+RWTexture2D<float4> ColorOut : register(u1);
+RWTexture2D<float> DepthOut : register(u2);         // as the game keeps it: near plane / view depth, 0 for the sky
 #else
 RWStructuredBuffer<uint> Out : register(u0);
 #endif
@@ -69,7 +71,9 @@ cbuffer Boat : register(b1)
 {
     float4 Place;                   // metres from the camera; w: its heading
     float4 Mirror;                  // 0 the plugin's way, 1 exact; steps; reach (m); samples per pixel and side
-    float4 Middle[BOXES], Half[BOXES], Paint[BOXES];
+    float4 Middle[BOXES], Half[BOXES], Paint[BOXES];        // Paint.w 1: leaves, half of it holes
+    float4 Level;                   // looks, taps, pixels per texel of the small copy
+    float4 Cover;                   // xy the screen in its texels, zw the part of it that the screen fills
 };
 
 // The boat in the way of a ray: its colour and how far, or -1
@@ -85,6 +89,13 @@ float4 TraceBoat(float3 o, float3 d)
         float3 a = (Middle[i].xyz - Half[i].xyz - p) / r, b = (Middle[i].xyz + Half[i].xyz - p) / r, lo = min(a, b), hi = max(a, b);
         float from = max(lo.x, max(lo.y, lo.z)), to = min(hi.x, min(hi.y, hi.z));
         if (from >= to || from < 1e-3 || from >= best) continue;
+        if (Paint[i].w > 0)
+        {
+            uint3 leaf = asuint((int3)floor((p + r * (from + 0.01)) / 0.15));
+            uint h = (leaf.x * 73856093u) ^ (leaf.y * 19349663u) ^ (leaf.z * 83492791u);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            if (((h ^ (h >> 16)) & 255) < 128) continue;
+        }
         best = from;
         float3 at = p + r * from, n = from == lo.x ? float3(-sign(r.x), 0, 0) : from == lo.y ? float3(0, -sign(r.y), 0) : float3(0, 0, -sign(r.z));
         n = float3(cs * n.x - sn * n.z, n.y, sn * n.x + cs * n.z);
@@ -97,20 +108,20 @@ float4 TraceBoat(float3 o, float3 d)
 }
 #endif
 #if defined(SEA_BOAT)
-StructuredBuffer<float4> Copy : register(t1);       // the picture without the sea: colour, view depth
-float4 CopyAt(int2 q) { q = clamp(q, 0, (int2)Size.xy - 1); return Copy[q.y * (int)Size.x + q.x]; }
-float MirrorDepth(float2 uv) { return CopyAt((int2)floor(uv * Size.xy)).w; }
-float3 MirrorColor(float2 uv)
-{
-    float2 q = uv * Size.xy - 0.5, f = frac(q);
-    int2 c = (int2)floor(q);
-    return lerp(lerp(CopyAt(c).rgb, CopyAt(c + int2(1, 0)).rgb, f.x), lerp(CopyAt(c + int2(0, 1)).rgb, CopyAt(c + 1).rgb, f.x), f.y);
-}
+Texture2D<float2> MirrorThings : register(t1);      // the small copy (SeaMirrorCS.hlsl)
+Texture2D<float4> MirrorLight : register(t2);
+SamplerState Clamped : register(s1);
+#define MIRROR_SAMPLER Clamped
 float2 ProjectToUv(float3 q, out float depth)
 {
     depth = dot(q, Ahead.xyz);
     float2 s = float2(dot(q, Side.xyz), dot(q, Above.xyz)) / (max(depth, 1e-4) * Size.z) * float2(Size.y / Size.x, -1);
     return s * 0.5 + 0.5;
+}
+float2 TurnToUv(float3 d, float2 uv)
+{
+    float2 s = float2(dot(d, Side.xyz), dot(d, Above.xyz)) / Size.z * float2(Size.y / Size.x, -1);
+    return 0.5 * s - (uv - 0.5) * dot(d, Ahead.xyz);
 }
 #include "SeaMirror.hlsli"
 #endif
@@ -152,32 +163,18 @@ float3 PixelNormal(float2 px, out float3 p)
     n = normalize(n + v * max(0.02 - dot(n, v), 0));
     return t > 0 ? SeaFacing(n, v, 0.0015 + Tile.w * Size.w + s.Lost) : up;
 }
-// As the pixel shader does, the four pixels of a square together
+MirrorLevel PluginLevel()
+{
+    MirrorLevel l = { (uint)Level.x, (uint)Level.y, Mirror.z, Cover.xy, Cover.zw };
+    return l;
+}
+// As the pixel shader does: what changes to the next pixel comes from the square of four
 float4 Mirrored(uint2 id, float variance)
 {
-    float3 n[4], p[4];
-    float way = 0;
-    [loop] for (uint i = 0; i < 4; i++)
-    {
-        uint2 q = (id & ~1u) + uint2(i & 1, i >> 1);
-        n[i] = PixelNormal(q + 0.5, p[i]);
-        float3 v = -normalize(p[i]), up = normalize(p[i] + float3(0, Eye.y + Eye.x, 0)), R = reflect(-v, n[i]);
-        R = normalize(R + up * max(0.02 - dot(R, up), 0));
-        float w = SeaMirrorWay(p[i], R, (uint)Mirror.y, Mirror.z, ((i * 3 & 3) + 0.5) / 4, Size.xy);
-        way = NearerWay(way, w);
-    }
-    uint me = (id.x & 1) + 2 * (id.y & 1), row = me & 2, col = me & 1;
-    if (way < 0.01) return 0;
-    float4 all = 0, own = 0;
-    [loop] for (i = 0; i < 4; i++)
-    {
-        row = i & 2; col = i & 1;
-        float3 up = normalize(p[i] + float3(0, Eye.y + Eye.x, 0));
-        float4 one = SeaMirrored(p[i], -normalize(p[i]), n[i], n[row + 1] - n[row], n[col + 2] - n[col], up, variance, way, i);
-        all += one / 4;
-        if (i == me) own = one;
-    }
-    return lerp(own, all, 0.8);
+    float3 p, other, n = PixelNormal(id + 0.5, p);
+    float2 to = 1 - 2 * (float2)(id & 1);
+    float3 nx = PixelNormal(id + 0.5 + float2(to.x, 0), other) - n, ny = PixelNormal(id + 0.5 + float2(0, to.y), other) - n;
+    return SeaMirror(p, -normalize(p), n, nx, ny, normalize(p + float3(0, Eye.y + Eye.x, 0)), variance, PluginLevel());
 }
 static uint2 Pixel;
 static uint Seed;
@@ -240,24 +237,28 @@ float3 Shade(float3 p, float3 dx, float3 dy)
     float4 thing = 0;
     [branch] if (Mirror.x > 0)
     {
-        // The waves too small to be drawn turn each ray its own way
-        float2 r = Random(Seed);
-        float2 g = sqrt(-variance * log(max(r.x, 1e-6))) * float2(cos(6.2831853 * r.y), sin(6.2831853 * r.y));
-        float3 fn = normalize(f + float3(g.x, 0, g.y)), Q = reflect(-v, fn);
+        // The waves too small to be drawn turn each ray its own way. One that they turn down into the water meets the next wave: its
+        // like is another one that goes up. (Sent flat over the water instead, it slipped through between a low shore and the leaves.)
+        float3 Q = R;
+        [loop] for (uint c = 0; c < 6; c++)
+        {
+            float2 r = Random(Seed);
+            float2 g = sqrt(-variance * log(max(r.x, 1e-6))) * float2(cos(6.2831853 * r.y), sin(6.2831853 * r.y));
+            Q = reflect(-v, normalize(f + float3(g.x, 0, g.y)));
+            if (dot(Q, up) > 0.02)
+                break;
+        }
         thing = TraceBoat(p, normalize(Q + up * max(0.02 - dot(Q, up), 0)));
         thing.a = thing.a > 0;
     }
     else
     {
-        // One pixel of its own, to time it; or as the pixel shader shares it
-        [branch] if (Mirror.w < 1)
-        {
-            float w = SeaMirrorWay(p, R, (uint)Mirror.y, Mirror.z, 0.5, Size.xy);
-            [branch] if (w > 0)
-                thing = SeaMirrored(p, v, f, dx * 0.01, dy * 0.01, up, variance, w, 0);
-        }
-        else
-            thing = Mirrored(Pixel, variance);
+#if defined(SEA_TIMED)
+        // The game's pixel shader has the next pixels' normals for nothing: here something like them, so that only the mirror is timed
+        thing = SeaMirror(p, v, f, dx * 0.05, dy * 0.05, up, variance, PluginLevel());
+#else
+        thing = Mirrored(Pixel, variance);
+#endif
         thing *= saturate((SeaMirrors(dot(n, v), variance) - 0.025) / 0.01);
         thing.rgb /= max(thing.a, 1e-4);
     }
@@ -284,6 +285,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float3 d = normalize(Hit(id.xy + 0.5, t));
     float4 b = TraceBoat(0, d);
     CopyOut[id.y * (uint)Size.x + id.x] = b.w > 0 ? float4(b.rgb, b.w * dot(d, Ahead.xyz)) : float4(Sky(d), 1e7);
+    ColorOut[id.xy] = CopyOut[id.y * (uint)Size.x + id.x];
+    DepthOut[id.xy] = b.w > 0 ? 0.05 / (b.w * dot(d, Ahead.xyz)) : 0;
 }
 #else
 float3 Seen(float2 px)

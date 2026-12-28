@@ -72,7 +72,8 @@ From M5: two full-screen copies every frame (LBuffer and depth, ~0.3–0.4 ms on
 refraction-set pixel shader on every water pixel; SSR and caustics ~0.4 ms each. Ideas not tried yet:
 
 - copy only the sea's screen rectangle when SSR is off;
-- SSR at half resolution in its own pass;
+- ~~SSR at half resolution in its own pass~~: built 2026-12-28 as a small copy to look into, not a pass of its own; offline 40 % of the
+  cost, not yet measured in the game ([sea-surface.md](milestones/sea-surface.md#the-mirror-in-a-small-copy-2026-12-28));
 - a depth-only water pre-pass so the shading pass can read the main depth instead of a copy;
 - a cheaper caustic pattern.
 

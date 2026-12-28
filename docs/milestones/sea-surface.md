@@ -133,7 +133,7 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
 ## Ships in the mirror (2026-12-28)
 
 The user: "reflection is with problems", "and when close, they're grainy". In the game's pictures the boats were hardly mirrored, only
-scattered dark specks. Built and checked offline, [played](#the-mirror-played-2026-12-28) the same day: works, too grainy under trees, too dear.
+scattered dark specks. Built and checked offline, [played](#the-mirror-played-2026-12-28) the same day: works, too grainy under trees, too dear: [rebuilt again](#the-mirror-in-a-small-copy-2026-12-28).
 
 ![Offline: before, now, and the exact mirror image](img/sea-mirror-offline.jpg)
 
@@ -146,7 +146,7 @@ scattered dark specks. Built and checked offline, [played](#the-mirror-played-20
 - Rough water faded the image out by its gloss, which the sea's usual waves already took to nearly nothing.
 - One ray per pixel and one look at the picture: the next pixel is on another ripple and meets something else. That is the grain.
 
-**Now** (`SeaMirror.hlsli`):
+**Then** (`SeaMirror.hlsli` as first written; replaced the same day):
 
 - Steps laid out on the screen, the first a few pixels long. Between two looks the ray's depth is known, so what lies between them is found.
 - The four pixels of a square take their steps at different places and share the nearest hit, so 6 steps find what 12 did.
@@ -182,8 +182,61 @@ boat. All passed. `openboat` and `reflections` take each view with the mirror, w
   | The user's boat, sailing | 31.6 | 36.1 |
 
   The sea's own pass at the beach: 11.7 and 9.9 ms with it, 8.2 and 7.5 without. What the old mirror cost in these views was not measured.
-- **Next, not built:** the scene in half size with smaller copies of itself, holding only what stands above the water. One look into a
-  small copy is the mean of many pixels (no dots), and tells at once where there is nothing to find (no steps).
+- **Next:** a small copy of the scene, [built the same day](#the-mirror-in-a-small-copy-2026-12-28).
+
+### The mirror in a small copy (2026-12-28)
+
+The user: "Smooth and faster", "but dont forget theres quality levels". Built, checked offline; **not yet played in the game**.
+
+![Offline: before, the three levels, and the exact mirror image](img/sea-mirror-small-copy.jpg)
+
+*`python3 tools/fluid.py mirror --level low|medium|high`, not the game. New in it: trees whose leaves have holes, as the game's have. They
+show the dots and the green patches that the game had.*
+
+**How** (`SeaMirrorCS.hlsl`, `SeaMirror.hlsli`, `Render/SeaMirrorMap.cs`):
+
+- Before the sea is drawn, a compute shader makes a copy of the screen, half or a quarter of its size, that holds **only what stands above the
+  water**, and how deep it is; the GPU makes ever smaller copies of that (mip levels).
+- **Is there anything?** One look per stretch of the ray's way, as wide as the stretch is long. Over open sea that is all the work.
+- **Where?** The wide look tells how deep the thing is, and the ray comes to that depth at one place. Look there again, closer, but no closer
+  than the waves smear the image. A ray that only just misses shows the thing in part. So the four pixels of a square no longer have to share.
+- **The image:** 3 to 6 looks along the smear, each into a copy as small as the smear is wide. That is the mean of many leaves: no dots.
+- The mirror shows the sides of things, **never a deck or a field that faces up**: rays pass over those. The copy leaves them out. The old
+  way mirrored them: the green patches under the trees.
+
+**The levels.** The presets had: none, none, Low, High.
+
+| Preset | `Reflections` | Copy | Looks along the way, at the image | Reach |
+|---|---|---|---|---|
+| Low | Off: it has no scene copies to look into | | | |
+| Medium | **Low** (new: had none) | a quarter | 4, 3 | 250 m |
+| High | **Medium** (new level) | half | 5, 4 | 250 m |
+| Ultra | High | half | 8, 6 | 400 m |
+
+A settings file saved with a preset now gets that preset's values as they are today; before, any change to a preset would have turned it into
+Custom (`Config.Loaded`).
+
+| Offline, 960 × 540 | Before | Low | Medium | High | Exact |
+|---|---|---|---|---|---|
+| Off from the exact image: beside the boat (levels of 255) | 6.2 | 5.3 | 4.8 | 4.2 | 0 |
+| ... off the bow | 5.0 | 4.1 | 3.7 | 3.6 | 0 |
+| ... trees | 12.6 | 9.2 | 9.5 | 9.2 | 0 |
+| Image there, trees | 45 % | 98 % | 101 % | 99 % | 100 % |
+| Grain, trees | 12.7 | 9.7 | 9.6 | 9.7 | 6.4 |
+| Grain, beside the boat | 3.7 | 2.5 | 2.6 | 2.8 | 2.0 |
+| GPU, beside the boat | 1.04 ms | 0.34 | 0.40 | 0.48 | |
+| GPU, trees | 1.11 to 1.14 ms | 0.36 | 0.44 | 0.53 | |
+| GPU, nothing to mirror | 0.47 to 0.81 ms | 0.16 to 0.20 | 0.21 to 0.25 | 0.27 to 0.33 | |
+
+So at High it takes about 40 % of what it took. If that holds in the game, 4 to 7 fps become 2 to 3; the offline times were too low for the
+game before, so only a run there will tell. On Medium, which had no mirror, it costs about 1 fps in place of none.
+
+**The exact image was changed too.** Rays that small waves turn down into the water were sent flat over it, and slipped through between a low
+shore and the leaves. Now another ray is drawn for each: it met the next wave, which sends it up. "Before" above is measured against the same
+new image; the table further up is not.
+
+**Still not right:** a boat 90 m off has 41 % of its image; a low shore's dark edge reaches a little further over the water than it should; what is
+not on the screen cannot be mirrored.
 
 ## Still open
 

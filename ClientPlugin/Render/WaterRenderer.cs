@@ -80,7 +80,7 @@ public static class WaterRenderer
     private const double FoamPulsePeriod = 7.0;
     private const double ShoreClockWrap = FoamPulsePeriod * 512;
 
-    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2 + SeaWaves.VectorCount + 2;
+    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2 + SeaWaves.VectorCount + 3;
     private static readonly Vector4[] detailVectors = new Vector4[DetailVectorCount];
 
     // Detail-wave clock in seconds: follows the simulation speed and stops on pause.
@@ -148,6 +148,7 @@ public static class WaterRenderer
         HullFluid.ResetForSession();
         SeaWaves.ResetForSession();
         SeaAir.ResetForSession();
+        SeaMirrorMap.ResetForSession();
         HullSpray.ResetForSession();
         DryWater.ResetForSession();
         failureMessage = null;
@@ -321,7 +322,7 @@ public static class WaterRenderer
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
                     SeaWaves.Update(rc, planets[nearest].Center, cameraPos, detailTime); // compute only, too
                     SeaAir.Update(rc, planets[nearest].Center, cameraPos);
-                    Begin(rc, Drawable(ShaderSet.Variant(refraction, settings.Preset)));
+                    Begin(rc, Drawable(ShaderSet.Variant(refraction, settings.Preset)), planets[nearest], cameraStates[nearest]);
                     begun = true;
                     SeaWaves.Bind(rc);
                     HullFluid.BindView(rc, cameraPos); // the water a ship pushes, or the debug view; nothing when there is none
@@ -351,7 +352,7 @@ public static class WaterRenderer
             {
                 GpuTimer.Begin(rc);
                 SeaAir.Update(rc, planets[nearest].Center, cameraPos);
-                Begin(rc, Drawable(ShaderSet.Variant(true, settings.Preset)));
+                Begin(rc, Drawable(ShaderSet.Variant(true, settings.Preset)), null, default);
                 begun = true;
             }
             if (volumePending)
@@ -621,7 +622,8 @@ public static class WaterRenderer
         detailStamp = now;
     }
 
-    private static void Begin(MyRenderContext rc, int variant)
+    /// <summary>sea: the one that mirrors what is on the screen, null for none; st: the camera over it.</summary>
+    private static void Begin(MyRenderContext rc, int variant, WaterSnapshot sea, CameraState st)
     {
         int shadowVariant = variant % ShaderSet.ShadowVariants;
         bool refraction = variant >= ShaderSet.ShadowVariants;
@@ -647,6 +649,12 @@ public static class WaterRenderer
             sceneDepthCopy = MyManagers.RwTexturesPool.BorrowDepthStencil("WaterSceneDepth", size.X, size.Y, MyRender11.Settings.User.HqDepth);
             rc.CopyResource(gbuffer.DepthStencil, sceneDepthCopy);
         }
+        SeaMirrorMap.Clear();
+        if (refraction && frameSettings.Refraction && sea != null && st.Side >= 0)
+        {
+            var up = Vector3.Normalize((Vector3)(MyRender11.Environment.Matrices.CameraPosition - sea.Center));
+            SeaMirrorMap.Update(rc, frameSettings.Reflections, sceneColorCopy, sceneDepthCopy, up, st.HeightAboveTide, (float)st.Amplitude, (float)sea.Radius);
+        }
 
         rc.SetScreenViewport();
         rc.SetRtv(MyGBuffer.Main.DepthStencil.Dsv, MyGBuffer.Main.LBuffer);
@@ -665,6 +673,7 @@ public static class WaterRenderer
         {
             rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
             rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+            SeaMirrorMap.Bind(rc);
         }
         WaterLights.Bind(rc, false);
     }
@@ -722,6 +731,7 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(16, null);
         rc.PixelShader.SetSrv(17, null);
         SeaAir.Unbind(rc);
+        SeaMirrorMap.Unbind(rc);
         rc.PixelShader.SetSrv(SceneColorSlot, null);
         rc.PixelShader.SetSrv(SceneDepthSlot, null);
         // M7: the local lights' b10 (bound past the stage caches) and t23-t31. s15 stays: the transparent stage binds it too.
@@ -763,15 +773,16 @@ public static class WaterRenderer
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
         float own = MathHelper.Lerp(1f, BodyLight, MathHelper.Clamp((float)st.Height / BodyLightFrom, 0f, 1f));
         g.ShadingParams = new Vector4(0.3f * own, 1.5e-3f, 0.75f, (float)(detailTime % ShoreClockWrap));
-        // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
+        // x the mirror's looks along the ray (0 = off), y how far it goes (m), z sub-surface glow strength, w ripple layers on
         var q = frameSettings;
-        int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 10, SsrQuality.Low => 6, _ => 0 };
-        g.QualityParams = new Vector4(ssrSteps, ssrSteps > 6 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
+        var mirror = SeaMirrorMap.Looks;
+        g.QualityParams = new Vector4(mirror.X, mirror.Y, q.Glow, q.Ripples ? 1f : 0f);
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
-        SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 2);
-        detailVectors[DetailVectorCount - 2] = new Vector4(0, 0, own, 0);
-        detailVectors[DetailVectorCount - 1] = SeaAir.Up;
+        SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 3);
+        detailVectors[DetailVectorCount - 3] = new Vector4(mirror.Z, 0, own, 0);
+        detailVectors[DetailVectorCount - 2] = SeaAir.Up;
+        detailVectors[DetailVectorCount - 1] = SeaMirrorMap.Place;
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
         var mapping = MyMapping.MapDiscard(rc, cb);

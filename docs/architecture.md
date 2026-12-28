@@ -110,7 +110,8 @@ ClientPlugin/
     SpraySprite.cs           M8 step 7: the pictures of drops and mist, worked out; the prototype uses the same
     SeaWaves.cs              the FFT waves of the open sea: the map of their slopes, every frame, compute only. Fails alone
     SeaAir.cs                the air over the whole sky for the sea to mirror, by the game's atmosphere shader. Fails alone
-    MipMap.cs                a map a compute shader writes, with mip levels: for these two
+    SeaMirrorMap.cs          the small copy of what stands above the water, for the sea to mirror; what each level of it costs. Fails alone
+    MipMap.cs                a map a compute shader writes, with mip levels: for these three
     SeaSpectrum.cs           which waves those are, and where their tiles lie on the planet; the prototype uses the same
     DryWater.cs              M8 step 4: the dry rooms of this frame for the shaders (b11, t7) and for the light glare
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
@@ -138,7 +139,8 @@ ClientPlugin/
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
     SeaWavesCS.hlsl          the FFT waves: rows, then columns (cs_5_0)
     SeaWaves.hlsli           reads their map, and what light does on rough water: mirrored sky, sun and lamps
-    SeaMirror.hlsli          ships and shores mirrored in the sea, from the scene copies; the prototype compiles the same file
+    SeaMirrorCS.hlsl         the small copy of the screen: only what stands above the water and does not face up (cs_5_0)
+    SeaMirror.hlsli          ships and shores mirrored in the sea, from that copy; the prototype compiles the same files
     SeaAirCS.hlsl            the map of the air: the game's atmosphere, once per direction (cs_5_0)
     SeaAir.hlsli             where a direction lies in it, and reading it
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
@@ -209,6 +211,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t18 (pixel stage) | the FFT waves: slopes and their squares, 3 layers of 256 × 256 with mip levels; read with s3, which repeats | `SeaWaves.Bind`, `Unbind` | surface |
 | t19 (pixel stage) | the air over the sky, 128 × 128 with mip levels; the alpha of its first three texels: the light of the sky | `BindLighting`, `UnbindCommon` | all |
 | b0, b1 and b2 (one buffer, 192 bytes), t5, t10, u0, s0–s5 (compute stage) | the frame's constants, the game's `AtmosphereConstants` with ours behind them, its density table, the skybox | `SeaAir.Update`, before `Begin` | the map of the air |
+| t12, t13 (pixel stage) | the small copy for the mirror, half or a quarter of the screen, with mip levels: share and share / depth (RG16F), light (RGBA16F); only with `Reflections` on. The game's own lights use t12 to t14 in their pass and set them there | `SeaMirrorMap.Bind`, `Unbind` | surface |
+| b0, b1, t0, t1, u0, u1 (compute stage) | the frame's constants, the screen's rays and the sea's level (80 bytes), the scene copies; unbound at once | `SeaMirrorMap.Update`, in `Begin` after the scene copies | the small copy |
 | b11, t0, u0 (compute stage) | the FFT waves' clock (64 bytes), spectrum and half-done transform; unbound at once | `SeaWaves.Update`, before `Begin` | FFT waves |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |
@@ -231,7 +235,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 `WaterQualitySettings`: normally `FromConfig`, or `ForPreset` while the CostSweep runs, so the sweep never changes the
 saved settings. `Quality` drives Refraction, Reflections, Caustics, Ripples, Glow, MeshDetail, LocalLights,
 LocalLightCount and LocalLightShadows through `ApplyPreset`; changing one of those by hand (`SetDriven`) switches
-`Quality` to Custom.
+`Quality` to Custom. A file saved with a preset takes the preset's values as they are now (`Config.Loaded`).
 
 ## A planet is drawn by the plugin only when
 
@@ -252,6 +256,7 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | `GpuTimer` | Only the timing is off |
 | `DryRooms`, `DryWater` (M8), or their shaders do not compile | Only dry rooms are off for the session: the sea shows inside |
 | `SeaAir`, or its shader does not compile | The sea mirrors the game's sky maps for the session |
+| `SeaMirrorMap`, or its shader does not compile | The sea mirrors only the sky for the session |
 | `SeaWaves`, or its kernels do not compile | Only the FFT waves are off for the session: the eight simple waves and the ripples are back |
 | `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays |
 

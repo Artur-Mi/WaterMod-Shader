@@ -450,24 +450,25 @@ def _waterline(mcp, folder):
 
 
 def _mirrors(mcp, scene, folder, views):
-    """Pictures of what the sea mirrors: with its reflections, without, and where they are found (red)."""
+    """Pictures of what the sea mirrors: as the High preset has it, on the lowest and highest level, without, and where it is found (red)."""
     for name, eye, target in views:
-        for how, settings in (("", "Reflections=Low"), ("_off", "Reflections=Off"), ("_found", "Reflections=Low;DebugView=Reflections")):
+        for how, settings in (("", "Reflections=Medium"), ("_low", "Reflections=Low"), ("_high", "Reflections=High"), ("_off", "Reflections=Off"),
+                              ("_found", "Reflections=Medium;DebugView=Reflections")):
             mcp.run(SET, timeout=20, pairs=settings)
             mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
             mcp.run(WAIT, timeout=60, ticks=60)
             (folder / f"mirror_{name}{how}.jpg").write_bytes(mcp.picture())
-            mcp.run(SET, timeout=20, pairs="DebugView=None;Reflections=Low")
+            mcp.run(SET, timeout=20, pairs="DebugView=None;Reflections=Medium")
 
 
 def _shore_mirror(mcp, scene, folder):
-    """(faults, numbers): ground and trees in the sea's mirror, and the frame rate with and without them."""
+    """(faults, numbers): ground and trees in the sea's mirror, and the frame rate on each level."""
     now, pictures = {}, {}
     _mirrors(mcp, scene, folder, (("trees", scene.eye, scene.target), ("land", (0, 3, 70), (0, 1, -20)), ("along", (-45, 3, 14), (40, 1, 0))))
     mcp.run(AIM, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
     mcp.run(FPS, fps=1000)
     try:
-        for how in ("Low", "Off", "Low", "Off"):             # twice, as numbers of one view differ by themselves
+        for how in ("Medium", "Off", "Low", "High") * 2:     # twice, as numbers of one view differ by themselves
             mcp.run(SET, timeout=20, pairs="Reflections=" + how)
             mcp.run(WAIT, timeout=90, ticks=700)
             cost = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
@@ -476,7 +477,7 @@ def _shore_mirror(mcp, scene, folder):
             pictures[how] = mcp.picture()
     finally:
         mcp.run(FPS, fps=60)
-    now["mirror_differs"] = round(_difference(pictures["Low"], pictures["Off"]), 2)
+    now["mirror_differs"] = round(_difference(pictures["Medium"], pictures["Off"]), 2)
     return [], now
 
 

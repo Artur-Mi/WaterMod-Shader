@@ -37,6 +37,7 @@ public enum SsrQuality
 {
     Off,
     Low,
+    Medium,
     High,
 }
 
@@ -63,7 +64,7 @@ public class Config : INotifyPropertyChanged
     private Color seaColor = new Color(20, 90, 90);
     private WaterDebugView debugView = WaterDebugView.None;
     private WaterQuality quality = WaterQuality.High;
-    private SsrQuality ssr = SsrQuality.Low;
+    private SsrQuality ssr = SsrQuality.Medium;
     private float glow = 1f;
     private bool ripples = true;
     private float meshDetail = 4f;
@@ -83,6 +84,7 @@ public class Config : INotifyPropertyChanged
     private bool costSweep = false;
     private bool hullWaterProbe = false;
     private bool applyingPreset;
+    private static bool loading;
 
     #endregion
 
@@ -166,7 +168,7 @@ public class Config : INotifyPropertyChanged
         set => SetDriven(ref caustics, value);
     }
 
-    [Dropdown(description: "Screen-space reflections of ships, cliffs and shores (needs Refraction, which makes the scene copies). Low marches fewer steps. Misses fall back to the sky reflection.")]
+    [Dropdown(description: "Ships, cliffs, trees and shores mirrored in the sea, as far as they are on the screen (needs Refraction). Low looks into a coarser copy of the picture, High further and closer. Off mirrors only the sky.")]
     public SsrQuality Reflections
     {
         get => ssr;
@@ -329,7 +331,7 @@ public class Config : INotifyPropertyChanged
             int q = (int)preset; // Low 0 .. Ultra 3
             Refraction = q >= 1;
             Caustics = q >= 2;
-            Reflections = q == 3 ? SsrQuality.High : q == 2 ? SsrQuality.Low : SsrQuality.Off;
+            Reflections = (SsrQuality)q; // needs Refraction, so none on Low
             Ripples = q >= 1;
             Glow = q >= 1 ? 1f : 0f;
             MeshDetail = q switch { 0 => 3f, 1 => 3.5f, 2 => 4f, _ => 5f };
@@ -343,10 +345,29 @@ public class Config : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// A file saved with a preset gets the preset's values as they are now: where a new version changed them, the old ones in the file
+    /// would turn it into Custom.
+    /// </summary>
+    internal static Config Loaded(System.Func<Config> read)
+    {
+        loading = true;
+        try
+        {
+            var config = read();
+            config?.ApplyPreset(config.quality);
+            return config;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
     /// <summary>A setting a preset drives: changing it by hand switches the preset to Custom.</summary>
     private void SetDriven<T>(ref T field, T value, [CallerMemberName] string propertyName = null)
     {
-        if (SetField(ref field, value, propertyName) && !applyingPreset && quality != WaterQuality.Custom)
+        if (SetField(ref field, value, propertyName) && !applyingPreset && !loading && quality != WaterQuality.Custom)
             SetField(ref quality, WaterQuality.Custom, nameof(Quality));
     }
 
