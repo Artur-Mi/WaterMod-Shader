@@ -4,8 +4,8 @@ Asked for by the user on 2026-12-27: "lets work on the surface, adding FFT to ma
 reflex", "it needs to react to all lighting in the game, not only the sun", "the skybox too", and to fix the dark line at the
 waterline. No milestone of its own number: it goes between the steps of [M8](m8-hull-water.md).
 
-**Status:** played in the game three times, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). The last change, for the band
-in the window, is built and compiled, **not played yet**. The user has not judged the look.
+**Status:** played in the game four times, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). A strip in the window is still
+darker than it should be. The user has not judged the look.
 
 ![Offline: before on the left, now on the right](img/sea-surface-offline.jpg)
 
@@ -120,9 +120,18 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
 - **Cost:** with the ship's water 41.3 fps, without 51.9; the sea at night 8.90 ms (7.41 the run before). Between the runs of this day the
   same boat scene gave 41 to 44 and 52 to 64 fps, so this says little.
 
+**Fourth run, `dryroom`, `waterline` (`1a16a03`):**
+
+- **In the open air there is no dark line** with the eye at the water: `waterline` passes, no black pixel, the sea under the horizon 0.97 to
+  1.03 of the water before it, in six pictures.
+- **In the window** the drawn line is gone, the band is a little lighter (0.69, was 0.64; 0.77 to 0.83 was expected, 0.75 is asked for). `dryroom` still
+  fails on it. The cause of the rest is not known. That water is not in the shade (`window_shadow`, read by eye). What is different from
+  the open air is the pane, which dims all behind it to about a quarter, and the room. `window_ssr` showed nothing: the reflections were
+  still switched off.
+
 ## Still open
 
-- The band in the window, in the game: `dryroom`, and `waterline` with the eye at the water.
+- The band in the window: `dryroom` now also takes the view with the pane removed (`window_no_glass`), which tells the glass from the room.
 
 - The user's word on the look.
 - Taste: how dark the water's own light is (`BodyLight`), how steep the waves are (`SeaSpectrum.Variance`).

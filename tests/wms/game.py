@@ -79,6 +79,11 @@ if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exc
 for (int i = 0; i < 120; i++) yield return null;
 """
 
+NO_GLASS = """
+var panes = new List<Sandbox.Game.Entities.Cube.MySlimBlock>(); foreach (var b in Boat.GetBlocks()) if (b.BlockDefinition.Id.SubtypeName.StartsWith("Window")) panes.Add(b);
+if (panes.Count != 1) throw new Exception(panes.Count + " windows in the test room"); Boat.RemoveBlock(panes[0], false); for (int i = 0; i < 60; i++) yield return null;
+"""
+
 DOOR = """
 int n = 0; foreach (var d in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyDoor>()) { d.OpenDoor(); n++; }
 if (n != 1) throw new Exception(n + " doors in the test room"); for (int i = 0; i < 300; i++) yield return null;
@@ -414,7 +419,7 @@ def _dry_room(mcp, scene, folder):
                 now["window_black"] = _black(picture, 0.4, 0.47, 0.6, 0.52)     # eye level, where the crests are
                 now["window_line"] = _dip(picture, 0.38, 0.47, 0.62, 0.53)
                 now["window_line_no_ssr"] = _dip(shot("window_no_ssr", eye, target, plain + "true;Reflections=Off"), 0.38, 0.47, 0.62, 0.53)
-                shot("window_ssr", eye, target, "DebugView=Reflections;DryRooms=true")      # what the sea mirrors from the screen
+                shot("window_ssr", eye, target, f"DebugView=Reflections;DryRooms=true;Reflections={mirrors}")      # what the sea mirrors from the screen
                 shot("window_shadow", eye, target, "DebugView=ShadowTerm;DryRooms=true")
                 mcp.run(SET, timeout=20, pairs="Reflections=" + mirrors)
             if (name, on) == ("window_low", "true"):
@@ -424,8 +429,11 @@ def _dry_room(mcp, scene, folder):
         mcp.run(AIM, timeout=20, place=scene.place, eye=low, target=out)
         mcp.run(WAIT, timeout=60, ticks=660)
         now["ms_dry" if on == "true" else "ms_off"] = _look(mcp)["ms"]
+    # Last, as the room is open then: the same view with no glass in it. Is it the pane that makes the sea above the line darker?
     now["door"] = mcp.run(DOOR, timeout=60).strip()
     now["wall_door_open"] = _wet(shot("wall_marked_door_open", low, wall, marked + "true"), 0.1, 0.9)
+    mcp.run(NO_GLASS, timeout=60)
+    now["window_line_no_glass"] = _dip(shot("window_no_glass", inside, window, plain + "false"), 0.38, 0.47, 0.62, 0.53)
     now["dry_failed"] = read()["dry_failed"]
     if now["wall_off"] < 0.8: faults.append("without dry rooms the wall is not marked as under water: this scene proves nothing")
     if now["wall"] > 0.01: faults.append(f"water between the camera and the wall of a dry room ({now['wall']:.0%} of the picture)")
