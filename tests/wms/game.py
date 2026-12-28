@@ -398,6 +398,7 @@ def _dry_room(mcp, scene, folder):
         return picture
 
     marked, plain = "DebugView=Underwater;DryRooms=", "DebugView=None;DryRooms="
+    mirrors = mcp.run('Console.Write(Member(Settings, "Reflections"));', timeout=20).strip()
     now["wall_off"] = _wet(shot("wall_marked_off", low, wall, marked + "false"), 0.1, 0.9)
     now["wall"] = _wet(shot("wall_marked", low, wall, marked + "true"), 0.1, 0.9)
     line = shot("window_marked", inside, window, marked + "true")
@@ -408,6 +409,10 @@ def _dry_room(mcp, scene, folder):
             if (name, on) == ("window", "true"):
                 now["window_black"] = _black(picture, 0.4, 0.47, 0.6, 0.52)     # eye level, where the crests are
                 now["window_line"] = _dip(picture, 0.38, 0.47, 0.62, 0.53)
+                now["window_line_no_ssr"] = _dip(shot("window_no_ssr", eye, target, plain + "true;Reflections=Off"), 0.38, 0.47, 0.62, 0.53)
+                shot("window_ssr", eye, target, "DebugView=Reflections;DryRooms=true")      # what the sea mirrors from the screen
+                shot("window_shadow", eye, target, "DebugView=ShadowTerm;DryRooms=true")
+                mcp.run(SET, timeout=20, pairs="Reflections=" + mirrors)
             if (name, on) == ("window_low", "true"):
                 now["window_low_line"] = _dip(picture, 0.38, 0.355, 0.62, 0.43)
     for on in ("false", "true"):                             # what it costs, at the window

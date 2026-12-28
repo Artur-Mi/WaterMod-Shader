@@ -108,7 +108,7 @@ float4 ScreenSpaceReflection(float3 P, float3 R, float dist, float gloss, float3
     float first = maxLen * (growth - 1) / (pow(growth, steps) - 1);
     first = max(first, 0.05 + dist * 0.004);
     float stepLen = first;
-    float t = 0, tPrev = 0;
+    float t = 0, tPrev = 0, depthPrev = -world_to_view(P).z;
     bool hit = false;
     float2 uv = 0;
     [loop]
@@ -123,12 +123,16 @@ float4 ScreenSpaceReflection(float3 P, float3 R, float dist, float gloss, float3
             break;
         float sceneDepth = SceneViewDepth(SceneDepth.SampleLevel(PointSampler, CopyUv(uv), 0));
         float behind = rayDepth - sceneDepth;
-        // Thickness: allow the ray to be behind the surface by about one step (objects are assumed that thick).
-        if (behind > 0 && behind < max(stepLen * 1.5, 0.3 + rayDepth * 0.01) && sceneDepth < 1e6)
+        // Thickness: allow the ray to be behind the surface by about one step (objects are assumed that thick). And the ray must have
+        // come from in front of it: what is nearer than that it passes behind, as the wall around a window one looks out of, which
+        // the sea outside mirrored (a dark band along the waterline).
+        if (behind > 0 && behind < max(stepLen * 1.5, 0.3 + rayDepth * 0.01) && sceneDepth < 1e6
+            && sceneDepth > min(depthPrev, rayDepth) - (0.1 + rayDepth * 0.01))
         {
             hit = true;
             break;
         }
+        depthPrev = rayDepth;
     }
     if (!hit)
         return 0;

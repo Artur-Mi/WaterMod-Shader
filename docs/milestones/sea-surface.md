@@ -4,8 +4,8 @@ Asked for by the user on 2026-12-27: "lets work on the surface, adding FFT to ma
 reflex", "it needs to react to all lighting in the game, not only the sun", "the skybox too", and to fix the dark line at the
 waterline. No milestone of its own number: it goes between the steps of [M8](m8-hull-water.md).
 
-**Status:** played in the game once, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). The fixes for what was wrong are built and
-compiled, **not played yet**. The user has not judged the look.
+**Status:** played in the game twice, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). The fixes for what the second run showed
+are built and compiled, **not played yet**. The user has not judged the look.
 
 ![Offline: before on the left, now on the right](img/sea-surface-offline.jpg)
 
@@ -45,7 +45,8 @@ All in `SeaWaves.hlsli`, used by the sea with and without refraction, with the F
 - **The sky** (`MirroredSky`): the skybox itself at the strength one sees, and over it the air. The air comes from a small map of our own
   (`SeaAir.cs`, `SeaAirCS.hlsl`: 128 × 128, every direction above the horizon, every frame), made by the game's atmosphere shader with
   the numbers of the moment. The same through the window of the surface seen from below.
-- **The light of the sky on the water** (`SkyLight`) comes from there too, at the strength the game's maps have.
+- **The light of the sky on the water** (`SkyLight`) comes from there too, at the strength the game's maps have;
+  the skybox in it as strong as one sees it.
 - Without that map (it fails alone) the game's sky maps are taken, as before.
 - **How much it mirrors** (`SeaMirrors`): Fresnel of a rough sea (Bruneton, Neyret, Holzschuch 2010). The water's own light loses
   exactly that much, which replaces the game's table of the earlier horizon fix.
@@ -89,13 +90,26 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
   That holds for every cockpit.
 - **Patches of deep blue,** worst at dusk (3.4 % of the water). Cause: the air was found by taking the skybox out of the game's map; over
   bright parts of the skybox that took away all red and green.
-- Both have one answer: our own map of the air, above.
+- Both got one answer: our own map of the air, above.
 - **Cost:** with the ship's water 43.0 fps (43.2 before), without 55.0 (52.0 before). The sea alone at noon 6.98 ms (7.37 before; the scene
   allows 6); with the simple waves 9.44 at noon and 7.78 at dusk, against 6.98 and 7.11 with the FFT.
 
+**Second run, the same scenes, with the map of the air (`50c6322`):**
+
+- **The blue patches are gone** (`dusk` 0.0 % of the water, was 3.4), also in the window of the surface seen from below.
+- **The band in the window is weaker, not gone** (0.65, was 0.43; 0.75 asked for). By its colours the sea there got its own light, but only half of
+  the mirrored sky. Probable cause, from the code: the screen-space reflections took the wall above the window for something out at
+  sea. They accepted whatever the ray was behind by no more than 1.5 steps, also what is nearer than the water. Now the ray must have come
+  from in front of it. `dryroom` takes three more pictures that settle it: without those reflections, where they hit, and the
+  shadow.
+- **The sea at night was bluer than before** (5, 11, 19 against 4, 5, 7): the light of the sky on the water held the skybox at the strength of the
+  game's maps, 5 times what one sees. Now as one sees it.
+- **Cost:** with the ship's water 44.0 fps, without 63.5. The sea alone at noon 7.50 ms, at dusk 7.02. The same scene differs by 0.4 ms from run to
+  run, so what the map of the air costs does not show; it is less than that.
+
 ## Still open
 
-- The map of the air in the game: `noon` and `dusk` (blue patches), `dryroom` (the band), and what it costs.
+- The two fixes above in the game: `dryroom`, `night`; and `boat` or `bowwave` for what a hull mirrors in the water.
 
 - The user's word on the look.
 - Taste: how dark the water's own light is (`BodyLight`), how steep the waves are (`SeaSpectrum.Variance`).

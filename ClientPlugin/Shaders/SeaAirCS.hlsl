@@ -37,7 +37,8 @@ float3 SkyboxIn(float3 d)
     return Skybox.SampleLevel(TextureSampler, v, max(log2((float)w) - 2, 0)).rgb;
 }
 
-// What a level mirror facing up gathers from the whole sky, as the last level of the game's maps, with no ship in the way
+// What level water gathers from the whole sky, as the last level of the game's maps, with no ship in the way. The skybox as strong as one
+// sees it: the maps hold it 5 times stronger, and the sea glowed blue at night.
 float3 LightFromSky()
 {
     float3 x, y, sum = 0;
@@ -47,7 +48,7 @@ float3 LightFromSky()
         float r2 = (i + 0.5) / 64, a = i * 2.39996323;       // even over the disc: weighted by the cosine
         float3 d = (x * cos(a) + y * sin(a)) * sqrt(r2) + AirUp.xyz * sqrt(1 - r2);
         float3 air = AirIn(d);
-        sum += lerp(air, ToGrayScale(air), AirDim.y) * AirDim.x + SkyboxIn(d) * frame_.Light.envSkyboxBrightness;
+        sum += lerp(air, ToGrayScale(air), AirDim.y) * AirDim.x + SkyboxIn(d) * frame_.Light.skyboxBrightness;
     }
     return sum / 64;
 }
