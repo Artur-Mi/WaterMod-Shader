@@ -1,5 +1,6 @@
 ﻿using ClientPlugin.Render;
 using HarmonyLib;
+using VRage.Render11.GeometryStage2.Rendering;
 using VRage.Render11.RenderContext;
 using VRageRender;
 
@@ -26,6 +27,15 @@ public static class AtmosphereRendererPatch
         WaterRenderer.DrawVolume(rc);
         WaterRenderer.DrawSpray(rc);     // M8: a ship's spray
     }
+}
+
+/// <summary>
+/// The game's glass is drawn, but not yet in the picture: the water before it goes over it (D23). Same context as above.
+/// </summary>
+[HarmonyPatch(typeof(MyGeometryRenderer), nameof(MyGeometryRenderer.RenderTransparent))]
+public static class GlassPatch
+{
+    public static void Postfix(MyRenderContext rc) => WaterRenderer.DrawBeforeGlass(rc);
 }
 
 /// <summary>

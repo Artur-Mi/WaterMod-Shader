@@ -74,7 +74,7 @@ the key: it runs any code on this machine.**
 `python3 tests/run.py` does all of it, side by side. On their own:
 
 1. `python tools/compile_shaders.py` from the repository root. It flattens includes like `ShaderSet` and compiles all
-   permutations (141) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
+   permutations (149) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
    ([architecture](architecture.md#shaders-and-permutations)); a scene in the game fails when they do not fit. What has not changed since it last compiled is not
    compiled again (`build/shaders/compiled.txt`; delete it to compile all). It finds the game's `Content/Shaders` from `<Bin64>`
    in `Directory.Build.props.user` or from Steam, or takes the folder as an argument. On Linux it uses the game's own

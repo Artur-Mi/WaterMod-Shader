@@ -33,7 +33,9 @@ Render thread: MyRender11.DrawGameScene
  │        ├─ ★ postfix on the same method: WaterRenderer.DrawVolume (M6: underwater volume pass), DrawSpray (M8 step 7)
  │        ├─ Clouds that belong to no atmosphere
  │        ├─ Billboards and particles: the mod's splashes and bubbles; glare dimmed by FlarePatch (M7)
- │        └─ GPU particles, glass, transparency resolve
+ │        ├─ GPU particles, glass
+ │        ├─ ★ postfix on MyGeometryRenderer.RenderTransparent: WaterRenderer.DrawBeforeGlass (M8, D23: the water between the eye and the glass)
+ │        └─ transparency resolve
  ├─ MyTransparentRendering.ConsumeWork ... postfix: GpuTimer.Collect, LocalLightSplit.EndFrame
  └─ Eye adaptation → bloom → tone mapping → FXAA   (the sea is in HDR, so all of this just works)
 ```
@@ -120,6 +122,7 @@ ClientPlugin/
     DryWater.cs              M8 step 4: the dry rooms of this frame for the shaders (b11, t7) and for the light glare
     FloodSurfaces.cs         M8 step 7b: the level water in rooms that fill or drain, drawn in the sea's first step. Fails alone
     BurstSurface.cs          M8 step 7b: the simulated water in a room, drawn in the sea's first step after FloodSurfaces. Fails alone
+    GlassMap.cs              M8 step 7b: where the game's glass is on the screen, as a depth map. Fails alone
     FloodLay.cs              M8 step 7b: how the square for it lies in a room. Arithmetic only
     SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water, lamps, neither. Arithmetic only
     CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
@@ -127,7 +130,7 @@ ClientPlugin/
                              Arithmetic only: the prototype checks it
     GpuTimer.cs              D3D11 timestamp queries, the GpuTiming log, the CostSweep
   Patches/
-    AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass and the spray (postfix), and the ConsumeWork postfix
+    AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass and the spray (postfix), the water before glass, and the ConsumeWork postfix
     LocalLightSplitPatches.cs   frame start, and the prefix on RenderDirectionalEnvironmentLight
     UnderwaterFogPatch.cs       cancels the mod's underwater fog and sun dimming while the plugin draws that sea
     FlarePatch.cs               glare dimming
@@ -182,7 +185,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). 102 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. 104 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -240,6 +243,9 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b0, b1, t0, t1, u0, u1 (compute stage) | the frame's constants, the screen's rays and the sea's level (80 bytes), the scene copies; unbound at once | `SeaMirrorMap.Update`, in `Begin` after the scene copies | the small copy |
 | b11, t0, u0 (compute stage) | the FFT waves' clock (64 bytes), spectrum and half-done transform; unbound at once | `SeaWaves.Update`, before `Begin` | FFT waves |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
+| t31 (pixel stage) | M8, D23: `PaneDepth`, the depth of dark glass, only while a room with water of its own is near | `Begin` | surface |
+| t22, and the depth target, read only | M8, D23: the depth of all glass, in place of the main depth; the target is the game's sum of transparent things | `DrawBeforeGlass` | the water before glass |
+| b0–b2, vertex buffers 0–2 (vertex stage) | what the game's own glass shaders need, for its depth | `GlassMap.Draw`, before `Begin` sets its own, and in `DrawBeforeGlass` | the maps of glass |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |
 | s15 | shadow comparison sampler | `BindLighting` (with shadows) and `WaterLights.Bind` | all |
 

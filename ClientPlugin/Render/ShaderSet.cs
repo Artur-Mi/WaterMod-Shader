@@ -42,6 +42,8 @@ public static class ShaderSet
     public const int SpraySet = 3;
     /// <summary>The sea's first step (SeaPlacePS.hlsl), as a permutation: it needs no shadows.</summary>
     public const int Place = 4 * ShadowVariants;
+    /// <summary>The underwater pass once more, for the water before the game's glass alone (D23): it needs none either.</summary>
+    public const int BeforeGlass = Place + 1;
 
     /// <summary>
     /// Low and Medium cap the shadow filter at the game's LOW gather (8 PCF taps), High at NORMAL (12 taps): the moving sea hides the
@@ -94,14 +96,16 @@ public static class ShaderSet
     {
         if (variant == Place)
             return dry ? new[] { new ShaderMacro("DRY_ROOMS", null) } : null;
-        var macros = new List<ShaderMacro>(PixelMacros[variant % ShadowVariants]);
-        int set = variant / ShadowVariants;
+        var macros = new List<ShaderMacro>(PixelMacros[variant == BeforeGlass ? 0 : variant % ShadowVariants]);
+        int set = variant == BeforeGlass ? VolumeSet : variant / ShadowVariants;
         if (set == SpraySet)
             macros.Add(new ShaderMacro("WATER_SPRAY", null));
         else if (set >= 1)
             macros.Add(new ShaderMacro("WATER_REFRACTION", null));
         if (set == VolumeSet)
             macros.Add(new ShaderMacro("WATER_VOLUME", null));
+        if (variant == BeforeGlass)
+            macros.Add(new ShaderMacro("WATER_GLASS", null));
         if (set < VolumeSet && parts != SeaParts.Debug)
         {
             macros.Add(new ShaderMacro("NO_DEBUG", null));
@@ -180,7 +184,7 @@ public static class ShaderSet
             catch (Exception e)
             {
                 Volatile.Write(ref state[i], 3);
-                Log.Error(e, $"Shader {i} did not compile" + (parts != 0 ? "; another stands in for it where a ship or a lamp is" : dry ? "; the sea shows inside watertight rooms" : ""));
+                Log.Error(e, $"Shader {i} did not compile" + (variant == BeforeGlass ? "; windows look too dark from under water" : parts != 0 ? "; another stands in for it where a ship or a lamp is" : dry ? "; the sea shows inside watertight rooms" : ""));
             }
         });
     }

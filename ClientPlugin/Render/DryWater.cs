@@ -42,6 +42,8 @@ public static class DryWater
 
     /// <summary>The camera is in a dry room or right beside one, in this frame.</summary>
     public static bool CameraDry { get; private set; }
+    /// <summary>The camera itself is in such a room, over its water if it has any: no water before the glass around it.</summary>
+    public static bool EyeDry { get; private set; }
 
     /// <summary>Rooms with water of their own are among them (step 7b).</summary>
     public static bool Flooding { get; private set; }
@@ -55,7 +57,7 @@ public static class DryWater
     public static void Clear()
     {
         count = 0;
-        CameraDry = Flooding = false;
+        CameraDry = EyeDry = Flooding = false;
     }
 
     /// <summary>Once per frame, before the sea is drawn. False: no dry room near the camera.</summary>
@@ -88,6 +90,7 @@ public static class DryWater
                 if (list[i].Bursting != 0 && HullFluid.RoomShown)
                     levels.Set(list[i].Bursting, Vector3.Dot(levels.Up, local) > levels.Of(list[i].Bursting) ? -DryLevels.All : DryLevels.All);
                 CameraDry |= volume.IsNear(local, levels);
+                EyeDry |= volume.IsDry(local, levels);
                 Flooding |= volume.Flood != null;
                 var up = new Vector4(levels.Up * volume.Cell, Vector3.Dot(levels.Up, volume.Origin));
                 Vector3 q = (local - volume.Origin) / volume.Cell;

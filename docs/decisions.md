@@ -71,6 +71,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-28 | Shore foam goes by the depth at the wave itself when the view passes a long way through the water; else, as since M4, by the depth at the point behind | Looking level, the point behind is a far shore: its foam was a white line on the nearest wave | [sea-surface](milestones/sea-surface.md#the-white-line-at-eye-level-2026-12-28) |
 | 2026-12-28 | Water that bursts into a room is a surface in a volume of distances, marched per pixel, not a height patch as at the bow | A jet out of a hole has air under it, water climbs walls and crates and falls back. The volume is small (one room), so the march costs 1 to 3 ms | [M8, D22](milestones/m8-hull-water.md#4-design-decisions) |
 | 2026-12-28 | How much water is in a flooding room is always the level's sum; the simulation only shows it | One rule for all rooms, presets and ship sizes; the simulation can stop at any moment without a jump, and may fail alone | [M8, D22](milestones/m8-hull-water.md#4-design-decisions) |
+| 2026-12-28 | Glass: the game's own panes drawn once more, depth only, to know where they are; the water before them goes into the game's sum of glass, before that goes into the picture | Its real shapes, for every block, and no guess which walls of a room are windows. The other way, brightening the water behind a pane beforehand, would make bright edges wherever the two are a pixel apart | [M8, D23](milestones/m8-hull-water.md#4-design-decisions) |
 
 ## Still to decide
 

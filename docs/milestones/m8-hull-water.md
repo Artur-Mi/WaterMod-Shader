@@ -27,7 +27,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 
 **Step 7b, flooding:** rooms with a hole fill as a level, through the hole's real size, and drain when tight again (`Flood`,
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
-climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day; behind the room's water a window's glass still loses its tint.
+climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): built, checked offline, not played.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -194,6 +194,12 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     So the sea's light, foam, refraction and lamps are on it like on the sea.
   - *Foam.* `K_WHITEEMIT` also makes some in fast water in a room, in patches: the jet is white-webbed from the first second. The foam map lies level,
     so on steep water its pattern takes the height for one axis, or it ran down in streaks. The rule "water under the keel" is off in a room.
+- **D23. Glass is where the game says it is** (the user, 2026-12-28: "Glass is wrong when looking underwater to it too"). The game draws glass after the sea and knows of no water.
+  - `GlassMap` draws the game's own panes once more, depth only: real shapes, no guess which walls of a room are windows. The first idea, marking a room's cells that lie behind a window, is dropped: it knew rooms only.
+  - *A room's water before a pane* hides it by depth. `WaterPS` takes the map of dark panes (their material covers 0.85 or more by itself) and lets 0.067 of the light from behind them through.
+  - *A pane seen from under water.* The game sums up all glass, as colour times weight, before it lays that over the picture. Right after its glass, `DrawBeforeGlass` runs the underwater pass
+    again (`WATER_GLASS`), only on pixels with glass and only as far as the glass, and blends the result into that sum: sum × what the water lets through + the water's light × the weights. So a pane that covers nothing changes nothing.
+  - Not when the eye is in a dry room: no water before its windows. It fails alone.
 - **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
   works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
   6; cells closed off from the sides count as solid, layer by layer, so an open boat stays dry. The GPU looks it up in
@@ -733,5 +739,14 @@ from inside and through the window from outside; two rooms with a door between; 
     of the sea. Only a room's water knows no glass; to darken it there the shader has to know which of a room's walls are glass. Not built.
   - Two smaller ones, fixed after the run, checked offline only: a view that left the room over the sea took the sky for endless water (dark shapes at the top of the window), and the water along the
     shaded side of an open hold was too dark, as it got no light from the sunlit water in the same hold.
+- 2026-12-28, **glass** (D23, both faults from the pictures; the second reported by the user). Built, checked offline, **not played in the game yet**.
+  - The tint, worked out from the pictures of the run above with the game's tone curve undone: a pane lets 0.054 to 0.069 of the light through, sky or sea, any colour (0.067 fits both), and adds next to
+    nothing. The numbers in the entry above are of the finished picture. It is a constant of the material (0.9 covered, whatever the light), and holds from inside only.
+  - *Before:* over a room's water the window behind it was bright, because the water hid the pane. From under water the pane was nearly black, because the game laid it over the water before it, too.
+  - *Now:* what a room's water shows through a pane has the pane's tint, and the water before a pane lies over the pane.
+  - Offline, with a pane drawn after the sea as the game does it (`--glass 0.933`): a fully black pane looks like a black wall in the same place, at most 1 of 255 apart. In 32 views without a pane no pixel differs.
+  - Drawing, for a window that fills a quarter of the picture seen from under water: 0.2 to 0.3 ms, about 1 fps at 60. Drawing the glass's depth in the game comes on top, not measured.
+  - Not in it: glass that the game draws with its older renderer (`MyTransparentModelRenderer`), the paler glass of other blocks behind a room's water, a second pane behind the first when water is between them,
+    and bubbles in front of a pane, which are dimmed as if they were at the pane.
 - 2026-12-28, **Ultra's foam** (fault from the run above). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.

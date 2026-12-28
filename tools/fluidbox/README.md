@@ -102,7 +102,7 @@ folder of an older copy without `SeaPlacePS.hlsl` is drawn in one step. `--view 
 compiler is touchy, and code that never runs can cost 10 %. Plain sea: `NO_DEBUG+NO_SHIP+NO_LAMPS`.
 `--waterline 1` has the eye at and just under the surface instead, with the pass that draws the water around it; `--waterline 2` looks out of the window of a dry room, `--waterline 3` at beaches with a swimmer's eyes, `--waterline 4` into a room that floods.
 `--waterline 5` lets water burst into the hold of a big ship, as the plugin does it, and draws nine moments of it (about a minute): `--fine 1` with Ultra's cells, `--roof 1` with a deck over the hold and a window beside the hole, `--until 36` runs on to there and says every 4 s what each stage cost, `--calm 0..1` flattened into the level,
-the version `now,dry|||burst=0` without drawing the burst, for its cost. `--place 0..5`
+the version `now,dry|||burst=0` without drawing the burst, for its cost. `--glass 0.933` (with `--waterline 1`, `2`, `4`, or `5` with `--roof 1`) puts a pane in the window, or into the water, drawn after the sea as the game draws its glass; `--glass 1` a black one, `--glass 2` a black wall in its place, to compare. `--place 0..5`
 puts the views on another face of the planet's cube, and the macro `side=1` or `side=-1` tells the shaders the eye is over or under the water instead of letting them find out.
 
 M8 step 2, the game's way of drawing: `--draw game` draws from a height patch, a 0.25 m foam map and spray quads

@@ -3,7 +3,7 @@
 Flattens includes exactly like Render/ShaderSet.cs (the plugin's own folder first for quoted includes, then the game's
 Content/Shaders; each file once) and compiles every permutation the plugin creates in game:
 WaterVS and UnderwaterVS (vs_5_0), and WaterPS (ps_5_0) x 3 sets (opaque, WATER_REFRACTION, WATER_VOLUME) x 4 shadow
-variants. Prints compiler errors and exits with 1 if any permutation fails.
+variants, the last set once more for the water before glass (WATER_GLASS). Prints compiler errors and exits with 1 if any permutation fails.
 
 Through tools/fluidbox it also writes the compiled shaders that ship with the plugin (Render/ShippedShaders.cs) to
 ClientPlugin/Shaders/Compiled, and removes those that no longer fit.
@@ -134,6 +134,8 @@ def permutations():
                 named = macros + [(p, None) for p in parts]
                 yield "WaterPS.hlsl", "ps_5_0", named
                 yield "WaterPS.hlsl", "ps_5_0", named + [("DRY_ROOMS", None)]  # the second half of ShaderSet.pixelShaders (M8 step 4)
+    for rooms in ([], [("DRY_ROOMS", None)]):                                              # ShaderSet.BeforeGlass
+        yield "WaterPS.hlsl", "ps_5_0", list(SHADOW_VARIANTS[0]) + [("WATER_REFRACTION", None), ("WATER_VOLUME", None), ("WATER_GLASS", None)] + rooms
     for kernel in ("K_ROWS", "K_COLUMNS"):          # SeaWaves.Macros
         yield "SeaWavesCS.hlsl", "cs_5_0", [(kernel, "1")]
     yield "SeaAirCS.hlsl", "cs_5_0", []

@@ -53,6 +53,12 @@ Texture2D<float> SceneDepth : register(t21);
 #ifdef WATER_VOLUME
 // The main depth after the sea was drawn (M6 volume pass): the first thing each view ray meets, sea surface included.
 Texture2D<float> MainDepth : register(t22);
+#elif defined(DRY_ROOMS)
+// The nearest dark pane, a window or a canopy seen from inside (GlassMap.cs); 0: none. The game draws glass after the sea, so where a room's
+// water stands before it, its tint is up to this shader.
+Texture2D<float> PaneDepth : register(t31);
+// How much light such a pane lets through, a constant of the game's in any light: measured in its pictures with the pane and without it.
+static const float PaneLight = 0.067;
 #endif
 
 #define SKY_THICKNESS 10000.0
@@ -787,6 +793,7 @@ float4 WaterSurfacePS(float4 position)
         float3 waterLight = bodyLight;
         float ownPath = pathBehind;         // of that, in the water this is the surface of
 #ifdef DRY_ROOMS
+        float pane = 1;                     // what a window behind this water lets through
         // Through a room's hole one looks on into the sea: that part shines as in the window beside it (UnderwaterVolumePS)
         float3 beyond = 0;
         [branch] if (Indoors)
@@ -812,6 +819,10 @@ float4 WaterSurfacePS(float4 position)
                 float3 daylight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * sunUp / M_PI + SkyLight(up, 1) * frame_.Light.ambientDiffuseFactor;
                 beyond = WaterInScatter(daylight, max(deepOut, 0), climb, sea) * OutOfWater * exp(-Absorption.rgb * s1);
             }
+            float paneAt = SceneViewDepth(PaneDepth.Load(int3(reject ? pixel : (uint2)(saturate(uv0 + shift) * res), 0)));
+            if (paneAt > depth && paneAt < sceneDepth)
+                pane = PaneLight;
+            beyond *= pane;
         }
 #endif
         [branch] if (shadow < 0.99 && sunUp > 0.05)
@@ -868,6 +879,9 @@ float4 WaterSurfacePS(float4 position)
             refracted *= 1 + caustic * 1.5;
         }
 
+#ifdef DRY_ROOMS
+        refracted *= pane;
+#endif
         // Beer-Lambert over the view path, plus the vertical path of the light reaching the seabed.
         float3 transmit = exp(-Absorption.rgb * path);
         float3 seabedLight = exp(-Absorption.rgb * vertical);
@@ -936,6 +950,9 @@ float4 WaterSurfacePS(float4 position)
         // What the fade reveals: the refracted scene, going to the unshifted one in the last 10 cm of depth so a
         // beach meets the dry land without a seam.
         sceneBehind = lerp(SceneColor.Load(int3(pixel, 0)).rgb, sceneRaw, saturate(vertical / 0.1));
+#ifdef DRY_ROOMS
+        sceneBehind *= pane;
+#endif
         if (debugView == DEBUG_THICKNESS)
             debugOut = float3(saturate(thickness / 2), saturate(thickness / 10), saturate(thickness / 50));
         else if (debugView == DEBUG_REFRACTION)
@@ -1170,6 +1187,18 @@ VolumeOut UnderwaterVolumePS(float4 position)
     uint debugView = (uint)DetailParams.z;
     float3 ray = view_to_world(compute_screen_ray(uv)); // camera-relative, per metre of view depth
     float3 upC = -normalize(PlanetCenterRadius.xyz);
+#ifdef WATER_GLASS
+    // Once more after the game drew its glass, for the water before that alone (WaterRenderer.DrawBeforeGlass): the main depth is then the glass's.
+    // A shader of its own, so that it fails alone. It needs no shadows.
+    static const bool glass = true;
+    {
+        float paneAt = SceneViewDepth(MainDepth.Load(int3(pixel, 0))), seaAt = abs(SeaDepth.Load(int3(pixel, 0)));
+        [branch] if (paneAt > SceneViewDepth(SceneDepth.Load(int3(pixel, 0))) || seaAt > 0 && paneAt > seaAt)
+            return o;       // behind something: not in the picture
+    }
+#else
+    static const bool glass = false;
+#endif
 #ifdef DRY_ROOMS
     // M8 step 4: out of a watertight room the water begins where the view leaves it, at the window's glass, if that point
     // is under the sea there. So the waterline is a line on the window: air above it, water below.
@@ -1184,6 +1213,8 @@ VolumeOut UnderwaterVolumePS(float4 position)
     bool allDry = lead > 0 && tHit - tStart < 0.01 + (DryHead.z > 0 ? 0.01 * tHit : 0);
     [branch] if (allDry && tHit < SKY_THICKNESS && debugView == DEBUG_NONE)
     {
+        [branch] if (glass)
+            return o;
         // So do most views in there: only less daylight the deeper the point is. What follows would come to the same at twice the cost.
         float deep = UnderwaterParams.y - dot(upC, dir * tHit);
         [branch] if (deep > 0)
@@ -1215,7 +1246,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float viewDepth = SceneViewDepth(hw);
     float sceneDepth = SceneViewDepth(SceneDepth.Load(int3(pixel, 0)));
     // The sea surface was drawn in front of the scene copy's depth there.
-    bool surface = !sky && sceneDepth - viewDepth > 0.01 + viewDepth * 1e-3;
+    bool surface = !glass && !sky && sceneDepth - viewDepth > 0.01 + viewDepth * 1e-3;
     float3 q = ray * min(viewDepth, 1e5);
     float rayLen = length(ray);
     float rising = dot(ray, upC) / rayLen;
@@ -1292,7 +1323,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 localFix = 0;
     float3 localShown = 0;
     float caustic = 0;
-    [branch] if (!surface && !sky)
+    [branch] if (!surface && !sky && !glass)
     {
         // The scene was lit by the full sun and sky: take off what the water above it absorbs on the way down.
 #ifdef DRY_ROOMS

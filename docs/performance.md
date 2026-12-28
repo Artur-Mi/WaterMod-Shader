@@ -76,7 +76,7 @@ Later that day, seen from astern, with Ultra's foam as rich as High's: High 44 t
 
 **Water bursting into a room** (D22), **in the game** on 2026-12-28, GTX 1050 Ti, 1440 x 900, High, a hold of 37 x 15 m: 76 fps dry, 51 when the water comes in, falling to 35 as the hold fills; 54 in the same view with the
 level only. A step grew from 4.4 to 9.2 ms. Made cheaper and played again the same day: 5.4 to 5.6 ms a step all the way (offline 3.7 and 1.8 for the surface), 30 times a second; 48 fps when the water comes in, 37 at the
-least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 7.6 and 3.3 ms. Drawing: views into the room take 5 to 14 ms, 2.4 without the burst. For as long as the room fills, two minutes at most; nothing before or after.
+least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 7.6 and 3.3 ms. Drawing: views into the room take 5 to 14 ms, 2.4 without the burst. A window seen from under water (D23), a quarter of the picture: 0.2 to 0.3 ms offline, without the game's part. For as long as the room fills, two minutes at most; nothing before or after.
 
 ## Where the time goes, and what could cut it
 

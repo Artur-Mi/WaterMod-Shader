@@ -54,7 +54,9 @@ line here.
 - **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
   night and from below. Still to see: a second planet's sea in view.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game twice, `flooding` passes. Not played since: the view out of a window over the sea, and the shaded side of an open hold.
-  **Open:** where a room's water stands before a window, the glass and its dark tint are missing, so the sea behind it is too bright.
+- **Glass and water** (2026-12-28, [M8, D23](milestones/m8-hull-water.md#progress-log)): the tint of a window behind a room's water, and a window seen from under water. Checked offline only;
+  the game's side of it (the depth of its glass, drawn a second time) has never run. Look at a window with the room half full, from under the room's water, and from the sea outside; at a cockpit's canopy
+  under water; at a transparent LCD under water; and at the fps under water beside a ship with many windows.
 - **M1:** the 30-minute soak with no exceptions.
 - **M2:** smooth wave motion at low frame rates; waves freezing on pause; a small grid floating on the drawn surface.
 - **M3:** cliff and ship shadows on open water; the sunset reflecting; crest foam darkening in shadow.

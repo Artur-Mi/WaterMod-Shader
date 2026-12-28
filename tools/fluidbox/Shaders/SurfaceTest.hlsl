@@ -8,6 +8,7 @@ cbuffer Test : register(b0)
     float4 Sun;                 // xyz: towards the sun, w: exposure
     float4 From;                // xyz: where a shadow map's rays start, w: their length (0: this is the camera's picture)
     float4 BoxLo[24], BoxHi[24];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w > 0: with a sky
+    float4 PaneLo, PaneHi;        // a window's glass, as thin a box; PaneLo.w: how much of what is behind it it covers (2: a black wall)
 };
 
 struct Corner { float4 Position : SV_Position; float2 At : TEXCOORD0; };
@@ -69,6 +70,12 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
             }
         }
     }
+    [branch] if (PaneLo.w > 1)
+    {
+        float3 a = (PaneLo.xyz - o) / d, c = (PaneHi.xyz - o) / d, near = min(a, c), far = max(a, c);
+        float in_ = max(near.x, max(near.y, near.z));
+        if (in_ > 0.01 && in_ < min(far.x, min(far.y, far.z)) && in_ < best) { best = in_; paint = 0; }
+    }
     return best;
 }
 
@@ -84,6 +91,34 @@ Seen __pixel_shader(Corner i)
     if (t >= 9000 && BoxHi[0].w > 0) o.Color.rgb = lerp(float3(0.75, 0.85, 1), float3(0.16, 0.33, 0.75), sqrt(saturate(dot(d, Top.xyz)))) * 0.9;      // as TEST_AIR
     o.Depth = t < 9000 ? Ahead.w / (t * dot(d, Ahead.xyz)) : 0;
     return o;
+}
+#endif
+
+#ifdef TEST_GLASS
+// A pane with a little light of its own, for the sum the game makes of all glass: colour and weight, and how much is covered
+struct Glass { float4 Sum : SV_Target0; float4 Cover : SV_Target1; float Depth : SV_Depth; };
+Glass __pixel_shader(Corner i)
+{
+    float3 d = normalize(Ahead.xyz + Right.xyz * (i.At.x * Right.w) + Up.xyz * (i.At.y * Up.w)), l = float3(dot(d, East.xyz), dot(d, Top.xyz), dot(d, North.xyz));
+    float3 o = float3(0, East.w, 0), a = (PaneLo.xyz - o) / l, c = (PaneHi.xyz - o) / l, near = min(a, c), far = max(a, c);
+    float t = max(near.x, max(near.y, near.z));
+    if (PaneLo.w <= 0 || t < 0.01 || t > min(far.x, min(far.y, far.z))) discard;
+    Glass g;
+    g.Sum = float4(PaneLo.w < 1 ? float3(0.008, 0.01, 0.012) : 0, PaneLo.w) * 0.7;
+    g.Cover = PaneLo.w;
+    g.Depth = Ahead.w / (t * dot(d, Ahead.xyz));
+    return g;
+}
+#endif
+
+#ifdef TEST_RESOLVE
+Texture2D<float4> Sum : register(t0);
+Texture2D<float> Cover : register(t1);
+float4 __pixel_shader(Corner i) : SV_Target0
+{
+    float4 s = Sum.Load(int3(i.Position.xy, 0));
+    float left = Cover.Load(int3(i.Position.xy, 0));
+    return float4(s.rgb / max(s.a, 1e-3) * (1 - left), left);
 }
 #endif
 

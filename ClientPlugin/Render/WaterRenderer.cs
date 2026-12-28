@@ -99,9 +99,10 @@ public static class WaterRenderer
     private const int MainDepthSlot = 22;
     private const int SeaDepthSlot = 4;         // the sea's first step, for its second: only while that draws
     private const int SeaSwellSlot = 22;
+    private const int PaneSlot = 31;            // dark glass, for the water in rooms before it
     private const int SeaSideSlot = 18;         // the first of them again, for the volume pass: which side of the sea is seen
     private static IBorrowedRtvTexture sceneColorCopy;
-    private static IBorrowedDepthStencilTexture sceneDepthCopy;
+    private static IBorrowedDepthStencilTexture sceneDepthCopy, paneDepth;
     private static IBorrowedRtvTexture seaDepth, seaSwell, seaSide;
     private static readonly SharpDX.Direct3D11.RenderTargetView[] placeTargets = new SharpDX.Direct3D11.RenderTargetView[2];
     private static IDepthStencilState shadeDepth;
@@ -162,6 +163,7 @@ public static class WaterRenderer
         DryWater.ResetForSession();
         FloodSurfaces.ResetForSession();
         BurstSurface.ResetForSession();
+        GlassMap.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -211,10 +213,10 @@ public static class WaterRenderer
             return; // planets get handed over from the next game tick
         }
 
-        if (volumePending)
+        if (volumePending || glassPending)
         {
-            // Last frame's volume pass never ran (no atmosphere call): give the copies back.
-            volumePending = false;
+            // Last frame's volume pass never ran (no atmosphere call), or the glass it waited for never came: give the copies back.
+            volumePending = glassPending = false;
             ReleaseCopies();
         }
 
@@ -490,9 +492,45 @@ public static class WaterRenderer
         finally
         {
             GpuTimer.Finish(rc);
+            glassPending = !failed && sceneDepthCopy != null && !(dryFrame && DryWater.EyeDry) && Config.Current.DebugView == WaterDebugView.None && GlassMap.Any
+                && ShaderSet.Ready(ShaderSet.BeforeGlass, dryFrame);
+            if (!glassPending)
+                ReleaseCopies();
+        }
+    }
+
+    // The volume pass ran, and the game is about to draw glass
+    private static bool glassPending;
+
+    /// <summary>
+    /// From the postfix on MyGeometryRenderer.RenderTransparent, right after the game's glass (D23): that lies over the finished water, so also over
+    /// the water between it and the eye, and a dark window under water was a black hole. What the game summed up for the glass gets that
+    /// water put before it, before the sum goes into the picture.
+    /// </summary>
+    public static void DrawBeforeGlass(MyRenderContext rc)
+    {
+        if (!glassPending)
+            return;
+        glassPending = false;
+        IBorrowedDepthStencilTexture glass = null;
+        try
+        {
+            glass = GlassMap.Draw(rc, false);
+            if (glass != null)
+                DrawVolumeInternal(rc, glass);
+        }
+        catch (Exception e)
+        {
+            GlassMap.Fail(e);
+        }
+        finally
+        {
+            glass?.Release();
             ReleaseCopies();
         }
     }
+
+    private static IBlendState glassBlend;
 
     /// <summary>
     /// M7 cost measurement (PLAN 16.6 step 6): only while a frame is timed and the local-light split ran, the same
@@ -519,7 +557,8 @@ public static class WaterRenderer
         }
     }
 
-    private static void DrawVolumeInternal(MyRenderContext rc)
+    /// <summary>glass: null for the whole picture, else only the water before that, into the sum of all that is transparent.</summary>
+    private static void DrawVolumeInternal(MyRenderContext rc, IBorrowedDepthStencilTexture glass = null)
     {
         if (sceneColorCopy == null || sceneDepthCopy == null)
             return;
@@ -536,34 +575,45 @@ public static class WaterRenderer
             desc.RenderTarget[0].SourceAlphaBlend = SharpDX.Direct3D11.BlendOption.Zero;
             desc.RenderTarget[0].DestinationAlphaBlend = SharpDX.Direct3D11.BlendOption.One;
             volumeBlend = MyManagers.BlendStates.CreateResource("WaterUnderwaterVolume", ref desc);
+            // The game's sum of glass holds colour times weight, and the weights in alpha: sum = sum * Transmit + InScatter * weights
+            desc.RenderTarget[0].SourceBlend = SharpDX.Direct3D11.BlendOption.DestinationAlpha;
+            glassBlend = MyManagers.BlendStates.CreateResource("WaterBeforeGlass", ref desc);
         }
 
-        int shadowVariant = volumeVariant % ShaderSet.ShadowVariants;
+        int variant = glass == null ? volumeVariant : ShaderSet.BeforeGlass, shadowVariant = glass == null ? volumeVariant % ShaderSet.ShadowVariants : 0;
         rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
         rc.VertexShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
         rc.SetScreenViewport();
-        rc.SetRtv(MyGBuffer.Main.LBuffer);
-        rc.SetDepthStencilState(MyDepthStencilStateManager.IgnoreDepthStencil);
+        if (glass == null)
+        {
+            rc.SetRtv(MyGBuffer.Main.LBuffer);
+            rc.SetDepthStencilState(MyDepthStencilStateManager.IgnoreDepthStencil);
+        }
+        else
+        {
+            rc.SetRtv(glass.DsvRoDepth, MyTransparentRendering.m_accumTarget);
+            rc.SetDepthStencilState(ShadeDepth());      // the pixels without glass are left out before they start
+        }
         rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
-        rc.SetBlendState(volumeBlend);
+        rc.SetBlendState(glass == null ? volumeBlend : glassBlend);
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
-        rc.PixelShader.Set(ShaderSet.Pixel(volumeVariant, dryFrame));
+        rc.PixelShader.Set(ShaderSet.Pixel(variant, dryFrame));
         if (dryFrame)
             DryWater.Bind(rc);
         HullFluid.BindView(rc, volumeCamera);
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
-        rc.PixelShader.SetSrv(MainDepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
+        rc.PixelShader.SetSrv(MainDepthSlot, glass == null ? MyGBuffer.Main.DepthStencil.SrvDepth : glass.SrvDepth);
         rc.PixelShader.SetSrv(SeaSideSlot, seaSide);        // null, so 0 everywhere, when none of the sea was in view
 
         WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState);
         // M7: map b10 again; what the surface pass put in a buffer of this size is not reliable any more (PLAN 16.2 (7)).
         // With the local-light copy (taken before the game's directional pass), the shader dims daylight and local light
         // each by its own water path and keeps emissive bright (G-buffer).
-        bool split = LocalLightSplit.ThisFrame && LocalLightSplit.Texture != null;
+        bool split = glass == null && LocalLightSplit.ThisFrame && LocalLightSplit.Texture != null;
         WaterLights.Bind(rc, split);
         if (split)
         {
@@ -680,6 +730,10 @@ public static class WaterRenderer
             SeaMirrorMap.Update(rc, frameSettings.Reflections, sceneColorCopy, sceneDepthCopy, up, st.HeightAboveTide, (float)st.Amplitude, (float)sea.Radius);
         }
 
+        // The water in a room hides the window behind it, which the game draws later: it has to know of that dark glass (D23)
+        if (refraction && dryFrame && DryWater.Flooding && sea != null)
+            paneDepth = GlassMap.Draw(rc, true);
+
         surfaceVariant = variant;
         ShaderSet.Prepare(variant, dryFrame);
         rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
@@ -694,6 +748,8 @@ public static class WaterRenderer
         {
             rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
             rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+            if (paneDepth != null)
+                rc.PixelShader.SetSrv(PaneSlot, paneDepth.SrvDepth);
             SeaMirrorMap.Bind(rc);
         }
         WaterLights.Bind(rc, false);
@@ -712,15 +768,6 @@ public static class WaterRenderer
             seaDepth = MyManagers.RwTexturesPool.BorrowRtv("WaterSeaDepth", size.X, size.Y, SharpDX.DXGI.Format.R32_Float);
         if (seaSwell == null)
             seaSwell = MyManagers.RwTexturesPool.BorrowRtv("WaterSeaSwell", size.X, size.Y, SharpDX.DXGI.Format.R16G16B16A16_Float);
-        if (shadeDepth == null)
-        {
-            // Passes where something was drawn: the triangle lies at depth 0, where the sky is
-            var desc = default(SharpDX.Direct3D11.DepthStencilStateDescription);
-            desc.IsDepthEnabled = true;
-            desc.DepthWriteMask = SharpDX.Direct3D11.DepthWriteMask.Zero;
-            desc.DepthComparison = MyRender11.UseComplementaryDepthBuffer ? SharpDX.Direct3D11.Comparison.Less : SharpDX.Direct3D11.Comparison.Always;
-            shadeDepth = MyManagers.DepthStencilStates.CreateResource("WaterSeaShade", ref desc);
-        }
 
         rc.ClearRtv(seaDepth, default(SharpDX.Mathematics.Interop.RawColor4));
         placeTargets[0] = seaDepth.Rtv;
@@ -745,7 +792,7 @@ public static class WaterRenderer
             parts.Cut(size.X, size.Y, HullFluid.OnScreen(cameraPos, ref viewProj, screen), WaterLights.OnScreen());
         }
         rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
-        rc.SetDepthStencilState(shadeDepth);
+        rc.SetDepthStencilState(ShadeDepth());
         rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         rc.PixelShader.SetSrv(SeaDepthSlot, seaDepth);
         rc.PixelShader.SetSrv(SeaSwellSlot, seaSwell);
@@ -759,6 +806,20 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(SeaDepthSlot, null);
         rc.PixelShader.SetSrv(SeaSwellSlot, null);
         rc.SetScreenViewport();
+    }
+
+    /// <summary>Passes where something was drawn: the triangle lies at depth 0, where the sky is.</summary>
+    private static IDepthStencilState ShadeDepth()
+    {
+        if (shadeDepth == null)
+        {
+            var desc = default(SharpDX.Direct3D11.DepthStencilStateDescription);
+            desc.IsDepthEnabled = true;
+            desc.DepthWriteMask = SharpDX.Direct3D11.DepthWriteMask.Zero;
+            desc.DepthComparison = MyRender11.UseComplementaryDepthBuffer ? SharpDX.Direct3D11.Comparison.Less : SharpDX.Direct3D11.Comparison.Always;
+            shadeDepth = MyManagers.DepthStencilStates.CreateResource("WaterSeaShade", ref desc);
+        }
+        return shadeDepth;
     }
 
     /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
@@ -794,6 +855,8 @@ public static class WaterRenderer
         seaDepth = null;
         seaSwell?.Release();
         seaSwell = null;
+        paneDepth?.Release();
+        paneDepth = null;
         placeTargets[0] = placeTargets[1] = null;
         // With an underwater volume pass to come, the copies stay borrowed until it ran.
         if (!volumePending)
