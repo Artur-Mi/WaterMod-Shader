@@ -41,6 +41,7 @@ cbuffer LookCb : register(b0)
     float Thin; float Full; float SprayDiv; float Fresh;   // cells; particles; the spray is drawn at 1 / SprayDiv of the picture's size
     float SteepFoam; float MistFrom; float MistFull; float DropGain;   // -; m/s; m/s; -
     float PatchBias; float BallR; float MeshStep; float QuadGain;   // m; m; m; -
+    float HullMost; float3 unused;  // m
 };
 
 #define MAX_PRIMS 16
@@ -239,6 +240,7 @@ struct Diff { float4 PosLife; float4 VelKind; };
 #define PATCH_POOL Pool
 #define PATCH_REST Rest
 #define PATCH_BOX BoxSize
+#define PATCH_MOST HullMost
 #include "HullPatchKernels.hlsli"
 
 #if defined(K_FOAMSPLAT)
@@ -688,8 +690,10 @@ float __pixel_shader(V i) : SV_Target
 {
     int2 px = min((int2)(i.Pos.xy * SprayDiv), int2(W, H) - 1);
     float soft = saturate((Picture[px.x + W * px.y].w - i.Z) / 0.25 + 0.4);
-    float2 t = Sprite.Sample(Linear, (i.Seed + 0.02 + 0.96 * i.Uv) / 4);
-    return dot(t * float2(SprayGain * 1.6, MistGain * 3.0), i.A) * QuadGain * soft;
+    // As HullSprayPS.hlsl
+    float2 at = (i.Seed + 0.02 + 0.96 * i.Uv) / 4;
+    float2 t = float2(saturate(Sprite.SampleBias(Linear, at, -1.5).x * 1.5 - 0.12), Sprite.Sample(Linear, at).y);
+    return dot(t * float2(SprayGain * 1.6, MistGain * 1.5), i.A) * QuadGain * soft;
 }
 #endif
 

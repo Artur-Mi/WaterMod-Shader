@@ -1575,6 +1575,7 @@ RWStructuredBuffer<uint> WCounter : register(u1);
 #if defined(POT)
 RWStructuredBuffer<float4> Pot : register(u2);
 #endif
+static const float CollarWide = 2.5, CollarRate = 70;     // cells; new particles per cell and second
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1601,10 +1602,33 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     }
     bool airUnder = c.y > 0 && CellV[CellIndex(c - E[1])].w == 0;
     bool detached = airUnder || water6 <= 2;
-    if (phiK <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
+    float4 ni = CellN[i];
+    // The collar: at the waterline the hull shoves the water aside and it breaks along it, long before the water itself is
+    // fast enough for the potentials below (3.2 m/s; at 9 m/s a small boat's bow wave is slower). By how fast the hull comes at
+    // the water, and a little by how fast it slides along it.
+    float collar = 0;
+    if (NumPrims > 0 && ni.w > 0 && !airUnder && abs(c.y + 0.5 - RestY) < 3)
+    {
+        float3 pm = ((float3)c + 0.5) * Dx;
+        float away = HullSdf(pm);
+        if (away < CollarWide * Dx)
+        {
+            float e = 0.5 * Dx;
+            float2 g = float2(HullSdf(pm + float3(e, 0, 0)) - HullSdf(pm - float3(e, 0, 0)), HullSdf(pm + float3(0, 0, e)) - HullSdf(pm - float3(0, 0, e)));
+            float2 hv = HullVelAt(pm).xz;
+            collar = (saturate((dot(hv, g / max(length(g), 1e-4)) - 0.8) / 2.5) + 0.2 * saturate((length(hv) - 3) / 6)) * saturate(1.5 - away / (CollarWide * Dx));
+            // A thin stem cuts the water; it breaks further back, where the hull gets wide
+            float2 n = g / max(length(g), 1e-4);
+            float thick = saturate(-HullSdf(pm - float3(n.x, 0, n.y) * (away + 1)));
+            // Torn, not a rope: it comes in bursts, each two cells wide and a quarter of a second long
+            uint burst = (uint)(c.x / 2) * 73856093u ^ (uint)(c.z / 2) * 19349663u ^ (uint)(Frame / 8) * 83492791u;
+            float torn = Rand(burst);
+            collar *= thick * (0.15 + 2.2 * torn * torn);
+        }
+    }
+    if (phiK <= 0 && collar <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
 
     float ita = 0, kappa = 0;
-    float4 ni = CellN[i];
     bool crest = ni.w > 0 && dot(vi, ni.xyz) >= 0.6 * length(vi);
     for (int dz = -1; dz <= 1; dz++)
         for (int dy = -1; dy <= 1; dy++)
@@ -1630,7 +1654,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             }
     float phiTa = Clamp01(ita, WhiteTauA.x, WhiteTauA.y);
     float phiWc = Clamp01(kappa, WhiteTauA.z, WhiteTauA.w);
-    float rate = count * phiK * (WhiteK.x * phiTa + WhiteK.y * phiWc + (detached ? WhiteK.z : 0));
+    float rate = count * phiK * (WhiteK.x * phiTa + WhiteK.y * phiWc + (detached ? WhiteK.z : 0)) + CollarRate * collar;
     uint seed = (uint)i * 7u + (uint)Frame * 2654435761u + 5u;
     int n = min((int)floor(rate * Dt + Rand(seed)), 32);
 #if defined(POT)
@@ -1670,6 +1694,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define PATCH_POOL NumParticles
 #define PATCH_REST BoxSize.w
 #define PATCH_BOX (N.xz * Dx)
+#ifdef HULL_FIELD
+#define PATCH_MOST HullSpin.w
+#else
+#define PATCH_MOST Dx
+#endif
 static const float Thin = 1.5, Full = 8;                // cells; particles: fewer than that behind a height lower it
 static const float PatchBias = 0.74 * Dx;               // m: the highest particle lies that much over the true level
 static const float BallR = 0.9 * Dx;                    // m

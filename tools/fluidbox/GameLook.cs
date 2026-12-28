@@ -92,7 +92,7 @@ namespace FluidBox
                         h.Add(Half(System.Runtime.InteropServices.Marshal.ReadInt16(box.DataPointer + y * box.RowPitch + 8 * x) & 0xffff));
                 gpu.Ctx.UnmapSubresource(copy, 0);
                 h.Sort();
-                return $"patch heights: 5 % {h[h.Count / 20]:0.000}, median {h[h.Count / 2]:0.000}, 95 % {h[h.Count * 19 / 20]:0.000} m";
+                return $"patch heights: 5 % {h[h.Count / 20]:0.000}, median {h[h.Count / 2]:0.000}, 95 % {h[h.Count * 19 / 20]:0.000}, highest {h[h.Count - 9]:0.000} m";
             }
         }
 

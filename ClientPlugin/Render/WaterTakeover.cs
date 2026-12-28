@@ -42,6 +42,7 @@ public static class WaterTakeover
         BeamTint.Publish(new WaterSnapshot[0]);
         WaterRenderer.WantShaders = false;
         ModSurfaceSuppression.Remove();
+        ModWakeHiding.Remove();
         patchedFor = null;
         lastState = null;
         WaterRenderer.ResetForSession();
@@ -75,6 +76,7 @@ public static class WaterTakeover
         {
             patchedFor = asm;
             ModSurfaceSuppression.Apply(asm);
+            ModWakeHiding.Apply(asm);
         }
 
         string notice = WaterRenderer.TakeFailureMessage();

@@ -222,7 +222,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref dryRooms, value);
     }
 
-    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull. In the works, without foam and spray yet; costs a strong GPU's worth")]
+    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull. With foam and spray of its own, in place of the Water Mod's wake at that ship. In the works; costs a strong GPU's worth")]
     public bool HullWater
     {
         get => hullWater;

@@ -71,8 +71,8 @@ namespace FluidBox
             }
             Go(blend, srv[0], srv[1], uav[2]);
             // A quarter of the way from the half hill to the full one, each kept low (HullPatchKernels.hlsli, Low)
-            double Seen(double hill) => Strength * box.Dx * (0.75 * (1 - Math.Exp(-0.5 * hill / box.Dx)) + 0.25 * (1 - Math.Exp(-hill / box.Dx)));
-            double Rise(double hill) => Strength * (0.75 * 0.5 * Math.Exp(-0.5 * hill / box.Dx) + 0.25 * Math.Exp(-hill / box.Dx));
+            double Seen(double hill) => Strength * box.Highest * (0.75 * (1 - Math.Exp(-0.5 * hill / box.Highest)) + 0.25 * (1 - Math.Exp(-hill / box.Highest)));
+            double Rise(double hill) => Strength * (0.75 * 0.5 * Math.Exp(-0.5 * hill / box.Highest) + 0.25 * Math.Exp(-hill / box.Highest));
 
             const int n = 8000;
             var rnd = new Random(seed);

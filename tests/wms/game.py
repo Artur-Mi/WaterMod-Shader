@@ -63,6 +63,19 @@ Look($place$, $eye$, $target$); yield return null; yield return null; yield retu
 """
 
 # An open boat of small blocks, 12 x 4.5 m: a floor, sides three blocks high and a rail of half blocks. Or the first grid of a file (WMS_BOAT)
+WAKE = """
+// The mod's own wake foam at this boat and 500 m from it, made as the mod makes it but never drawn
+var type = ((Assembly)Static("Bridge.WaterModBridge", "ModAssembly")).GetTypes().First(t => t.Name == "AnimatedBillboard" && t.FullName.StartsWith("Jakaria"));
+Func<Vector3D, double> seen = at =>
+{
+    var quad = new MyQuadD { Point0 = at, Point1 = at + Vector3D.Right, Point2 = at + Vector3D.Right + Vector3D.Up, Point3 = at + Vector3D.Up };
+    var made = Activator.CreateInstance(type, MyStringId.GetOrCompute("JFoam"), Vector2.One, Vector2.Zero, quad, Vector3D.Zero, 60, true, false, Vector4.One, 1f);
+    return ((VRageRender.MyBillboard)Get(made, "Billboard")).Color.W + ((Vector4)Get(made, "_initialColor")).W;
+};
+var middle = Boat.PositionComp.WorldAABB.Center;
+Console.Write("wake_here=" + N((float)seen(middle)) + "|wake_far=" + N((float)seen(middle + Boat.WorldMatrix.Right * 500)));
+"""
+
 OPEN_BOAT = """
 MyObjectBuilder_CubeGrid grid = null; var file = $file$;       // its text: a script may not open files
 if (file != "") { grid = MyAPIGateway.Utilities.SerializeFromXML<MyObjectBuilder_CubeGrid>(file); MyEntities.RemapObjectBuilder(grid); }
@@ -292,7 +305,11 @@ def _bow_wave(mcp, scene, folder):
     if state["shown"] != "True":
         return faults + ["the boat under way makes no waves"], {**now, **state}
     mcp.run(WAIT, timeout=60, ticks=600)                     # the foam behind the boat needs some seconds to gather
-    views = (("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)), ("side", scene.eye, scene.target))
+    wake = lambda: dict(x.split("=", 1) for x in mcp.run(WAKE, timeout=20).split("|"))
+    now.update(wake())
+    if float(now["wake_here"]) != 0 or float(now["wake_far"]) != 2:
+        faults.append("the mod's own wake foam should be left out at this boat, and only there")
+    views = (("over", (26, 27, 0), (7, 0, 0)), ("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)), ("side", scene.eye, scene.target))
     mcp.run(FPS, fps=1000)                                   # what the machine can do
     try:
         for on in (True, False):
@@ -313,6 +330,9 @@ def _bow_wave(mcp, scene, folder):
         mcp.run(FPS, fps=60)
     for name, shot in zip(("switch_on", "switch_off", "switch_off2"), shots):
         (folder / f"{name}.jpg").write_bytes(shot)
+    now["wake_off"] = wake()["wake_here"]
+    if float(now["wake_off"]) != 2:
+        faults.append("without the ship's own foam the mod's wake foam should be back")
     now["differs"], now["by_itself"] = _around_boat(shots[0], shots[1]), _around_boat(shots[1], shots[2])
     now["hull_failed"] = read()["hull_failed"]
     if now["hull_failed"] == "True":
@@ -465,7 +485,7 @@ def _open_boat(mcp, scene, folder):
     ahead = 1 if speed > 0 else -1
     mcp.run(SAIL, timeout=20, place=scene.place, eye=scene.eye, target=scene.target, speed=speed)
     mcp.run(WAIT, timeout=90, ticks=900)
-    for name, eye, target in (("bow", (17 * ahead, 5, 10), (4 * ahead, 0.5, 0)), ("side", (0, 4, 17), (0, 0.5, 0)), ("stern", (-19 * ahead, 7, 7), (0, 0, 0)), ("deck", (6 * ahead, 9, 7), (0, 0.5, 0))):
+    for name, eye, target in (("over", (17 * ahead, 18, 0), (5 * ahead, 0, 0)), ("bow", (17 * ahead, 5, 10), (4 * ahead, 0.5, 0)), ("side", (0, 4, 17), (0, 0.5, 0)), ("stern", (-19 * ahead, 7, 7), (0, 0, 0)), ("deck", (6 * ahead, 9, 7), (0, 0.5, 0))):
         mcp.run(ALONG, timeout=30, eye=eye, target=target)
         (folder / f"sail_{name}.jpg").write_bytes(mcp.picture())
     now["hold_sailing"] = read()["hold"]

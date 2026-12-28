@@ -70,6 +70,7 @@ public class Plugin : IPlugin
             WaterModBridge.Update();
             WaterTakeover.Update();
             HullShape.Update(Config.Current.Enabled && (Config.Current.HullWater || Config.Current.DebugView == WaterDebugView.HullWater));
+            ModWakeHiding.Update(HullShape.Current, HullFluid.FoamOnSea);
             DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();

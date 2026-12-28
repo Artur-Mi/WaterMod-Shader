@@ -13,7 +13,10 @@ float2 __pixel_shader(float4 position : SV_Position, float2 uv : TEXCOORD0, noin
     clip(soft - 0.001);
     // Finer cells: more drops, each with less water
     float share = min(2, pow(BoxSize.y / 0.5, 3));
-    float2 t = SpraySprite.Sample(LinearSampler, (seed + 0.02 + 0.96 * uv) / 4);
-    float a = dot(t * float2(1.6, 0.05 * 3.0), amount) * (0.55 * share) * soft;
+    // At half the picture's size the mip levels blur the drops into smoke: take finer ones, and only what stands out as a drop
+    float2 at = (seed + 0.02 + 0.96 * uv) / 4;
+    float drops = SpraySprite.SampleBias(LinearSampler, at, -1.5).x, mist = SpraySprite.Sample(LinearSampler, at).y;
+    drops = saturate(drops * 1.5 - 0.12);
+    float a = dot(float2(drops * 1.6, mist * 0.05 * 1.5), amount) * (0.55 * share) * soft;
     return float2(a, a * position.w);
 }

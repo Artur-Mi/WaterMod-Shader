@@ -18,7 +18,7 @@ cbuffer HullField : register(HULL_REG)
     float4 FieldZ;
     float4 FieldSize;   // xyz: cells of the volume; w: its cell size (m)
     float4 HullAt0;     // xyz: the hull's velocity at the box's low corner (m/s, box axes); w: distance the value 1 stands for (m)
-    float4 HullSpin;    // xyz: turning (rad/s, box axes)
+    float4 HullSpin;    // xyz: turning (rad/s, box axes); w: what the bow wave's height nears (m)
     float4 BoxMove;     // the box's move this step, x' = R x + t in cells: (cos, sin) of R about y, t (x, z)
     float4 BoxSize;     // x, z: columns; y: cell size (m); w: the calm sea's level (m)
     float4 SwellX;      // xyz: a metre along the box's x in the swell noise's space; w: wave height (m, 0: no swell)

@@ -189,6 +189,11 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D14c. Solid water stays low, only spray and foam fly** (the user, 2026-12-27). A thin sheet thrown up at the bow became a hill
   of sea in the height patch, over the rail and onto the deck. The patch now nears at most one cell of the simulation (0.5 m for
   boats, 1 m for long ships) over the sea and two under it (`Low` in `HullPatchKernels.hlsli`). The simulation itself is as before.
+- **D14d. The collar of foam** (the user's photos of ships from above, 2026-12-27). `K_WHITEEMIT` also makes foam in surface cells within
+  2.5 cells of the hull, by how fast the hull comes at the water there, and a little by how fast it slides along it. Less where
+  the hull is thin, so the stem cuts clean water and the white starts where the hull gets wide. In bursts, so that its edge is torn.
+  The water carries it outwards: the V. The bow wave nears a twelfth of the ship's width (0.2 m to one cell), before: one cell for all.
+- **D14e. The mod's wake foam is left out at this ship** (`ModWakeHiding`), and stays on all others.
 - **D15. Every way through the water leaves the dry part out.** The surface pass drops a pixel whose point is in a dry
   cell. The underwater pass finds where the view leaves the room and starts the water there, so a window is wet from the
   glass on. The thickness behind the surface, the glare of lights and their beams leave the dry part out too.
@@ -307,8 +312,7 @@ at the box's edge; off is exactly M7.
 Check (scene `flooding`): the test room holed: the water comes in at the hole, rises, never jumps, at the hand-over neither;
 from inside and through the window from outside; two rooms with a door between; the cost while it fills.
 
-**Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the mod's wake sprites hidden on the hull that
-has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a boat scene for the tests, the docs.
+**Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the probe removed, a boat scene for the tests, the docs.
 
 ### 8. Rules for the implementation
 
@@ -550,3 +554,8 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - `dryroom` still fails on the dark strip along the waterline in the window (0.68, 0.75 asked). With the glass taken out it is
     gone (0.97), so it comes from the glass. Open.
   - Seen in the pictures: under way there is little foam at the bow, and the spray looks like smoke. Next.
+- 2026-12-27, **the bow after the user's photos** (D14d, D14e). Built and drawn offline (`follow --boat launch`, `skiff`, `--prow 5`,
+  `frigate --prow 14`; new views `over`, `fover`, `sover`): a V of foam on all of them, where the slim boat had none. The water is drawn
+  0.33 m high at the bow of an 18 x 4 m boat, 0.50 m at 7.5 m of width, 0.98 m at 20 m (8 to 8.65 m/s). Spray is drawn from finer
+  mip levels: at half the picture's size the drops blurred into smoke. `field` passes. **Not played in the game yet**, cost there not known.
+  - Open: the blunt test boat throws less water aside in the game than offline at the same size and speed.

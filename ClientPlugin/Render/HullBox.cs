@@ -35,6 +35,9 @@ public sealed class HullBox
     public int Nx, Ny, Nz;
     /// <summary>Cell size and the calm sea's height over the floor (m).</summary>
     public float Dx, Rest;
+    /// <summary>The bow wave nears this height over the sea (m) and never passes it: a twelfth of the ship's width, one cell at most.</summary>
+    public float Highest;
+    public static float HighestFor(float beam, float dx) => MathHelper.Clamp(beam / 12, 0.2f, dx);
     /// <summary>From the hull's middle to the box's, along the ship (m).</summary>
     public float Shift;
 
@@ -51,6 +54,7 @@ public sealed class HullBox
         {
             int rest = Cells(MathHelper.Clamp(draft + 3, LeastDepth, MostDepth), dx);
             Dx = dx;
+            Highest = HighestFor(beam, dx);
             Rest = rest * dx;
             Ny = rest + Cells(Above, dx);
             Nz = Cells(beam + 2 * Beside, dx);
@@ -209,7 +213,7 @@ public sealed class HullBox
     public void SetMotion(Vector3 at0, Vector3 spin)
     {
         H.HullAt0 = new Vector4(at0, H.HullAt0.W);
-        H.HullSpin = new Vector4(spin, 0);
+        H.HullSpin = new Vector4(spin, Highest);
     }
 
     /// <summary>

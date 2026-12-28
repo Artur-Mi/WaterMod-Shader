@@ -38,6 +38,7 @@ namespace FluidBox
             public float Thin, Full, SprayDiv, Fresh;
             public float SteepFoam, MistFrom, MistFull, DropGain;
             public float PatchBias, BallR, MeshStep, QuadGain;
+            public float HullMost; public Vec3 Unused;
         }
 
         readonly bool game;                     // the game's way of drawing (M8 step 2): height patch, coarse foam map, quads
@@ -84,6 +85,7 @@ namespace FluidBox
                 SteepFoam = Program.F(o, "steepfoam", 0.6f), MistFrom = Program.F(o, "mistfrom", 7), MistFull = Program.F(o, "mistfull", 16), DropGain = Program.F(o, "dropgain", 1),
                 PatchBias = Program.F(o, "patchbias", 0.74f * s.Dx), BallR = Program.F(o, "ball", 0.9f * s.Dx), MeshStep = Program.F(o, "mesh", 0.5f), QuadGain = Program.F(o, "quadgain", 0.55f),
             };
+            k.HullMost = ClientPlugin.Render.HullBox.HighestFor(fluid.Hull.Beam, s.Dx);
             k.Top = s.Ny * s.Dx - s.RestLevel + 0.2f;
             smooths = (int)Program.F(o, "smooth", 2);
             steady = Program.F(o, "steady", 0.2f);
@@ -205,7 +207,7 @@ namespace FluidBox
                 Run(q.CsSlope, px, pz, 1, new[] { q.Srvs[at], q.Srvs[q.Now] }, q.Uavs[5 - q.Now]);
                 q.Now = 5 - q.Now;
                 Prepare.Mark("height patch");
-                if (levels) Console.WriteLine($"  t={time:0.0} " + q.Levels(at));
+                if (levels) Console.WriteLine($"  t={time:0.0} " + q.Levels(at) + "; drawn " + q.Levels(q.Now));
                 q.ResetArgs();
                 Run(q.CsList, G(k.NumDiffuse, 256), 1, 1, new[] { fluid.Diffuse.Srv }, q.List.Uav, q.ArgsUav);
                 Run(q.CsListWater, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, q.Top.Srv }, q.List.Uav, q.ArgsUav);
@@ -290,6 +292,12 @@ namespace FluidBox
             ["stem"] = (new Vec3(20, 8, 13), new Vec3(6, 0, 2), 46),
             ["fhead"] = (new Vec3(110, 34, 0), new Vec3(30, -2, 0), 40),
             ["fstem"] = (new Vec3(66, 22, 34), new Vec3(32, 1, 4), 46),
+            ["over"] = (new Vec3(25, 27, 0), new Vec3(7, 0, 0), 50),
+            ["fover"] = (new Vec3(66, 62, 0), new Vec3(30, 0, 0), 50),
+            // Small boats, from where the game's scene openboat looks
+            ["sbow"] = (new Vec3(17, 5, 10), new Vec3(4, 0.5f, 0), 60),
+            ["sdeck"] = (new Vec3(6, 9, 7), new Vec3(0, 0.5f, 0), 60),
+            ["sover"] = (new Vec3(17, 18, 0), new Vec3(5, 0, 0), 50),
             ["wake"] = (new Vec3(-5, 5.5f, 1.5f), new Vec3(-32, -1.5f, 0), 62),
         };
 

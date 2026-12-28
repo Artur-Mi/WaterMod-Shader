@@ -45,6 +45,14 @@ namespace FluidBox
                     hull = Hull.Blocky("frigate", 80, 20, 5, bow, 5, 12);
                     ahead = 14; behind = -56; side = 14; depthDefault = 10; dxDefault = 1;
                     break;
+                case "skiff":       // a small boat: the one of the game's scene openboat
+                    hull = Hull.Blocky("skiff", 12, 4.5f, 1.25f, false, 2.5f, 2.25f);
+                    ahead = 10; behind = 25; side = 12;
+                    break;
+                case "launch":      // a slim small ship with a pointed bow
+                    hull = Hull.Pointed("launch", 18, 4, 1, 5, 2.6f);
+                    ahead = 10; behind = 25; side = 12;
+                    break;
                 default:
                     hull = Hull.Blocky("boat", 20, 7.5f, 1.5f, bow);
                     if (p4) { ahead = 15; behind = 35; side = 18; }

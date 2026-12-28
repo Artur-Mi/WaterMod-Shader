@@ -40,6 +40,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
   `Underwater`: nothing marked inside, the window marked only below the line, everything marked once the door is open.
   Played 2026-12-27: dry inside, see the milestone's log for the one check that had to be corrected.
+- `bowwave` also makes two of the mod's own wake sprites, at the boat and 500 m away: only the first may be left out, and only
+  while the ship's water is drawn. Its picture `over` looks down on the bow, like the user's photos. Not played with these yet.
 - `openboat` (M8 step 4) builds an open boat of small blocks, looks into it at rest and at 8.65 m/s, and sinks it: dry inside until its
   rail is under. `WMS_BOAT=<file>` plays it with a grid of your own instead (the XML of one `MyObjectBuilder_CubeGrid`),
   `WMS_SEA=3.3,4.45` says how high the sea stands in that grid (m), `WMS_SPEED` how fast it goes (negative: the other end ahead).

@@ -614,6 +614,8 @@ public static class HullFluid
     private static volatile bool patchShown;
     private static bool foamShown;
     private static bool PatchShown => patchShown && !Failed;
+    /// <summary>The sea is drawn with a ship's own waves and foam.</summary>
+    public static bool FoamOnSea => PatchShown && Config.Current.Enabled;
 
     // ---- the sea's shaders: the patch (step 5) and the debug view (step 3)
 

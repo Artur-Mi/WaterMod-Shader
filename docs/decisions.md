@@ -62,6 +62,8 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-27 | **Dropped:** the dark line drawn where the waterline crosses the view (M6's meniscus) | The user saw it as a black line, on a window and when the head goes under | [sea-surface](milestones/sea-surface.md) |
 | 2026-12-27 | Open boats are dry inside: the sea is poured over the blocks' real shapes, not only by the airtight rules | No rail, half panel or slope is airtight for the game, and boats are made of them | [M8, D14b](milestones/m8-hull-water.md) |
 | 2026-12-27 | The water a ship throws up is drawn low; only spray and foam fly (the user's rule) | A height patch makes a hill of sea out of a thin sheet | [M8, D14c](milestones/m8-hull-water.md) |
+| 2026-12-27 | Foam at the bow comes from how hard the hull pushes the water aside, not only from how fast the water is | A slim boat at 9 m/s moves its water at under 3 m/s: by Ihmsen's potentials it made no foam at all | [M8, D14d](milestones/m8-hull-water.md) |
+| 2026-12-27 | The mod's wake foam is left out at the ship that has foam of its own (the user's choice), and stays on all others | Two foams on top of each other; only one ship at a time is simulated | [M8, D14e](milestones/m8-hull-water.md) |
 
 ## Still to decide
 

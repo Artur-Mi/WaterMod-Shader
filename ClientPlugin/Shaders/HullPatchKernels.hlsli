@@ -1,6 +1,6 @@
 // The simulated water as a height patch the sea is drawn with (M8 step 2 and 5): one kernel per define, in this order after
 // a step. One source for the game (HullFluidCS.hlsl) and the prototype (tools/fluidbox/Shaders/Look.hlsl); each says before
-// including it: N, Dx, BandY, PATCH_POOL (particle slots), PATCH_REST (the calm level, m), PATCH_BOX (m, x and z), and the
+// including it: N, Dx, BandY, PATCH_POOL (particle slots), PATCH_REST (the calm level, m), PATCH_BOX (m, x and z), PATCH_MOST (m), and the
 // constants Thin, Full, PatchBias, BallR, CalmLow, CalmHigh, EdgeFade, Fresh (the values: HullFluidCS.hlsl).
 //   K_TOP        per column of cells: how high the water reaches without a gap; columns under the hull are left out
 //   K_PSPLAT     water particles near that height -> the highest ball over each texel (half a cell wide)
@@ -107,8 +107,8 @@ RWTexture2D<float4> Out : register(u0);           // height over the sea (m), it
 // The box goes with the ship, so its bow wave stands still in it: averaging over a moment keeps that and calms what boils
 float Steady(int2 c) { c = clamp(c, 0, PN - 1); return lerp(Before[c].w, In[c].x, Fresh); }
 // Water stays low, only spray and foam fly (the user, 2026-12-27): what the bow throws up is a thin sheet that falls back at once,
-// but a height over the whole column under it makes it a hill of sea. So a height nears one cell at most, a trough two.
-float Low(float h) { float most = h > 0 ? Dx : 2 * Dx; return sign(h) * most * (1 - exp(-abs(h) / most)); }
+// but a height over the whole column under it makes it a hill of sea. So a height nears PATCH_MOST, which goes by the ship's width, and a trough twice that.
+float Low(float h) { float most = h > 0 ? PATCH_MOST : 2 * PATCH_MOST; return sign(h) * most * (1 - exp(-abs(h) / most)); }
 float Over(int2 c)
 {
     c = clamp(c, 0, PN - 1);

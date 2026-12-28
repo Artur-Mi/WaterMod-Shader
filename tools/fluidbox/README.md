@@ -30,7 +30,7 @@ Hull options: `--boat boat|raft`, `--bow 1|0` (sloped or flat bow), `--speed M/S
 `--air M` (4), `--boxx M` (100), `--boxz M` (36). It writes two rows of pictures (60 % of the run and the end): a chase
 view, the bow, a height map and a side slice; and prints the bow, side and stern heights, the spray and the cost.
 
-Follow options: `--boat boat|raft|jetski`, `--speed M/S`, `--turn RAD/S` (turning starts after 3 s), `--floor
+Follow options: `--boat boat|raft|jetski|skiff|launch` (skiff: small and blunt, launch: small and slim), `--speed M/S`, `--turn RAD/S` (turning starts after 3 s), `--floor
 solid|open` (default open), `--depth M` (6; jetski 4), `--seconds S` (12; jetski 6), `--dx M` (0.5; jetski 0.25), `--substeps N`
 (1; jetski 4), `--bow 1|0`, `--ahead M --behind M --side M` (the box around the hull), `--sponge CELLS`,
 `--spongerate 1/S` (4), `--hz N` (steps per second; see the defaults below), `--tag NAME` (added to the picture's

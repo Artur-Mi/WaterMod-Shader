@@ -83,6 +83,8 @@ ClientPlugin/
     HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
     HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.
                              Numbers only: the prototype checks it
+    ModWakeHiding.cs         M8: leaves the mod's wake sprites out at the ship with simulated water: a postfix on the mod's
+                             AnimatedBillboard constructor, patched by name per session
     ModSurfaceSuppression.cs hides the mod's sea on handled planets: prefix on the mod's Draw (patched by name per
                              session), or a filter on MyTransparentGeometry.AddBillboards if that fails
   Render/
