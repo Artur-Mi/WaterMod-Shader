@@ -141,6 +141,28 @@ public sealed class HullBox
         haveLast = true;
     }
 
+    /// <summary>
+    /// How much time a step of the simulation stands for (D3). Fewer than 30 steps a second run when the game is slow, and the ship goes its
+    /// whole way all the same: steps of a fixed 1/30 s then push the water slower than the hull comes at it, and the bow
+    /// wave shrinks to a thin band. Averaged over some 20 steps: frames see the ship move by whole ticks.
+    /// </summary>
+    public struct StepTime
+    {
+        public const double Usual = 1.0 / 30, Least = 1.0 / 36, Most = 1.0 / 20;    // s; looked at offline from 1/30 to 1/20
+        private double since;
+        /// <summary>Of a step now (s).</summary>
+        public double Now;
+        public void Reset() { since = 0; Now = Usual; }
+        /// <summary>Game time that went by. A long gap is no measure of the pace.</summary>
+        public void Add(double seconds) => since = seconds > 0.5 ? Now : since + seconds;
+        /// <summary>A step starts.</summary>
+        public void Next()
+        {
+            Now = MathHelper.Clamp(Now + (Math.Min(since, 0.15) - Now) * 0.05, Least, Most);
+            since = 0;
+        }
+    }
+
     /// <summary>The next step takes no move: the box was out of view, or is new (D12).</summary>
     public void DropMove() => haveLast = false;
 
@@ -240,8 +262,9 @@ public sealed class HullBox
 
     private Vector3 InBox(Vector3D v) => new Vector3((float)Vector3D.Dot(v, X), (float)Vector3D.Dot(v, Y), (float)Vector3D.Dot(v, Z));
 
-    /// <summary>The test boat: 20 x 7.5 x 5 m in 2.5 m blocks, the lowest block row ahead a slope (the prototype's boat). sub: cells per block.</summary>
-    public static HullField TestBoat(int sub = 4)
+    /// <summary>The test boat: 20 x 7.5 x 5 m in 2.5 m blocks, the lowest block row ahead a slope (the prototype's boat). sub: cells per block.
+    /// pointed: one more row ahead of slopes, as the boat of the game's scene bowwave has it.</summary>
+    public static HullField TestBoat(int sub = 4, bool pointed = false)
     {
         var whole = new[] { new Vector3(-1, -1, -1), new Vector3(1, -1, -1), new Vector3(-1, 1, -1), new Vector3(1, 1, -1),
             new Vector3(-1, -1, 1), new Vector3(1, -1, 1), new Vector3(-1, 1, 1), new Vector3(1, 1, 1) };
@@ -252,6 +275,17 @@ public sealed class HullBox
         for (int y = 0; y < 2; y++)
         for (int z = 0; z < 3; z++)
             blocks.Add(new HullField.Block { Min = new Vector3I(x, y, z), Max = new Vector3I(x, y, z), Coverage = x == 7 && y == 0 ? bow : full });
+        if (pointed)
+        {
+            // Without the corners ahead on the outer side; the middle one's lower block: without those ahead below
+            byte[] left = HullField.CoverageOf(new[] { whole[0], whole[2], whole[4], whole[5], whole[6], whole[7] }, sub),
+                right = HullField.CoverageOf(new[] { whole[0], whole[1], whole[2], whole[3], whole[4], whole[6] }, sub);
+            for (int i = 0; i < blocks.Count; i++)
+                blocks[i] = new HullField.Block { Min = blocks[i].Min, Max = blocks[i].Max, Coverage = full };
+            for (int y = 0; y < 2; y++)
+            for (int z = 0; z < 3; z++)
+                blocks.Add(new HullField.Block { Min = new Vector3I(8, y, z), Max = new Vector3I(8, y, z), Coverage = z == 0 ? left : z == 2 ? right : y == 0 ? bow : full });
+        }
         return new HullField(blocks, 2.5f, sub, 1);
     }
 }

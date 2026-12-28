@@ -38,7 +38,7 @@ public static class HullFluid
     private const int SwellSlot = 8, FieldSlot = 9, LinearSlot = 2;  // t8, t9, s2 (HullField.hlsli)
     private const int PatchSlot = 5;                    // t5 (HullPatch.hlsli)
     private const int FoamSlot = 6;                     // t6 (HullFoam.hlsli)
-    private const double StepSeconds = 1.0 / 30;
+    private const double StepSeconds = HullBox.StepTime.Usual;
     private const int Sweeps = 10, SweepsInFirstHalf = 6, SortEvery = 4;
     private const int WhitePool = 1 << 18;
 
@@ -516,11 +516,11 @@ public static class HullFluid
 
     private static void MoveProbe()
     {
-        travelled += StepSeconds;
+        travelled += k.Dt;
         float a = Math.Min((float)travelled / 1.5f, 1);
         float speed = ProbeSpeed * a * a * (3 - 2 * a);
         box.SetMotion(new Vector3(speed, 0, 0), Vector3.Zero);
-        box.H.BoxMove = new Vector4(1, 0, (float)(-speed * StepSeconds / k.Dx), 0);
+        box.H.BoxMove = new Vector4(1, 0, -speed * k.Dt / k.Dx, 0);
         AddMove();
     }
 
@@ -666,6 +666,7 @@ public static class HullFluid
 
     private static bool failed;
     private static long lastStamp;
+    private static HullBox.StepTime stepTime;
     private static double halves;       // halves due
 
     public static bool Failed => failed || compileState == 3;
@@ -757,21 +758,26 @@ public static class HullFluid
                 box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
             if (real)
                 seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
+            stepTime.Add(seconds);
             if (starting)
             {
+                stepTime.Reset();
+                k.Dt = (float)stepTime.Now;
                 if (real) MoveShip(now); else MoveProbe();
                 k.MovePending = 0;
                 k.AccMove = new Vector4(1, 0, 0, 0);
                 Start(rc);
                 starting = false;
             }
-            // Two halves at most are owed: a slow frame rate makes slow water, never a pile of steps.
+            // Two halves at most are owed, never a pile of steps: a slow frame rate makes fewer and longer ones (StepTime).
             halves = Math.Min(halves + seconds * 2 / StepSeconds, 2);
             for (; halves >= 1; halves--)
             {
                 bool second = secondHalfPending;
                 if (!second)
                 {
+                    stepTime.Next();
+                    k.Dt = (float)stepTime.Now;
                     if (real) MoveShip(now); else MoveProbe();
                 }
                 GpuTimer.HullBegin(rc, second);

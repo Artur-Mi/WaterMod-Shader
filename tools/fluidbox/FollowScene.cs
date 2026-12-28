@@ -118,7 +118,7 @@ namespace FluidBox
             if (Program.F(o, "field", 0) != 0)
             {
                 if (boat != "boat" || !bow || prow > 0 || swell > 0) throw new Exception("--field knows the plain boat only");
-                hull.AsField(new ClientPlugin.Render.HullBox(), s, (int)Program.F(o, "field", 4));
+                hull.AsField(new ClientPlugin.Render.HullBox(), s, (int)Program.F(o, "field", 4), o.ContainsKey("pointed"));
                 gpu.FieldMode = true;
                 gpu.Field = new FieldOnGpu(gpu, hull.Field, s.Nx * s.Nz);
             }
@@ -179,6 +179,11 @@ namespace FluidBox
                     hull.MoveSin = (float)Math.Sin(dYaw);
                     hull.MoveTx = (float)((c1 * ddx + s1 * ddz) / s.Dx);
                     hull.MoveTz = (float)((-s1 * ddx + c1 * ddz) / s.Dx);
+                    // --jerk 1: the box moves by whole ticks of the game, as frames at 40 per second saw it before the fix in HullBox.Step
+                    if (o.ContainsKey("jerk"))
+                        hull.MoveTx *= new[] { 2, 3, 3, 1, 3, 2, 4, 2, 3, 2, 2, 2, 1, 3, 2, 1, 2 }[(frame * substeps + sub) % 17] * 17f / 38;
+                    // --lag 1.3: each step the ship goes 1.3 times as far as its speed says: a game too slow to run every step
+                    hull.MoveTx *= Program.F(o, "lag", 1);
                     hull.Moved = true;
                     boxYaw = yaw1; cornerX = nCornerX; cornerZ = nCornerZ;
 

@@ -84,7 +84,10 @@ static MyCubeGrid Boat { get { return MyEntities.GetEntities().OfType<MyCubeGrid
 [MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
 class Driver : MySessionComponentBase
 {
-    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; double t, way;     // Eye, Target: a camera that goes along, in the boat's level frame
+    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; double t, way;
+    // The game tells session components apart by name and priority: a driver of an earlier scene would keep this one out
+    public Driver() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
+    // Eye, Target: a camera that goes along, in the boat's level frame
     public override void UpdateBeforeSimulation()
     {
         if (Grid == null || Grid.MarkedForClose) { Grid = null; return; }

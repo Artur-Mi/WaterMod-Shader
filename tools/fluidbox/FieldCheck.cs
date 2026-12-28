@@ -57,11 +57,40 @@ namespace FluidBox
         {
             faults = 0;
             Shapes();
+            Pace();
             for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
             DryCheck.Run(gpu, Say);
             SeaScene.Check(gpu, Say);
             Console.WriteLine(faults == 0 ? "field: ok" : $"field: {faults} faults");
             return faults == 0 ? 0 : 1;
+        }
+
+        /// <summary>HullFluid.Update's bookkeeping at some frame rates: the water's time must be the game's.</summary>
+        static void Pace()
+        {
+            var rnd = new Random(1);
+            foreach (double fps in new[] { 120.0, 60, 41.7, 30.9, 25 })
+            {
+                var time = new HullBox.StepTime();
+                time.Reset();
+                double halves = 0, game = 0, water = 0;
+                bool second = false;
+                for (int frame = 0; frame < 60 * fps; frame++)
+                {
+                    double seconds = (0.8 + 0.4 * rnd.NextDouble()) / fps;
+                    time.Add(seconds);
+                    bool count = frame > 10 * fps;
+                    if (count) game += seconds;
+                    halves = Math.Min(halves + seconds * 2 / HullBox.StepTime.Usual, 2);
+                    for (; halves >= 1; halves--, second = !second)
+                    {
+                        if (second) continue;
+                        time.Next();
+                        if (count) water += time.Now;
+                    }
+                }
+                Say($"the water's time against the game's at {fps} fps", Math.Abs(water / game - 1), 0.02, "");
+            }
         }
 
         static void Shapes()

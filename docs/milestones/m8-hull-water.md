@@ -149,7 +149,10 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   runs.
 - **D3. A step is cut into two halves, one per frame.** The first ends after 4 of the 10 pressure sweeps: by the offline
   stage times both halves are then about 2.1 ms. At 60 frames per second and more a frame runs one half at most; below that
-  some frames run both, and never more: under 30 frames per second the water goes slower instead of piling up steps.
+  some frames run both, and never more: steps are left out then, some below 60 frames per second already (9 % at 41.7, a quarter
+  at 30.9). So a step stands for the time that really went by since the last one, averaged (`HullBox.StepTime`, 1/36 to
+  1/20 s): the ship goes its whole way whatever the frame rate, and steps of a fixed 1/30 s made a thin band of foam out of the
+  bow wave (2026-12-27).
 - **D4. No readback.** Nothing goes from the GPU to the CPU except the timer's queries.
 - **D5. It is drawn as part of the sea, not as an object of its own.** Per step a small kernel turns the particles into a
   height and slope patch over the box; `WaterVS` adds the height to the swell and `WaterPS` the slope to the normal, both
@@ -559,3 +562,14 @@ from inside and through the window from outside; two rooms with a door between; 
   0.33 m high at the bow of an 18 x 4 m boat, 0.50 m at 7.5 m of width, 0.98 m at 20 m (8 to 8.65 m/s). Spray is drawn from finer
   mip levels: at half the picture's size the drops blurred into smoke. `field` passes. **Not played in the game yet**, cost there not known.
   - Open: the blunt test boat throws less water aside in the game than offline at the same size and speed.
+- 2026-12-27, **the bow played in the game, and why its foam hugged the hull.** Played: `bowwave` passes (the mod's wake foam is left out
+  at this boat only, and comes back with `HullWater` off): 41.7 fps with the ship's water, 50.9 without. The user's boat at 8.65 m/s:
+  white along the hull and a trail, deck clear, 30.9 fps, 32.1 without dry holds. `openboat` passed too, but its boat stood still: the
+  game takes a second session component of the same name and priority for a double and never runs it. Each `Driver` has its own
+  priority now, and the scene fails when the boat does not sail. The test boat's figures under way in the entry on open boats
+  (37.1 and 39.9 fps) may have the same fault: not known. The user's boat did sail.
+  - The foam was a band half a metre to a metre wide, offline a V. Neither the jerky motion, the turn nor the hull's volume does that, but
+    steps left out do (`follow --lag 1.1`, `1.3`: the game's picture): see D3. That also explains the point left open above, the blunt
+    boat that throws less water aside. Steps of the right length (`--hz 25`, `20`) give the V again, offline.
+  - `StepTime` built; `field` checks the water's time against the game's from 25 to 120 fps, and `bowwave` measures it (`water_time`).
+    No more steps run than before. **Not played in the game yet.**

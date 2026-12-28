@@ -58,6 +58,13 @@ WAVES = """
 Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "strength=" + N((float)Static("Render.HullFluid", "strength")), "hull_failed=" + (((bool)Static("Render.HullFluid", "Failed")) || (bool)Static("Bridge.HullShape", "failed"))));
 """
 
+WATER_TIME = """
+// How much time the hull's water goes through in 5 s of the game: 1 is right, less makes a thin band of foam out of a bow wave
+double water = 0; int last = (int)Static("Render.HullFluid", "step"); var from = MySession.Static.GameplayFrameCounter;
+while (MySession.Static.GameplayFrameCounter - from < 300) { yield return null; int now = (int)Static("Render.HullFluid", "step"); water += (now - last) * (double)(float)Get(Static("Render.HullFluid", "k"), "Dt"); last = now; }
+Console.Write("water_time=" + N(water * 60 / (MySession.Static.GameplayFrameCounter - from)));
+"""
+
 AIM = """
 Look($place$, $eye$, $target$); yield return null; yield return null; yield return null;
 """
@@ -111,6 +118,7 @@ foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, 
     var v = Get(g, "Volume"); int n = 0; foreach (var b in (byte[])Get(v, "Data")) if (b >= 128) n++;
     text = "volume=" + Get(v, "Size") + "|cells=" + n + "|hold=" + Call(v, "IsDry", (Vector3)middle) + "|cell=" + Get(v, "Cell");
 }
+var hull = Static("Bridge.HullShape", "Current"); text += "|speed=" + N(hull == null ? 0 : ((Vector3)Get(hull, "Velocity")).Length());
 Console.Write(text + "|dry_failed=" + ((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed")));
 """
 
@@ -309,6 +317,8 @@ def _bow_wave(mcp, scene, folder):
     now.update(wake())
     if float(now["wake_here"]) != 0 or float(now["wake_far"]) != 2:
         faults.append("the mod's own wake foam should be left out at this boat, and only there")
+    now.update(x.split("=", 1) for x in mcp.run(WATER_TIME, timeout=60).split("|"))
+    if not 0.9 < float(now["water_time"]) < 1.1: faults.append("the hull's water does not keep up with the game")
     views = (("over", (26, 27, 0), (7, 0, 0)), ("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)), ("side", scene.eye, scene.target))
     mcp.run(FPS, fps=1000)                                   # what the machine can do
     try:
@@ -488,7 +498,9 @@ def _open_boat(mcp, scene, folder):
     for name, eye, target in (("over", (17 * ahead, 18, 0), (5 * ahead, 0, 0)), ("bow", (17 * ahead, 5, 10), (4 * ahead, 0.5, 0)), ("side", (0, 4, 17), (0, 0.5, 0)), ("stern", (-19 * ahead, 7, 7), (0, 0, 0)), ("deck", (6 * ahead, 9, 7), (0, 0.5, 0))):
         mcp.run(ALONG, timeout=30, eye=eye, target=target)
         (folder / f"sail_{name}.jpg").write_bytes(mcp.picture())
-    now["hold_sailing"] = read()["hold"]
+    sailing = read()
+    now["hold_sailing"], now["speed_sailing"] = sailing["hold"], sailing["speed"]
+    if not 0.8 < float(sailing["speed"]) / abs(speed) < 1.3: faults.append("the boat does not sail")
     if not file and now["hold_sailing"] != "True": faults.append("under way the sea stands in the open boat")
     mcp.run(FPS, fps=1000)
     try:

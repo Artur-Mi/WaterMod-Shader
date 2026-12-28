@@ -112,9 +112,9 @@ namespace FluidBox
         public ClientPlugin.Bridge.HullField Field;
         ClientPlugin.Render.HullBox fieldBox;
 
-        public void AsField(ClientPlugin.Render.HullBox box, FluidSettings s, int sub)
+        public void AsField(ClientPlugin.Render.HullBox box, FluidSettings s, int sub, bool pointed = false)
         {
-            Field = ClientPlugin.Render.HullBox.TestBoat(sub);
+            Field = ClientPlugin.Render.HullBox.TestBoat(sub, pointed);
             fieldBox = box;
             box.H.BoxSize = new VRageMath.Vector4(s.Nx, s.Dx, s.Nz, s.RestLevel);
             box.PlaceField(Field, VRageMath.Vector3.Right, VRageMath.Vector3.Up, VRageMath.Vector3.Backward,
