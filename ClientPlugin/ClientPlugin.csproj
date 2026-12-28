@@ -263,7 +263,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Publicize Include="VRage.Render11"/>
+    <Publicize Include="VRage.Render11" IncludeVirtualMembers="false"/>
   </ItemGroup>
 
   <!-- Shaders are embedded too, for builds where Pulsar does not call LoadAssets (local dev deploys) -->

@@ -8,7 +8,8 @@ because breaking them once cost a debugging session; the milestone logs tell tho
 - C# `LangVersion` 14, built for `net48` and `net10.0` (Pulsar's Legacy and .NET 10 editions). Pulsar compiles the
   plugin on the player's machine from `ClientPlugin/`, so a game update that changes an internal shows up as a compile
   error there.
-- Game internals come from the publicized `VRage.Render11` (Krafs.Publicizer, `Tools/GameAssembliesToPublicize.cs`).
+- Game internals come from the publicized `VRage.Render11` (Krafs.Publicizer, `Tools/GameAssembliesToPublicize.cs`). Its internal *virtual* methods stay closed, as in Pulsar's own compile on the player's machine: call
+  those through a delegate (`GlassMap.end`). `ClientPlugin.csproj` says the same (`IncludeVirtualMembers="false"`), so that the build stops where Pulsar would; before 2026-12-28 it did not.
 - The build needs `Directory.Build.props.user` with `<Bin64>`; never commit that file. A build also deploys to Pulsar's
   local plugin folder when it exists.
 

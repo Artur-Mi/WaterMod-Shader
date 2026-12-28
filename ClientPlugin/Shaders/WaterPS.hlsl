@@ -833,9 +833,15 @@ float4 WaterSurfacePS(float4 position)
             if (paneAt > depth && paneAt < sceneDepth)
                 pane = PaneLight;
             beyond *= pane;
+            // A room's water shines by the sun that gets into the room, as seen from under it (UnderwaterVolumePS). The points beside this one, as
+            // for the open sea, found a sunlit window sill metres off and drew its shape on the water.
+            waterLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * (RoomSun * sunUp / M_PI)
+                + SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         }
-#endif
+        [branch] if (!Indoors && shadow < 0.99 && sunUp > 0.05)
+#else
         [branch] if (shadow < 0.99 && sunUp > 0.05)
+#endif
         {
             float3 into = normalize(behind - P - V * 1e-4);
             float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);
@@ -851,10 +857,6 @@ float4 WaterSurfacePS(float4 position)
                 float around = 0;
                 [unroll] for (int b = 0; b < 3; b++)
                 {
-#ifdef DRY_ROOMS
-                    // In a room only out of its own water: its plates are between it and the sea
-                    [branch] if (Indoors && !RoomAt(beside[b])) continue;
-#endif
                     around += SunShadowBeside(beside[b], shadowMap) / 3;
                 }
                 lit = 1 - (1 - lit) * (1 - 0.6 * around);

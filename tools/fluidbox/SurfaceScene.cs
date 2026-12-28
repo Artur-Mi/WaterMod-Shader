@@ -85,6 +85,9 @@ namespace FluidBox
             new View { Name = "flooding, higher than the sea", Under = -1.8, Level = -0.8, Pitch = -20, Churn = 0 },
             new View { Name = "flooding, a corner from above", Under = 0.3, Level = -1.2, Pitch = -35, Heading = 130, Churn = 0.5f },
             new View { Name = "flooding, nearly full", Under = 2.5, Level = 1.5, Pitch = 5, Churn = 0.2f },
+            // Full: the sea's surface lies within centimetres of the room's own, and must not show in the room
+            new View { Name = "flooded, 1 m under, looking up", Under = 1, Level = 1.04, Pitch = 25, Churn = 0 },
+            new View { Name = "flooded, sun in at the window", Under = -1.2, Level = -1.16, Pitch = -25, Churn = 0, Sun = 35, SunHeading = 30 },
         };
 
         // Water bursts into the hold of a big ship

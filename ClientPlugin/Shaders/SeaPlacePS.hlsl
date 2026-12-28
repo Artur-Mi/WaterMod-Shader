@@ -18,8 +18,9 @@ struct SeaPlace
 SeaPlace __pixel_shader(WaterVertexOut input, bool below : SV_IsFrontFace)
 {
 #ifdef DRY_ROOMS
-    // M8 step 4: no sea inside a watertight room.
-    if (DryAt(input.ViewPos))
+    // M8 step 4: no sea inside a watertight room. Nor in one full of water up to the sea's own level: that has its own surface, and a trough of the
+    // sea a hand lower hid it from an eye below: daylight on the ceiling of a dark room.
+    if (InRoom(input.ViewPos))
         discard;
 #endif
     SeaPlace o;

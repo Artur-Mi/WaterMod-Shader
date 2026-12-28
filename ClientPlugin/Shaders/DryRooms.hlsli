@@ -61,6 +61,15 @@ bool DryAt(float3 p)
     return false;
 }
 
+// Is it in a room at all, dry or with water of its own? The sea is in none
+bool InRoom(float3 p)
+{
+    [loop] for (uint g = 0; g < (uint)DryHead.x; g++)
+        if (DryNumber(g, (int3)floor(DryPoint(g, p))) > 0)
+            return true;
+    return false;
+}
+
 // Is it in a room with water of its own, wherever that stands?
 bool RoomAt(float3 p)
 {

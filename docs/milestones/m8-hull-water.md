@@ -27,7 +27,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 
 **Step 7b, flooding:** rooms with a hole fill as a level, through the hole's real size, and drain when tight again (`Flood`,
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
-climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24), checked offline, not played.
+climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, is fixed since: checked offline, not played.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -204,7 +204,8 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   - Not when the eye is in a dry room: no water before its windows. It fails alone.
 - **D24. A room's water is as bright as the room** (the user, 2026-12-28: "the window loose all insufilm", the tint film; "you cant simply remove it underwater"). Water glows by the light that reaches it. A flooded
   room's took the open sea's, sun and whole sky, so in a closed, dark room it shone and covered the walls and the tint of the windows.
-  - The part of a view that lies in a room's water glows by the room's light, the rest by the sea's (`RoomSpan`, `UnderwaterVolumePS`); so does the water that the surface mirrors from below.
+  - The part of a view that lies in a room's water glows by the room's light, the rest by the sea's (`RoomSpan`, `UnderwaterVolumePS`); so does the water that the surface mirrors from below, and the water under it seen
+    from above.
   - The room's light: the sun times the share of the room it reaches, and the game's near sky map, which is taken where the camera is and so is dark in a closed room.
   - That share: 128 points that lie still in the room, one look each in the finest of the sun's shadow maps that has the whole room, in the vertex shader of the full-screen triangle (`RoomLightVS`), eight at a time:
     one after the other each pass waited for them, 0.15 ms or more. One room a frame, the one the eye is
@@ -763,12 +764,27 @@ from inside and through the window from outside; two rooms with a door between; 
   - The shaded side of an open hold (fixed after the run before) is no longer nearly black, and runs into the sunlit water without a break.
   - Still wrong: **a cockpit's canopy is black under water** (the older renderer); **from under water in the closed room the window looks like clear glass** (the user): the pane is as bright as the wall
     beside it, (94, 163, 170) and (94, 159, 163), while the same room without water is about (22, 25, 34); dark olive shapes over the sky where water splashes up a window.
-- 2026-12-28, **those three** (D23, D24). Built, checked offline, **not played in the game yet**.
+- 2026-12-28, **those three** (D23, D24). Built, checked offline; played the same day (below).
   - *Canopies* and other glass of the older renderer are in the map of glass, and the mod's invisible planes are not. Neither can be checked offline: they are the game's own drawing.
   - *The tint:* offline, in a room with 0.08 of the light outside (`--indoor 0.08 --exposure 5`), the dark side of a pane took what is seen through the window from under water from 159 down to 113 (green, of 255) before, now from
     136 to 70; the wall beside it went from 121 to 73. In a flooded room that is open to the sun little changes. In 24 views without flooding no pixel differs.
     It costs 0.4 to 0.6 ms with the eye under a room's water (1.5 to 2 fps at 60) and 0 to 0.3 ms above it (`--waterline 4 --glass 0.933`, GTX 1050 Ti).
   - *The olive shapes:* the game lays the blue of the sky's air over the picture after the sea, so what the room's water had behind it there was the black of space. It takes the air from our own map now, where the view
     leaves the room over the sea, or goes steeply up through its surface; flatter, that mirrors the water. Seen offline: the strip of sky in a window goes on behind the water in the same colour.
-- 2026-12-28, **Ultra's foam** (fault from the run above). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
+- 2026-12-28, **the tint, the canopies and the splashes played in the game** (GTX 1050 Ti, 1440 × 900, High; no error of the plugin in the log). Scene `flooding` passes: 0, 22, 42, 62, 89, 107 m³ through the
+  door, dry again after, 203 m³ through the hole, level with the sea; no shader compiled. Whether it looks right is the user's to say.
+  - *The first start failed*: Pulsar could not compile the plugin as committed (e5834d2). `GlassMap` called a virtual internal method of the game, which our build opened and Pulsar's does not. It calls it through a
+    delegate now, and our build is as strict (`ClientPlugin.csproj`, [conventions](../conventions.md)).
+  - *The tint stays under water.* A window with its dark side in, seen from under the room's water: 79 (green, of 255), 161 in the run before, 75 in the dry room. With its clear side in it stays clear: 187, 190 dry.
+  - *A cockpit under water* is no longer black, near or far: its canopy is dark glass with the water over it. Ten windows show their dark side dark and their clear side clear; a transparent LCD is right.
+  - *Water that splashes up a window* has no olive shapes over the sky any more.
+  - fps with the fix, and without: over the room's water 57.9 and 59.9, from the sea outside 71.1 and 72.2 (six rounds each); before the wall of panes 87.3 and 89.0; under the room's water 69.0 and 66.8
+    (two rounds, within the spread). So 1 to 2 fps.
+  - Two faults seen, neither new, **fixed since, checked offline only**:
+    - *Daylight on the ceiling of a full, dark room*, seen from under its water. The room stood level with the sea, and where a trough of the sea lay lower than the room's own surface, the sea's was drawn. No sea in
+      any room now, whatever its water (`InRoom`, `SeaPlacePS`).
+    - *A pale green slab on the room's water*, and the same glow before a dark pane, seen from above with the dark side in. The open sea takes light from three points up to 8 m beside a shaded one; for a room's water
+      they found the sunlit window sill and drew its shape. From above, too, a room's water glows by the room's own share of the sun now.
+    - Offline: two new views of a full room (`--waterline 4`) show both before and neither after; 24 views without flooding are the same to the pixel; the ship that floods, open to the sky, differs by at most 5 of 255.
+- 2026-12-28, **Ultra's foam** (fault from an earlier run). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.

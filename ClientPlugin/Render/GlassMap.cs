@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using VRage.Render11.Common;
@@ -139,6 +140,9 @@ public static class GlassMap
         }
     }
 
+    /// <summary>Virtual and internal: Pulsar's compiler does not open those.</summary>
+    private static Action<MyRenderingPass> end;
+
     /// <summary>With the game's own pass for them, as it draws their depth for the decals on glass.</summary>
     private static void DrawOlder(MyRenderContext rc, bool dark, ref IBorrowedDepthStencilTexture map)
     {
@@ -164,7 +168,8 @@ public static class GlassMap
         }
         if (begun)
         {
-            pass.End();
+            end ??= AccessTools.MethodDelegate<Action<MyRenderingPass>>(AccessTools.Method(typeof(MyRenderingPass), "End"));
+            end(pass);
             pass.Init();
         }
     }
