@@ -289,7 +289,7 @@ public static class WaterRenderer
         // frame under water already has it.
         // M8 step 4: watertight rooms near the camera. Both passes need their shaders of it, or the plain ones draw both.
         int volumeSet = ShaderSet.Variant(true, settings.Preset) % ShaderSet.ShadowVariants + ShaderSet.VolumeSet * ShaderSet.ShadowVariants;
-        dryFrame = settings.DryRooms && DryWater.Prepare(cameraPos);
+        dryFrame = settings.DryRooms && ShaderSet.RoomVertexShader != MyVertexShaders.Id.NULL && DryWater.Prepare(cameraPos, volumeSet % ShaderSet.ShadowVariants != 0);
         // From a dry room above the waterline the sea shows through windows below it, with no surface in between.
         int dryPlanet = volumePlanet < 0 && DryWater.CameraDry && cameraStates[nearest].Height < 50 ? nearest : volumePlanet;
         if (dryFrame)
@@ -503,7 +503,7 @@ public static class WaterRenderer
     private static bool glassPending;
 
     /// <summary>
-    /// From the postfix on MyGeometryRenderer.RenderTransparent, right after the game's glass (D23): that lies over the finished water, so also over
+    /// From the prefix on MyTransparentRendering.ResolveOIT, right after all of the game's glass (D23): that lies over the finished water, so also over
     /// the water between it and the eye, and a dark window under water was a black hole. What the game summed up for the glass gets that
     /// water put before it, before the sum goes into the picture.
     /// </summary>
@@ -598,10 +598,14 @@ public static class WaterRenderer
         rc.SetBlendState(glass == null ? volumeBlend : glassBlend);
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         rc.PixelShader.Set(ShaderSet.Pixel(variant, dryFrame));
         if (dryFrame)
+        {
             DryWater.Bind(rc);
+            DryWater.SetTriangle(rc);
+        }
+        else
+            rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         HullFluid.BindView(rc, volumeCamera);
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
@@ -709,6 +713,7 @@ public static class WaterRenderer
 
         if (refraction)
         {
+            GlassMap.Collect();
             // Scene copies (PLAN 5.5 step 1): the lit opaque scene and its depth, before the sea is drawn
             // into them. Same recipe as MyTransparentRendering's decal depth copy. MSAA never gets here.
             var gbuffer = MyGBuffer.Main;
@@ -793,7 +798,10 @@ public static class WaterRenderer
         }
         rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
         rc.SetDepthStencilState(ShadeDepth());
-        rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
+        if (dryFrame)
+            DryWater.SetTriangle(rc);
+        else
+            rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         rc.PixelShader.SetSrv(SeaDepthSlot, seaDepth);
         rc.PixelShader.SetSrv(SeaSwellSlot, seaSwell);
         for (int i = 0; i < parts.Count; i++)

@@ -7,8 +7,8 @@ cbuffer Test : register(b0)
     float4 Place;               // x: metres east to the shore, y: how steep it is, z: height of the hill behind it, w: 1 = the island is there
     float4 Sun;                 // xyz: towards the sun, w: exposure
     float4 From;                // xyz: where a shadow map's rays start, w: their length (0: this is the camera's picture)
-    float4 BoxLo[24], BoxHi[24];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w > 0: with a sky
-    float4 PaneLo, PaneHi;        // a window's glass, as thin a box; PaneLo.w: how much of what is behind it it covers (2: a black wall)
+    float4 BoxLo[24], BoxHi[24];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w 1: with a sky, 2: without its air, a dark one
+    float4 PaneLo, PaneHi;        // a window's glass, as thin a box; PaneLo.w: how much of what is behind it it covers (2: a black wall); PaneHi.w: a dark room, how bright its walls are
 };
 
 struct Corner { float4 Position : SV_Position; float2 At : TEXCOORD0; };
@@ -33,6 +33,7 @@ float Ground(float2 p)
 // How far a point lies over the ground, the earth's bend put in
 float Over(float3 q) { return q.y + dot(q.xz, q.xz) * Top.w - Ground(q.xz); }
 
+static bool OnBox = false;
 float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
 {
     float best = reach, before = 0, t = 0;
@@ -58,7 +59,7 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
         float in_ = max(near.x, max(near.y, near.z)), out_ = min(far.x, min(far.y, far.z));
         if (in_ > 0.01 && in_ < out_ && in_ < best)
         {
-            best = in_;
+            best = in_; OnBox = true;
             n = -sign(d) * (near == in_);
             paint = b % 2 ? float3(0.7, 0.7, 0.68) : float3(0.05, 0.13, 0.35);
             [branch] if (b >= 4 || BoxLo[0].w > 8)      // all of a ship
@@ -87,8 +88,8 @@ Seen __pixel_shader(Corner i)
     float t = Hit(float3(0, East.w, 0), float3(dot(d, East.xyz), dot(d, Top.xyz), dot(d, North.xyz)), 9000, n, paint);
     Seen o;
     float3 sun = float3(dot(Sun.xyz, East.xyz), dot(Sun.xyz, Top.xyz), dot(Sun.xyz, North.xyz));
-    o.Color = float4(paint * (saturate(dot(n, sun)) * 3 + 0.5), 1);
-    if (t >= 9000 && BoxHi[0].w > 0) o.Color.rgb = lerp(float3(0.75, 0.85, 1), float3(0.16, 0.33, 0.75), sqrt(saturate(dot(d, Top.xyz)))) * 0.9;      // as TEST_AIR
+    o.Color = float4(paint * (OnBox && PaneHi.w > 0 ? 0.5 * PaneHi.w : saturate(dot(n, sun)) * 3 + 0.5), 1);
+    if (t >= 9000 && BoxHi[0].w > 0) o.Color.rgb = lerp(float3(0.75, 0.85, 1), float3(0.16, 0.33, 0.75), sqrt(saturate(dot(d, Top.xyz)))) * (BoxHi[0].w > 1 ? 0.002 : 0.9);      // as TEST_AIR
     o.Depth = t < 9000 ? Ahead.w / (t * dot(d, Ahead.xyz)) : 0;
     return o;
 }

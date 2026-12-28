@@ -1,6 +1,5 @@
 ﻿using ClientPlugin.Render;
 using HarmonyLib;
-using VRage.Render11.GeometryStage2.Rendering;
 using VRage.Render11.RenderContext;
 using VRageRender;
 
@@ -30,12 +29,13 @@ public static class AtmosphereRendererPatch
 }
 
 /// <summary>
-/// The game's glass is drawn, but not yet in the picture: the water before it goes over it (D23). Same context as above.
+/// All of the game's glass is drawn, by both of its renderers, but not yet in the picture: the water before it goes over it (D23). Same context
+/// as above.
 /// </summary>
-[HarmonyPatch(typeof(MyGeometryRenderer), nameof(MyGeometryRenderer.RenderTransparent))]
+[HarmonyPatch(typeof(MyTransparentRendering), nameof(MyTransparentRendering.ResolveOIT))]
 public static class GlassPatch
 {
-    public static void Postfix(MyRenderContext rc) => WaterRenderer.DrawBeforeGlass(rc);
+    public static void Prefix(MyRenderContext rc) => WaterRenderer.DrawBeforeGlass(rc);
 }
 
 /// <summary>

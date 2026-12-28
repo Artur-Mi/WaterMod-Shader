@@ -113,6 +113,7 @@ def entry_of(profile):
 def permutations():
     yield "WaterVS.hlsl", "vs_5_0", []
     yield "UnderwaterVS.hlsl", "vs_5_0", []
+    yield "RoomLightVS.hlsl", "vs_5_0", []
     yield "HullSprayVS.hlsl", "vs_5_0", []
     yield "HullSprayPS.hlsl", "ps_5_0", []
     yield "FloodVS.hlsl", "vs_5_0", []                                                   # FloodSurfaces

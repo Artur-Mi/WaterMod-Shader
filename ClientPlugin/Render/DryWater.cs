@@ -18,7 +18,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class DryWater
 {
-    private const int Slot = 11, CellSlot = 7, MaxGrids = 4;
+    private const int Slot = 11, CellSlot = 7, ShadowSlot = 16, MaxGrids = 4;
     private static readonly int Size = Marshal.SizeOf(typeof(Constants));
 
     [StructLayout(LayoutKind.Sequential)]
@@ -29,6 +29,7 @@ public static class DryWater
         public Vector4I Size0, Size1, Size2, Size3;
         public Vector4 Up0, Up1, Up2, Up3;
         public Vector4 Low0, High0, Low1, High1, Low2, High2, Low3, High3;
+        public Vector4 LitLow, LitHigh;
     }
 
     private static Constants c;
@@ -61,7 +62,8 @@ public static class DryWater
     }
 
     /// <summary>Once per frame, before the sea is drawn. False: no dry room near the camera.</summary>
-    public static bool Prepare(Vector3D camera)
+    /// <param name="shadows">whether the water is drawn with the sun's shadows: without them a room's is as bright as the sea</param>
+    public static bool Prepare(Vector3D camera, bool shadows)
     {
         Clear();
         if (failed)
@@ -72,6 +74,7 @@ public static class DryWater
             if (list.Length == 0)
                 return false;
             c = default;
+            float nearest = float.MaxValue;
             int n = Math.Min(list.Length, MaxGrids);
             for (int i = 0; i < n; i++)
             {
@@ -92,6 +95,8 @@ public static class DryWater
                 CameraDry |= volume.IsNear(local, levels);
                 EyeDry |= volume.IsDry(local, levels);
                 Flooding |= volume.Flood != null;
+                if (shadows && volume.Flood != null)
+                    TakeLight(i, volume, local, ref nearest);
                 var up = new Vector4(levels.Up * volume.Cell, Vector3.Dot(levels.Up, volume.Origin));
                 Vector3 q = (local - volume.Origin) / volume.Cell;
                 var x = new Vector4((Vector3)m.Right / volume.Cell, q.X);
@@ -120,6 +125,25 @@ public static class DryWater
             Clear();
             Log.Error(e, "Dry rooms failed; the sea shows inside them for this session");
             return false;
+        }
+    }
+
+    /// <summary>The flooded room the eye is in, or the nearest: RoomLightVS measures the sun in it.</summary>
+    private static void TakeLight(int grid, DryVolume volume, Vector3 eye, ref float nearest)
+    {
+        var rooms = volume.Flood.Rooms;
+        for (int i = 0; i < rooms.Length; i++)
+        {
+            Vector3 low = rooms[i].Low, high = rooms[i].High;
+            float apart = Vector3.DistanceSquared(eye, Vector3.Clamp(eye, low, high));
+            // In the boxes of several: the one whose cell it is
+            if (apart == 0 && volume.At(eye) >> 4 == rooms[i].Number)
+                apart = -1;
+            if (apart >= nearest)
+                continue;
+            nearest = apart;
+            c.LitLow = new Vector4((low - volume.Origin) / volume.Cell, rooms[i].Number);
+            c.LitHigh = new Vector4((high - volume.Origin) / volume.Cell, grid);
         }
     }
 
@@ -167,12 +191,32 @@ public static class DryWater
         m.Unmap();
         rc.DeviceContext.PixelShader.SetConstantBuffer(Slot, cb.Buffer);
         rc.PixelShader.SetSrv(CellSlot, cells);
+        bound = cb;
+    }
+
+    private static IConstantBuffer bound;
+
+    /// <summary>The full-screen triangle for the shaders with dry rooms, after <see cref="Bind"/>: with what it needs to measure the light in a flooded room.</summary>
+    public static void SetTriangle(MyRenderContext rc)
+    {
+        rc.VertexShader.Set(ShaderSet.RoomVertexShader);
+        rc.DeviceContext.VertexShader.SetConstantBuffer(Slot, bound.Buffer);
+        if (c.LitLow.W <= 0)
+            return;     // no flooded room, or no shadows
+        rc.VertexShader.SetSrv(CellSlot, cells);
+        rc.VertexShader.SetConstantBuffer(0, MyCommon.FrameConstants);
+        rc.VertexShader.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBuffer);
+        rc.VertexShader.SetSampler(15, MySamplerStateManager.Shadowmap);
+        rc.VertexShader.SetSrv(ShadowSlot, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
     }
 
     public static void Unbind(MyRenderContext rc)
     {
         rc.DeviceContext.PixelShader.SetConstantBuffer(Slot, null);
         rc.PixelShader.SetSrv(CellSlot, null);
+        rc.DeviceContext.VertexShader.SetConstantBuffer(Slot, null);
+        rc.VertexShader.SetSrv(CellSlot, null);
+        rc.VertexShader.SetSrv(ShadowSlot, null);
     }
 
     /// <summary>Dry metres between two points in this frame (light glare). Render thread.</summary>

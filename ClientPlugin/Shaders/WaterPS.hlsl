@@ -18,6 +18,10 @@
 // M8 step 7b: the water shaded now is a flooding room's. The game's own maps then stand for its sky: they are taken where the camera is, with the
 // room around it.
 static bool Indoors = false;
+#ifdef DRY_ROOMS
+// How much sun gets into the flooded room the eye is in, or the nearest (RoomLightVS.hlsl)
+static float RoomSun = 1;
+#endif
 
 // The light of the whole sky on water that lies level, ships and rooms around the camera left out where the map of the air is there.
 float3 SkyLight(float3 up, float farFactor)
@@ -54,7 +58,7 @@ Texture2D<float> SceneDepth : register(t21);
 // The main depth after the sea was drawn (M6 volume pass): the first thing each view ray meets, sea surface included.
 Texture2D<float> MainDepth : register(t22);
 #elif defined(DRY_ROOMS)
-// The nearest dark pane, a window or a canopy seen from inside (GlassMap.cs); 0: none. The game draws glass after the sea, so where a room's
+// The nearest dark pane, a window or a canopy seen from its dark side (GlassMap.cs); 0: none. The game draws glass after the sea, so where a room's
 // water stands before it, its tint is up to this shader.
 Texture2D<float> PaneDepth : register(t31);
 // How much light such a pane lets through, a constant of the game's in any light: measured in its pictures with the pane and without it.
@@ -794,6 +798,7 @@ float4 WaterSurfacePS(float4 position)
         float ownPath = pathBehind;         // of that, in the water this is the surface of
 #ifdef DRY_ROOMS
         float pane = 1;                     // what a window behind this water lets through
+        float3 air = 0;                     // the game lays the sky's air over the picture after the sea, so not behind this water
         // Through a room's hole one looks on into the sea: that part shines as in the window beside it (UnderwaterVolumePS)
         float3 beyond = 0;
         [branch] if (Indoors)
@@ -816,9 +821,14 @@ float4 WaterSurfacePS(float4 position)
                 else if (climb > 1e-3)
                     sea = min(sea, deepOut / climb);
                 pathBehind = s1 + sea;
+                // From under the sea's surface the sky shows only steeply up; flatter, that mirrors the water
+                float open = deepOut < 0 ? 1 : saturate((climb - 0.6) * 5);
+                [branch] if (sceneDepth >= 1e6 && AirUp.w > 0 && climb > 0 && open > 0)
+                    air = open * SeaAirMap.SampleLevel(LinearSampler, SeaAirPlace(on, AirUp.xyz), 0).rgb;
                 float3 daylight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * sunUp / M_PI + SkyLight(up, 1) * frame_.Light.ambientDiffuseFactor;
                 beyond = WaterInScatter(daylight, max(deepOut, 0), climb, sea) * OutOfWater * exp(-Absorption.rgb * s1);
             }
+            sceneRaw += air;
             float paneAt = SceneViewDepth(PaneDepth.Load(int3(reject ? pixel : (uint2)(saturate(uv0 + shift) * res), 0)));
             if (paneAt > depth && paneAt < sceneDepth)
                 pane = PaneLight;
@@ -949,9 +959,10 @@ float4 WaterSurfacePS(float4 position)
         edgeWeight = edgeV * edgeT * edgeT * (3 - 2 * edgeT);
         // What the fade reveals: the refracted scene, going to the unshifted one in the last 10 cm of depth so a
         // beach meets the dry land without a seam.
-        sceneBehind = lerp(SceneColor.Load(int3(pixel, 0)).rgb, sceneRaw, saturate(vertical / 0.1));
 #ifdef DRY_ROOMS
-        sceneBehind *= pane;
+        sceneBehind = lerp(SceneColor.Load(int3(pixel, 0)).rgb + air, sceneRaw, saturate(vertical / 0.1)) * pane;
+#else
+        sceneBehind = lerp(SceneColor.Load(int3(pixel, 0)).rgb, sceneRaw, saturate(vertical / 0.1));
 #endif
         if (debugView == DEBUG_THICKNESS)
             debugOut = float3(saturate(thickness / 2), saturate(thickness / 10), saturate(thickness / 50));
@@ -984,7 +995,12 @@ float4 WaterSurfacePS(float4 position)
         // Outside the window (and the Fresnel part inside it) the surface mirrors the water body below: the M4
         // in-scattered sea colour, lit by the sun through the surface and the sky. That is a lot of water: what shades this point of the
         // surface does not shade it, as in the volume pass, which draws the same water beside it. (A dark band beside a wall or a hull.)
-        float3 bodyLight = sunHere * saturate(dot(toSun, upAir)) / M_PI
+        float bodySun = 1;
+#ifdef DRY_ROOMS
+        if (Indoors)
+            bodySun = RoomSun;
+#endif
+        float3 bodyLight = sunHere * bodySun * saturate(dot(toSun, upAir)) / M_PI
             + SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // The reflected ray runs down into an endless water body from depth 0.
         float3 R = reflect(-V, nb);
@@ -1312,6 +1328,15 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 transmit = exp(-extinction * path);
     float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
 #ifdef DRY_ROOMS
+    [branch] if (RoomSpan.y > RoomSpan.x)
+    {
+        // The part of the way in a room's water glows by the light in that room only
+        float3 own = sunLight * (RoomSun * sunUp / M_PI) + AmbientDiffuse(1, upC, 0) * frame_.Light.ambientDiffuseFactor;
+        float in_ = clamp(RoomSpan.x - tStart, 0, path), out_ = clamp(RoomSpan.y - tStart, in_, path);
+        inScatter = WaterInScatter(bodyLight, zCam, rising, in_)
+            + exp(-extinction * in_) * WaterInScatter(own, zCam - rising * in_, rising, out_ - in_)
+            + exp(-extinction * out_) * WaterInScatter(bodyLight, zCam - rising * out_, rising, path - out_);
+    }
     if (lead > 0)
         inScatter *= OutOfWater;
 #endif
@@ -1394,8 +1419,14 @@ VolumeOut UnderwaterVolumePS(float4 position)
     return o;
 }
 
+#ifdef DRY_ROOMS
+VolumeOut __pixel_shader(float4 position : SV_Position, nointerpolation float roomSun : ROOMSUN)
+{
+    RoomSun = roomSun;
+#else
 VolumeOut __pixel_shader(float4 position : SV_Position)
 {
+#endif
     return UnderwaterVolumePS(position);
 }
 #elif defined(WATER_SPRAY)
@@ -1425,8 +1456,14 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     return float4(Fog(c, depth) * cover, cover);
 }
 #else
+#ifdef DRY_ROOMS
+float4 __pixel_shader(float4 position : SV_Position, nointerpolation float roomSun : ROOMSUN) : SV_Target0
+{
+    RoomSun = roomSun;
+#else
 float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
 {
+#endif
     return WaterSurfacePS(position);
 }
 #endif

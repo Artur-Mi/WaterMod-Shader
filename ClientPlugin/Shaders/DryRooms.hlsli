@@ -17,6 +17,7 @@ cbuffer WaterDryRooms : register(DRY_REG)
     int4 DrySize[4];            // xyz cells, w where the grid's cells start in DryCells
     float4 DryUp[4];            // the sea's up per grid: dot(xyz, cells) + w is a height (m)
     float4 DryLevel[8];         // two per grid: how high the water stands in rooms 2 to 5 and 6 to 9 (step 7b)
+    float4 LitLow, LitHigh;     // the flooded room whose light RoomLightVS.hlsl measures: its cells, w its number (0: none) and its grid
 };
 
 #define ROOM_WATER 16           // the w of SeaSwell where the water of such a room is drawn, far over any swell (FloodPS.hlsl)
@@ -69,6 +70,11 @@ bool RoomAt(float3 p)
     return false;
 }
 
+#ifdef WATER_VOLUME
+// Of the last DryAlong: where the way is in the water of rooms, from the first of it to the last
+static float2 RoomSpan = float2(1e9, -1e9);
+#endif
+
 // Metres of dry room on the way o + t d (d of length 1), t from t0 to t1. lead: those before the first water.
 float DryAlong(float3 o, float3 d, float t0, float t1, out float lead)
 {
@@ -102,6 +108,11 @@ float DryAlong(float3 o, float3 d, float t0, float t1, out float lead)
                 float border = clamp((RoomLevel(g, number) - height) / climb, a, next);     // where the way crosses the room's water
                 if (climb > 0) from = border;
                 else to = border;
+#ifdef WATER_VOLUME
+                float2 wet = climb > 0 ? float2(a, border) : float2(border, next);
+                if (wet.y > wet.x)
+                    RoomSpan = float2(min(RoomSpan.x, wet.x), max(RoomSpan.y, wet.y));
+#endif
             }
             total += to - from;
             leading = leading && from <= a && to > from;

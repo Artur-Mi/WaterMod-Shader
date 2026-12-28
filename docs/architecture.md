@@ -34,7 +34,7 @@ Render thread: MyRender11.DrawGameScene
  │        ├─ Clouds that belong to no atmosphere
  │        ├─ Billboards and particles: the mod's splashes and bubbles; glare dimmed by FlarePatch (M7)
  │        ├─ GPU particles, glass
- │        ├─ ★ postfix on MyGeometryRenderer.RenderTransparent: WaterRenderer.DrawBeforeGlass (M8, D23: the water between the eye and the glass)
+ │        ├─ ★ prefix on MyTransparentRendering.ResolveOIT: WaterRenderer.DrawBeforeGlass (M8, D23: the water between the eye and the glass, once both of the game's glass renderers have drawn)
  │        └─ transparency resolve
  ├─ MyTransparentRendering.ConsumeWork ... postfix: GpuTimer.Collect, LocalLightSplit.EndFrame
  └─ Eye adaptation → bloom → tone mapping → FXAA   (the sea is in HDR, so all of this just works)
@@ -150,6 +150,7 @@ ClientPlugin/
     SeaPlacePS.hlsl          the sea's first step: how far off it is and its swell, for each pixel that shows it
     WaterPS.hlsl             the light, from those: pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
     UnderwaterVS.hlsl        full-screen triangle, for the sea's second step and the volume pass
+    RoomLightVS.hlsl         the same triangle on frames with watertight rooms: brings along how much sun gets into the flooded room nearest the eye (M8, D24)
     SeaWavesCS.hlsl          the FFT waves: rows, then columns (cs_5_0)
     SeaWaves.hlsli           reads their map, and what light does on rough water: mirrored sky, sun and lamps
     SeaMirrorCS.hlsl         the small copy of the screen: only what stands above the water, does not face up and is near enough (cs_5_0)
@@ -185,7 +186,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. 104 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, `RoomLightVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. 104 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -227,7 +228,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
 | b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
-| b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones (464 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
+| b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones, and the room whose light is measured (496 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
+| b11, t7, and with a flooded room and shadows b0, b4, t16, s15 (vertex stage) | M8, D24: the dry-room constants and cells, the frame's constants and the sun's shadow maps, for `RoomLightVS` | `DryWater.SetTriangle`, `Unbind` | the sea's second step, volume, the water before glass |
 | b11 (vertex stage) | M8 step 7b: up to 16 rooms with water of their own (1024 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
 | t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |

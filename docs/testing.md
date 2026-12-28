@@ -48,7 +48,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   eye level (`just_under`, at least 0.8; pictures of the fault give 0.52 and 0.6). Played the same day: passes. The first six pictures are from
   over or under the water, as the sea stands at that moment. Six more from 5 cm over it look for a white line at eye level (`just_over`, at most 40 pixels;
   56 and 119 on pictures of the fault, up to 32 on others: glints and edges of clouds). Played the same day: passes.
-- `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
+- `dryroom` (M8 step 4) builds a watertight room with a window across the waterline (its clear side faces in, its dark one the sea; before 2026-12-28 the other way round, so older pictures from inside are darker) and looks at it with the debug view
   `Underwater`: nothing marked inside, the window marked only below the line, everything marked once the door is open.
   Played 2026-12-27: dry inside, see the milestone's log for the one check that had to be corrected.
 - `bowwave` also makes two of the mod's own wake sprites, at the boat and 500 m away: only the first may be left out, and only
@@ -74,7 +74,7 @@ the key: it runs any code on this machine.**
 `python3 tests/run.py` does all of it, side by side. On their own:
 
 1. `python tools/compile_shaders.py` from the repository root. It flattens includes like `ShaderSet` and compiles all
-   permutations (149) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
+   permutations (150) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
    ([architecture](architecture.md#shaders-and-permutations)); a scene in the game fails when they do not fit. What has not changed since it last compiled is not
    compiled again (`build/shaders/compiled.txt`; delete it to compile all). It finds the game's `Content/Shaders` from `<Bin64>`
    in `Directory.Build.props.user` or from Steam, or takes the folder as an argument. On Linux it uses the game's own

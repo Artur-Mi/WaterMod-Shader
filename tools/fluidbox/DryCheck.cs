@@ -107,7 +107,7 @@ namespace FluidBox
         public static Vector4[] OnGpu(Gpu gpu, DryVolume volume, DryLevels levels, MatrixD turn, Vector4[] ask)
         {
             int rays = ask.Length / 2;
-            var raw = new byte[464];
+            var raw = new byte[496];
             void Put(int at, params float[] v) => Buffer.BlockCopy(v, 0, raw, at, v.Length * 4);
             void PutInts(int at, params int[] v) => Buffer.BlockCopy(v, 0, raw, at, v.Length * 4);
             PutInts(0, 1, 0, volume.Flood != null ? 1 : 0, 0);
@@ -119,7 +119,7 @@ namespace FluidBox
             Vector3 up = levels.Up * volume.Cell;
             Put(272, up.X, up.Y, up.Z, Vector3.Dot(levels.Up, volume.Origin));
             Put(336, levels.Low.X, levels.Low.Y, levels.Low.Z, levels.Low.W, levels.High.X, levels.High.Y, levels.High.Z, levels.High.W);
-            var cb = gpu.ConstantsBytes(464);
+            var cb = gpu.ConstantsBytes(496);
             gpu.Ctx.UpdateSubresource(raw, cb);
             var cells = new uint[(volume.Data.Length + 3) / 4];
             Buffer.BlockCopy(volume.Data, 0, cells, 0, volume.Data.Length);

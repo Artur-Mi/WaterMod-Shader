@@ -131,7 +131,8 @@ for (int x = 0; x < 5; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 5; z
     bool window = x == 4 && y % 4 != 0 && z % 4 != 0, door = x == 2 && y == 1 && z == 0;
     if ((x % 4 == 0 || y % 4 == 0 || z % 4 == 0) && !window && !door) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, y, z));
 }
-grid.CubeBlocks.Add(Block("CubeBlock", "Window3x3Flat", 4, 1, 1));
+// Its clear side to the room and the dark one to the sea, as people build it. Until 2026-12-28 it stood the other way round
+grid.CubeBlocks.Add(Block("CubeBlock", "Window3x3Flat", 4, 1, 1, Base6Directions.Direction.Backward, Base6Directions.Direction.Up));
 grid.CubeBlocks.Add(Block("Door", "", 2, 1, 0));
 grid.CubeBlocks.Add(Block("InteriorLight", "SmallLight", 1, 3, 2, Base6Directions.Direction.Down, Base6Directions.Direction.Forward));
 grid.CubeBlocks.Add(Block("BatteryBlock", "LargeBlockBatteryBlock", 1, 1, 3)); ((MyObjectBuilder_BatteryBlock)grid.CubeBlocks.Last()).CurrentStoredPower = 1;

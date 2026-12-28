@@ -20,11 +20,13 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "HullRoom.hlsli", "BurstVS.hlsl", "BurstPS.hlsl", "FloodVS.hlsl", "FloodPS.hlsl", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "WaterPS.hlsl", "RoomLightVS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "HullRoom.hlsli", "BurstVS.hlsl", "BurstPS.hlsl", "FloodVS.hlsl", "FloodPS.hlsl", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle, for the sea's second step and the underwater volume pass (M6).</summary>
     public static MyVertexShaders.Id VolumeVertexShader = MyVertexShaders.Id.NULL;
+    /// <summary>The same triangle for the shaders with dry rooms: it brings the light in a flooded room along (RoomLightVS.hlsl).</summary>
+    public static MyVertexShaders.Id RoomVertexShader = MyVertexShaders.Id.NULL;
     /// <summary>
     /// Pixel shader per permutation: shadow variant + <see cref="ShadowVariants"/> × set, where set 0 is the opaque sea,
     /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6). The second half are the same with DRY_ROOMS
@@ -254,6 +256,16 @@ public static class ShaderSet
             VolumeVertexShader = MyVertexShaders.Create(volume);
             if (VertexShader == MyVertexShaders.Id.NULL || VolumeVertexShader == MyVertexShaders.Id.NULL)
                 throw new InvalidOperationException("no vertex shader came back");
+            try
+            {
+                string rooms = FlatFile("RoomLightVS.hlsl");
+                ShippedShaders.Offer(sourceDir, rooms, MyShaderProfile.vs_5_0, null);
+                RoomVertexShader = MyVertexShaders.Create(rooms);
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "No shader for the light in rooms; the sea shows inside them for this session");
+            }
             Volatile.Write(ref common, 2);
         }
         catch (Exception e)
