@@ -99,9 +99,10 @@ public static class WaterRenderer
     private const int MainDepthSlot = 22;
     private const int SeaDepthSlot = 4;         // the sea's first step, for its second: only while that draws
     private const int SeaSwellSlot = 22;
+    private const int SeaSideSlot = 18;         // the first of them again, for the volume pass: which side of the sea is seen
     private static IBorrowedRtvTexture sceneColorCopy;
     private static IBorrowedDepthStencilTexture sceneDepthCopy;
-    private static IBorrowedRtvTexture seaDepth, seaSwell;
+    private static IBorrowedRtvTexture seaDepth, seaSwell, seaSide;
     private static readonly SharpDX.Direct3D11.RenderTargetView[] placeTargets = new SharpDX.Direct3D11.RenderTargetView[2];
     private static IDepthStencilState shadeDepth;
     private static readonly SeaParts parts = new SeaParts();
@@ -338,6 +339,11 @@ public static class WaterRenderer
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
                 DrawSea(rc, cameraPos, ref viewProj);
+                if (volumePending && i == volumePlanet)
+                {
+                    seaSide = seaDepth;     // the volume pass still asks it
+                    seaDepth = null;
+                }
             }
             if (!begun)
                 HullFluid.Skip();
@@ -544,6 +550,7 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
         rc.PixelShader.SetSrv(MainDepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
+        rc.PixelShader.SetSrv(SeaSideSlot, seaSide);        // null, so 0 everywhere, when none of the sea was in view
 
         WriteGlobals(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState);
         // M7: map b10 again; what the surface pass put in a buffer of this size is not reliable any more (PLAN 16.2 (7)).
@@ -563,6 +570,7 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
         rc.PixelShader.SetSrv(MainDepthSlot, null);
+        rc.PixelShader.SetSrv(SeaSideSlot, null);
         HullFluid.UnbindView(rc);
         if (dryFrame)
             DryWater.Unbind(rc);
@@ -575,6 +583,8 @@ public static class WaterRenderer
         sceneColorCopy = null;
         sceneDepthCopy?.Release();
         sceneDepthCopy = null;
+        seaSide?.Release();
+        seaSide = null;
     }
 
     /// <summary>
@@ -691,11 +701,10 @@ public static class WaterRenderer
     {
         var gbuffer = MyGBuffer.Main;
         var size = gbuffer.LBuffer.Size;
-        if (seaDepth == null)
-        {
+        if (seaDepth == null)       // or the volume pass keeps the last one
             seaDepth = MyManagers.RwTexturesPool.BorrowRtv("WaterSeaDepth", size.X, size.Y, SharpDX.DXGI.Format.R32_Float);
+        if (seaSwell == null)
             seaSwell = MyManagers.RwTexturesPool.BorrowRtv("WaterSeaSwell", size.X, size.Y, SharpDX.DXGI.Format.R16G16B16A16_Float);
-        }
         if (shadeDepth == null)
         {
             // Passes where something was drawn: the triangle lies at depth 0, where the sky is

@@ -100,6 +100,8 @@ says how far their pictures are apart. `--of "label|folder|MACRO+MACRO,label|...
 folder of an older copy without `SeaPlacePS.hlsl` is drawn in one step. `--view N`, `--shadows 0..3` (2, as the preset High), `--frames N`, `--pictures 0`,
 `--tag NAME`; into `out/surface-NAME-VIEW.png`. The mirror and lamps are not in it. A new version compiles for some 20 s. **Time it with the game closed**, and measure each change: the
 compiler is touchy, and code that never runs can cost 10 %. Plain sea: `NO_DEBUG+NO_SHIP+NO_LAMPS`.
+`--waterline 1` has the eye at and just under the surface instead, with the pass that draws the water around it; `--waterline 2` looks out of the window of a dry room. `--place 0..5`
+puts the views on another face of the planet's cube, and the macro `side=1` or `side=-1` tells the shaders the eye is over or under the water instead of letting them find out.
 
 M8 step 2, the game's way of drawing: `--draw game` draws from a height patch, a 0.25 m foam map and spray quads
 (`GameLook.cs`), `--draw both` the same moments both ways, the reference first. `--spraydiv` draws the spray at a part of the

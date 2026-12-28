@@ -167,6 +167,21 @@ SWITCH = """
 Configure("Enabled=" + ($on$ ? "true" : "false")); for (int i = 0; i < 90; i++) yield return null;
 """
 
+# The eye this deep under the sea as it is now, looking along it: the waves pass, so the depth is asked for again after each move
+JUST_UNDER = """
+double y = 0; Func<double> height = () => (double)Get(((Array)Static("Render.WaterRenderer", "cameraStates")).GetValue(0), "Height");
+for (int i = 0; i < 5; i++)
+{
+    Look($place$, new Vector3D(0, y, 0), new Vector3D(30, y, 0)); for (int k = 0; k < 3; k++) yield return null;
+    if (i < 4) y -= height() + $depth$;
+}
+Console.Write(N(height()));
+"""
+
+HEIGHT = """
+Console.Write(N((double)Get(((Array)Static("Render.WaterRenderer", "cameraStates")).GetValue(0), "Height")));
+"""
+
 LOOK = """
 Console.Write(string.Join("|", "failed=" + Static("Render.WaterRenderer", "Failed"), "ready=" + Static("Render.WaterRenderer", "ShadersReady"), "patches=" + Static("Render.WaterRenderer", "LastPatchCount"),
   "ms=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "handled=" + ((Array)Static("Render.WaterRenderer", "handled")).Length, "enabled=" + Get(Settings, "Enabled"),
@@ -433,6 +448,36 @@ def _strip(picture):
         far, near = sorted(column[horizon + 2:horizon + 22])[4], sorted(column[horizon + 50:horizon + 110])[30]
         found.append(far / max(near, 1))
     return round(sorted(found)[9], 2)
+
+
+def _eye_level(picture):
+    """The darkest row at eye level against the water under it, seen from under water: the median of three parts, without the mod's depth
+    in the middle. 0.3 to 0.6 with the dark strip of 2026-12-28, 0.9 and more without."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("L")
+    width, height = image.size
+    found = []
+    for left, right in ((0.02, 0.3), (0.3, 0.44), (0.56, 0.98)):
+        rows = list(image.crop((int(width * left), 0, int(width * right), height)).resize((1, height), Image.BOX).getdata())
+        found.append(min(rows[int(height * 0.465):int(height * 0.503)]) / max(sum(rows[int(height * 0.54):int(height * 0.56)]) / len(rows[int(height * 0.54):int(height * 0.56)]), 1))
+    return round(sorted(found)[1], 2)
+
+
+def _just_under(mcp, scene, folder):
+    """(faults, numbers): no dark strip while the eye is a few centimetres under the surface, by the camera's own measure before and after."""
+    seen = []
+    for i in range(8):
+        before = float(mcp.run(JUST_UNDER, timeout=30, place=scene.place, depth=0.04 + 0.03 * (i % 4)))
+        picture = mcp.picture()
+        after = float(mcp.run(HEIGHT, timeout=20))
+        (folder / f"under{i}.jpg").write_bytes(picture)
+        if -0.5 < before < 0 and -0.5 < after < 0:
+            seen.append([round(before, 2), round(after, 2), _eye_level(picture)])
+    faults = [] if len(seen) > 2 else [f"the eye was under the surface in only {len(seen)} of 8 pictures: this proves nothing"]
+    if seen and min(x[2] for x in seen) < 0.8:
+        faults.append(f"a dark strip at eye level under the surface ({min(x[2] for x in seen)} of the water below it)")
+    return faults, {"just_under": seen}
 
 
 def _waterline(mcp, folder):
@@ -716,9 +761,9 @@ def run(mcp, scene, log):
             faults += wrong
             now.update(numbers)
         if scene.no_black:
-            wrong, numbers = _waterline(mcp, folder)
-            faults += wrong
-            now.update(numbers)
+            for wrong, numbers in (_waterline(mcp, folder), _just_under(mcp, scene, folder)):
+                faults += wrong
+                now.update(numbers)
         if scene.bow_wave:
             wrong, numbers = _bow_wave(mcp, scene, folder)
             faults += wrong

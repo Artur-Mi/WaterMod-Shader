@@ -25,12 +25,9 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 ## Open TODOs
 
 - **The sea's new surface:** played four times on 2026-12-27. Through a window the strip of sea above the waterline is still darker than
-  the water below it (0.69 of it); in the open air it is not ([sea-surface.md](milestones/sea-surface.md#still-open)).
-- **The eye just under the surface** (less than about 20 cm, seen in the game on 2026-12-28): two faults while a wave passes, both also in the code before the
-  sea was drawn in two steps.
-  - *A dark strip at eye level,* about 20 of 900 pixels high. Likely cause, read from the code and not yet tried: the volume pass takes light away over the whole way
-    to the next wave, but `WaterInScatter` gives light only until the ray would leave a flat sea, half a metre on.
-  - *A straight edge above it,* the sky plain over it. Likely the near plane (5 cm), which cuts off the nearest piece of the surface.
+  the water below it (0.69 of it; perhaps gone with the next entry); in the open air it is not ([sea-surface.md](milestones/sea-surface.md#still-open)).
+- **The eye just under the surface:** the dark strip at eye level and the straight edge above it (seen in the game on 2026-12-28) are fixed offline the same day and
+  **not yet played** ([sea-surface.md](milestones/sea-surface.md#the-eye-at-the-surface-2026-12-28)). The scene `waterline` now looks from there too.
 - **Clouds are not mirrored:** the game keeps them out of its sky maps.
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full

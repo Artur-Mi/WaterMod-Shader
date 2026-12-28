@@ -166,7 +166,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   file once) and compiles through `MyVertexShaders.Create` / `MyPixelShaders.Create`, which cache the bytecode and
   recompile after device resets.
 - **The sea is drawn in two steps** (`WaterRenderer.DrawSea`). The mesh with `SeaPlacePS` writes the main depth and two maps (depth; the swell's
-  slope and height). Then a triangle over the screen lights each of those pixels once with `WaterPS`, in up to 25 rectangles
+  slope and height). The sign of the depth says which side of the sea is seen; the volume pass reads it too, so that both agree at the waterline. Then a triangle over the screen lights each of those pixels once with `WaterPS`, in up to 25 rectangles
   (`SeaParts`): each with the shader that has only the code it needs, by the macros `NO_SHIP`, `NO_LAMPS` and `NO_DEBUG`. The rectangles lie on
   even pixels, and the pictures of all those shaders are the same to the bit where the code they lack has nothing to do. **Whatever adds something to a
   part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
@@ -208,7 +208,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t20 | scene colour copy (LBuffer before the sea) | `Begin` and `DrawVolume`, with refraction or under water | surface, volume |
 | t21 | scene depth copy (before the sea) | same | surface, volume |
 | t22 | the main depth, with the sea in it | `DrawVolume` | volume |
-| t4, t22 (pixel stage) | the sea's first step: how far ahead it is (R32F, 0: no sea), the swell's slope and height (RGBA16F); only while the second step draws | `DrawSea` | surface |
+| t4, t22 (pixel stage) | the sea's first step: how far ahead it is (R32F, 0: no sea, less than 0: seen from below), the swell's slope and height (RGBA16F); only while the second step draws | `DrawSea` | surface |
+| t18 (pixel stage) | the first of those two maps again, of the sea the camera is at: which side of it is seen, and where | `DrawVolume` | volume |
 | t14 (pixel stage) | the noise of the light on the seabed, 128³ (R16_SNORM), repeating; with `Caustics` | `BindLighting`, `UnbindCommon` | surface, volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |

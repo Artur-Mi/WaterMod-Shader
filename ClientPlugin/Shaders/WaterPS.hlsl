@@ -397,8 +397,10 @@ static const float OutOfWater = 1 / (WATER_IOR * WATER_IOR);
 // The sea leaves out the code of what a part of the screen has none of (SeaParts in Render/ShaderSet.cs): the card runs a shader the slower
 // the more it could do, also what it skips. NO_SHIP: a ship's waves and foam. NO_LAMPS: WaterLights.hlsli. NO_DEBUG: the debug views.
 
-// The first step of the sea (SeaPlacePS.hlsl): how far ahead it is, 0: not here; the swell there
-#ifndef WATER_VOLUME
+// The first step of the sea (SeaPlacePS.hlsl): how far ahead it is, 0: not here, less than 0: seen from below; the swell there
+#ifdef WATER_VOLUME
+Texture2D<float> SeaDepth : register(t18);
+#else
 Texture2D<float> SeaDepth : register(t4);
 Texture2D<float4> SeaSwell : register(t22);
 
@@ -407,7 +409,7 @@ float3 ToNext(float3 change, bool same) { return same ? change : 0; }
 
 float4 WaterSurfacePS(float4 position)
 {
-    float depth = SeaDepth.Load(int3(position.xy, 0));      // linear view depth, as compute_depth()
+    float placed = SeaDepth.Load(int3(position.xy, 0)), depth = abs(placed);      // linear view depth, as compute_depth()
     float4 swell = SeaSwell.Load(int3(position.xy, 0));
     if (depth <= 0)
         discard;
@@ -424,21 +426,21 @@ float4 WaterSurfacePS(float4 position)
     uint2 pixel = (uint2)position.xy;
     float2 pixelF = position.xy;
     float3 localDebug = 0;
-    // Seen from above or below, per pixel (M6): whether this pixel's near-plane point is under the water. With the
-    // camera at the waterline the screen splits cleanly; a passing crest wets only part of it. The CPU says when
-    // the whole frame is on one side, which skips the test.
-    bool above = UnderwaterParams.x > 0.5;
-    [branch] if (abs(UnderwaterParams.x) < 0.5)
-        above = DepthBelowSurfaceNearCamera(ray * CameraFrac.w) <= 0;
-#ifdef DRY_ROOMS
-    // Seen out of a dry room, the side is decided where the view leaves it, at the window: there the waterline shows.
-    [branch] if (DryHead.y > 0)
+    // Seen from above or below, per pixel (M6): with the camera at the waterline the screen splits cleanly; a passing crest wets only
+    // part of it. The drawn sea says which side of it is seen. (Asking the exact waves at the near plane shaded a strip of its underside
+    // as if seen from the air, with a straight edge: the drawn sea is a few centimetres off them.)
+    // The CPU says when the whole frame is on one side.
+    bool above = abs(UnderwaterParams.x) < 0.5 ? placed > 0 : UnderwaterParams.x > 0;
+    [branch] if (abs(UnderwaterParams.x) < 0.5 && dist > 10)
     {
-        float leave;
-        DryAlong(0, -V, 0, dist, leave);
-        [branch] if (leave > 0)
-            above = DepthBelowSurfaceNearCamera(-V * leave) <= 0;
+        float under = DepthBelowSurfaceNearCamera(ray * CameraFrac.w);
+        if (WavesTellSide(dist, under))
+            above = under <= 0;
     }
+#ifdef DRY_ROOMS
+    // Seen out of a dry room, the waterline is on the window: both sides can show, wherever the camera is.
+    if (DryHead.y > 0)
+        above = placed > 0;
 #endif
 #ifndef NO_DEBUG
     [branch] if (debugView == DEBUG_HULL_WATER)
@@ -834,10 +836,11 @@ float4 WaterSurfacePS(float4 position)
         if (tir)
             T = normalize(-V + cosI * nb + upAir * 0.02);
         float3 toSun = -frame_.Light.directionalLightVec;
-        float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
+        float3 sunHere = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor, sunLight = sunHere * shadow;
         // Outside the window (and the Fresnel part inside it) the surface mirrors the water body below: the M4
-        // in-scattered sea colour, lit by the sun through the surface and the sky.
-        float3 bodyLight = sunLight * saturate(dot(toSun, upAir)) / M_PI
+        // in-scattered sea colour, lit by the sun through the surface and the sky. That is a lot of water: what shades this point of the
+        // surface does not shade it, as in the volume pass, which draws the same water beside it. (A dark band beside a wall or a hull.)
+        float3 bodyLight = sunHere * saturate(dot(toSun, upAir)) / M_PI
             + SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // The reflected ray runs down into an endless water body from depth 0.
         float3 R = reflect(-V, nb);
@@ -1048,6 +1051,42 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // black line there, and it is no more (2026-12-27).
     float meniscus = (1 - saturate(abs(s) / max(fwidth(s) * 1.2, 1e-6))) * UnderwaterParams.y;
 #endif
+    float hw = MainDepth.Load(int3(pixel, 0));
+    bool sky = hw <= 0;
+    float viewDepth = SceneViewDepth(hw);
+    float sceneDepth = SceneViewDepth(SceneDepth.Load(int3(pixel, 0)));
+    // The sea surface was drawn in front of the scene copy's depth there.
+    bool surface = !sky && sceneDepth - viewDepth > 0.01 + viewDepth * 1e-3;
+    float3 q = ray * min(viewDepth, 1e5);
+    float rayLen = length(ray);
+    float3 upC = -normalize(PlanetCenterRadius.xyz);
+    float rising = dot(ray, upC) / rayLen;
+
+    // The drawn sea is a few centimetres off the exact waves of the test above, and has the last word: where it is in view, the side it
+    // shows says whether the view goes through water.
+    float seen = SeaDepth.Load(int3(pixel, 0));
+#ifdef DRY_ROOMS
+    if (allDry)
+        seen = 0;
+#endif
+#ifdef DRY_ROOMS
+    bool told = DryHead.y <= 0 && WavesTellSide(abs(seen) * rayLen, s);
+#else
+    bool told = WavesTellSide(abs(seen) * rayLen, s);
+#endif
+    if (seen != 0 && !told)
+        s = seen < 0 ? max(s, 1e-4) : min(s, 0);
+    else [branch] if (seen == 0 && s <= 0 && s > -0.3 && !surface && rising < -0.01)
+    {
+        // A view that goes down without meeting the sea started under it.
+        bool deep = sky || DepthBelowSurfaceNearCamera(q) - dot(q, q) * 0.5 / PlanetCenterRadius.w > 0.1;
+#ifdef DRY_ROOMS
+        deep = deep && !DryAt(q - dir * 0.02);
+#endif
+        if (deep)
+            s = 1e-4;
+    }
+
     if (s <= 0)
     {
         o.Transmit = 1 - meniscus;
@@ -1059,14 +1098,6 @@ VolumeOut UnderwaterVolumePS(float4 position)
         return o;
     }
 
-    float hw = MainDepth.Load(int3(pixel, 0));
-    bool sky = hw <= 0;
-    float viewDepth = SceneViewDepth(hw);
-    float sceneDepth = SceneViewDepth(SceneDepth.Load(int3(pixel, 0)));
-    // The sea surface was drawn in front of the scene copy's depth there.
-    bool surface = !sky && sceneDepth - viewDepth > 0.01 + viewDepth * 1e-3;
-    float3 q = ray * min(viewDepth, 1e5);
-    float rayLen = length(ray);
     float path = max(sky ? SKY_THICKNESS : (viewDepth - CameraFrac.w) * rayLen, 0);
 #ifdef DRY_ROOMS
     path = allDry ? 0 : max(path - dryPath, 0);
@@ -1075,15 +1106,15 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // A ray that rises leaves the water, also where no surface was drawn: the drawn one is a mesh, and at the waterline a pixel
     // can fall between it and the exact waves of the test above. Without this the sky there lost all its light and got none
     // from the water: black dashes along the waterline, in a window and when the head goes under.
-    float rising = dot(ray, -normalize(PlanetCenterRadius.xyz)) / rayLen;
     if (!surface && rising > 1e-3)
         path = min(path, s / rising);
 
-    float3 upC = -normalize(PlanetCenterRadius.xyz);
     float3 toSun = -frame_.Light.directionalLightVec;
     float sunUp = saturate(dot(toSun, upC));
-    // Depth below the surface at the camera and at the point (flat over the distances that stay visible).
-    float zCam = s;
+    // Depth below the surface at the camera and at the point (flat over the distances that stay visible). Where the view ends at the sea
+    // from below, that is where it leaves the water: with the eye just under a trough the next wave stands higher, and light must come in
+    // along the whole way that takes it. Without this: a dark strip at eye level.
+    float zCam = surface ? max(s, rising * path) : s;
     float zPoint = max(zCam - dot(upC, q), 0);
 #ifdef DRY_ROOMS
     zPoint = max(sNear + dot(upC, dir * tNear - q), 0);

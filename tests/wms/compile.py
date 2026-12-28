@@ -6,7 +6,7 @@ from . import game, world
 from .semcp import HELPERS, USINGS
 
 REPO = HELPERS.resolve().parents[2]
-EXAMPLES = {"name": '"x"', "place": '"sea"', "settings": '""', "ticks": "1", "on": "true", "fps": "60", "pointed": "true", "pairs": '""', "order": '""', "file": '""', "sea": "1.0", "speed": "8.0"}      # the others are points
+EXAMPLES = {"name": '"x"', "place": '"sea"', "settings": '""', "ticks": "1", "on": "true", "fps": "60", "pointed": "true", "pairs": '""', "order": '""', "file": '""', "sea": "1.0", "speed": "8.0", "depth": "0.1"}      # the others are points
 
 
 def check(bin64):

@@ -317,10 +317,26 @@ GTX 1050 Ti, 1440 × 900, preset High; fps by level of the mirror, before and no
   the 20 m pictures made 4 times brighter.
 - **What lamps cost,** 45 m ahead of the boat, in their light: `LocalLights` Off 69.9 fps, Surface 64.7, Full (preset High) 55.9.
 - **Under water,** 6 m down: 96.2 fps, with the plugin off 130.5. The surface from below looks as before.
-- **A dark strip with the eye just under the surface,** less than about 20 cm (`waterline` only looks from above it): see
-  [known issues](../known-issues.md#open-todos).
+- **A dark strip with the eye just under the surface,** less than about 20 cm, and a straight edge above it: see the next part.
 
 **Not played:** several seas in one view.
+
+#### The eye at the surface (2026-12-28)
+
+Built and measured offline, **not played**. `python3 tools/fluid.py surface --waterline 1` shows both faults with the shaders before, in eight views; `--waterline 2` looks
+out of the window of a dry room.
+
+- **The dark strip.** The volume pass took light away over the whole way to the next wave, but gave the water's own light only until the ray would have left a flat sea,
+  half a metre on. Both now go to the surface that is drawn. The darkest row at eye level against the water below it: 0.55 → 0.98 with the eye 3 cm under, 0.67 → 0.93 at the worst
+  other view.
+- **The straight edge** was not the near plane, as first thought. The drawn sea is made of flat pieces of 0.5 to 1 m and lies a few centimetres off the exact waves, which were
+  asked whether the eye is over or under it. Where the two disagreed, the sea's underside was lit as if seen from the air. Now the drawn triangle itself says which side
+  it shows (`SeaPlacePS`, the sign of the depth), and both passes go by that.
+- **Far off the exact waves still decide,** over 10 m away and when the answer is clear (`WavesTellSide`): triangles there get so thin that one turned the wrong side to the eye, a dash
+  of ten pixels on the horizon in one of 18 views. On all six faces of the planet's cube at most 25 pixels of a picture now differ, by up to 7 of 255, from being told the side.
+- **The band at the top of a window under water** had a second cause: what the surface mirrors from below is a lot of water, but it was dimmed by the shade at the point of the surface,
+  here that of the room. It now gets the light of the water beside it. **So the underside of the sea is brighter in the shade of any ship,** not only at windows.
+- **Cost:** the eight views at the waterline together 38.8 → 29.7 ms, those at the window 22.6 → 21.6. The seven ordinary views are the same to the pixel and cost the same.
 
 ## Still open
 

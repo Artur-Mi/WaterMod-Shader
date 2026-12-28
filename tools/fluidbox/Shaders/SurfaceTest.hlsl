@@ -7,7 +7,7 @@ cbuffer Test : register(b0)
     float4 Place;               // x: metres east to the shore, y: how steep it is, z: height of the hill behind it, w: 1 = the island is there
     float4 Sun;                 // xyz: towards the sun, w: exposure
     float4 From;                // xyz: where a shadow map's rays start, w: their length (0: this is the camera's picture)
-    float4 BoxLo[8], BoxHi[8];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many
+    float4 BoxLo[8], BoxHi[8];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w > 0: with a sky
 };
 
 struct Corner { float4 Position : SV_Position; float2 At : TEXCOORD0; };
@@ -74,6 +74,7 @@ Seen __pixel_shader(Corner i)
     Seen o;
     float3 sun = float3(dot(Sun.xyz, East.xyz), dot(Sun.xyz, Top.xyz), dot(Sun.xyz, North.xyz));
     o.Color = float4(paint * (saturate(dot(n, sun)) * 3 + 0.5), 1);
+    if (t >= 9000 && BoxHi[0].w > 0) o.Color.rgb = lerp(float3(0.75, 0.85, 1), float3(0.16, 0.33, 0.75), sqrt(saturate(dot(d, Top.xyz)))) * 0.9;      // as TEST_AIR
     o.Depth = t < 9000 ? Ahead.w / (t * dot(d, Ahead.xyz)) : 0;
     return o;
 }
