@@ -2,7 +2,7 @@
 
 Status (2026-12-28): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
 the sea) played in game by the scene `bowwave`, dearer than its budget. The user has not confirmed any of them in game yet. Step 7b (flooding): the levels were
-played in game by the scene `flooding`; the simulated burst is built and checked offline, not played.
+played in game by the scene `flooding`; the simulated burst played in game the same day, with faults that are fixed offline since.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -27,7 +27,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 
 **Step 7b, flooding:** rooms with a hole fill as a level, through the hole's real size, and drain when tight again (`Flood`,
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
-climbs what stands in its way (`Burst`, `BurstSurface`). Checked offline (`fluid.py surface --waterline 5`), **not played in the game yet**.
+climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, the window, dark foam and lost fps, are fixed offline (`fluid.py surface --waterline 5 --roof 1`), **not played since**.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -706,5 +706,22 @@ from inside and through the window from outside; two rooms with a door between; 
     reached 0.65 m into the room, through a sound wall.
   - Without a burst nothing changes: 39 views (sea, eye at the surface, dry room, beach, flooded room), no pixel differs.
   - Not in the offline pictures: the drops in the air. Not tried: how it looks in a ship's own light, and a room with a ceiling.
+- 2026-12-28, **the burst played in the game** (GTX 1050 Ti, 1440 x 900, native Linux; no error of the plugin in the log).
+  - `flooding`: through the door 0, 25, 46, 66, 93 m³, the simulation shown in 4 of 5 readings; shut again 93 to 0; through the hole up to the sea in some 20 readings, then with its swell (243 to 266 m³).
+    58.1 fps at the window when full. No jump at the end. **It failed on its own rule**: it asked for 98 % of what the room holds, and this room reaches up over the sea. Now it compares the two heights.
+  - A ship of 50 m with a hole of 5 x 2.5 m, High: 76.4 fps with a dry hold; while it bursts 50.7, 40.3, 39.7, 37.3, 35.7, 35.1, 35.7 fps, every 5 s up to 36 s (262 to 1 619 m³); the same view with the
+    level only 54. Water shoots in, foams, climbs and settles into the level (film for the user). My 46 fps worked out before were too many: a step grew from 4.4 to 9.2 ms as the room filled.
+  - Ultra's foam, from astern: at least as much as High's. High 44 to 47 fps there, Ultra 34 to 37.
+  - Faults: the sea in the room's window drawn as the room's own water, bright, with dark arcs; foam darker than the water in a dark room; the fps above.
+- 2026-12-28, **those faults fixed**. Built, checked offline, **not played yet**. Offline scene with a deck over the hold and a window beside the hole (`--roof 1`): it showed all three.
+  - *The window.* Particles of the sea outside reached into the window's plate, and the smoothing carried them on through it. Now they stay out of plates; in a plate there is water only where some
+    lies on it in the room. The sea in the window is as without a burst.
+  - *Dark foam.* The foam was right, the water too bright: it took sunlight sideways out of the lit sea, through the plates. Not in a room any more. What is seen through the hole beyond the room
+    shines as in the window beside it (`WaterInScatter`); as water seen from above it was nearly black.
+  - *The fps.* The water crowded together at the bottom: after 36 s 2 253 m³ of particles took up 1 018 m³, `Flood` said 1 665. Such cells never count as deep, so nearly all particles went into
+    the surface. Now cells over 1.15 times full push apart (`RoomSpread`), in rooms only, by the mean with their neighbours; the prototype's rule by single cells made the sea swell. After 36 s
+    1 700 to 1 900 m³ take up some 1 450. The surface's sums are packed in two numbers for each cell instead of four, and walls count as water when a particle asks whether it is deep.
+    A step after 32 to 36 s: 9.0 ms before, 5.5 now, of it the surface 5.3 and 1.8. Worked out from the run above: about 40 fps at the end instead of 35.
+  - In 24 views without flooding no pixel differs. A flooded room's water changes a little where it lies in the shade.
 - 2026-12-28, **Ultra's foam** (fault from the run above). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.

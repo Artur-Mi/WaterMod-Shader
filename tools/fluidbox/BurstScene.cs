@@ -36,10 +36,13 @@ namespace FluidBox
         public ShaderResourceView Shut;
         public bool Fine;
         BurstRoom room;
+        /// <summary>A deck over the front of the hold, so that it is dark, and a window beside the hole: a wall that is not drawn.</summary>
+        readonly bool roof;
 
         /// <summary>17 x 4 x 7 blocks, open above, a bulkhead with a doorway, crates; two blocks of the starboard side are gone.</summary>
-        static bool Steel(Vector3I p, bool holed)
+        bool Steel(Vector3I p, bool holed)
         {
+            if (roof && p.Y == 4 && p.X >= 0 && p.X <= 9 && p.Z >= 0 && p.Z <= 6) return true;
             if (p.X < 0 || p.X > 16 || p.Y < 0 || p.Y > 3 || p.Z < 0 || p.Z > 6) return false;
             if (holed && p.Y == 1 && p.Z == 6 && (p.X == 3 || p.X == 4)) return false;
             return p.Y == 0 || p.X == 0 || p.X == 16 || p.Z == 0 || p.Z == 6 || p.X == 9 && p.Y < 3 && p.Z != 3 || Crates.Contains(p);
@@ -55,15 +58,18 @@ namespace FluidBox
         public BurstScene(Gpu gpu, Dictionary<string, string> o, float[] times)
         {
             Fine = Program.F(o, "fine", 0) > 0;
+            roof = Program.F(o, "roof", 0) > 0;
             Solid(0, 16, 0, 0, 0, 6);
             Solid(0, 0, 1, 3, 0, 6); Solid(16, 16, 1, 3, 0, 6);
             Solid(1, 15, 1, 3, 0, 0);
-            Solid(1, 2, 1, 3, 6, 6); Solid(5, 15, 1, 3, 6, 6); Solid(3, 4, 2, 3, 6, 6);
+            Solid(1, 2, 1, 3, 6, 6); Solid(3, 4, 2, 3, 6, 6);
+            if (!roof) Solid(5, 15, 1, 3, 6, 6);
+            else { Solid(5, 6, 3, 3, 6, 6); Solid(7, 15, 1, 3, 6, 6); Solid(0, 9, 4, 4, 0, 6); }
             Solid(9, 9, 1, 2, 1, 2); Solid(9, 9, 1, 2, 4, 5);
             foreach (var c in Crates) Solid(c.X, c.X, c.Y, c.Y, c.Z, c.Z);
 
             Vector3 up = Vector3.Up;
-            DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, new Vector3I(16, 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
+            DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, new Vector3I(16, roof ? 4 : 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
             var dry = DryVolume.Build(Read(false), up, Sea);
             Volume = DryVolume.Build(Read(true), up, Sea, true, dry);
             var flood = Volume.Flood;
@@ -102,7 +108,7 @@ namespace FluidBox
             var fluid = new Fluid(gpu, s, new Particle[pool], hull);
             gpu.FieldMode = false;
             var ctx = gpu.Ctx;
-            var sum = gpu.Structured<int>(32 * fluid.NumCells);
+            var sum = gpu.Structured<int>(16 * fluid.NumCells);
             var foamSum = gpu.Structured<int>(2 * HullBox.FoamN * HullBox.FoamN);
             var surfaces = Enumerable.Range(0, 4).Select(i => Surface(gpu, s)).ToArray();
             var foams = Enumerable.Range(0, 2).Select(i => Foam(gpu)).ToArray();
@@ -169,7 +175,10 @@ namespace FluidBox
             }
 
             StageTimer stepping = new StageTimer(gpu), drawing = new StageTimer(gpu);
-            int steps = (int)Math.Round(times.Max() * 30);
+            // --until S: runs on that long, to see what it costs with the ship nearly full
+            float until = Program.F(o, "until", 0);
+            int steps = (int)Math.Round(Math.Max(times.Max(), until) * 30);
+            var last = new Dictionary<string, double>();
             for (int n = 1; n <= steps; n++)
             {
                 box.PlaceFoam(s.Dt);
@@ -191,6 +200,28 @@ namespace FluidBox
                 drawing.Mark("foam");
                 drawing.End();
                 flood.Run(s.Dt, Sea);
+                if (until > 0 && n % 120 == 0)
+                {
+                    string Since(StageTimer t) => string.Join(", ", t.Order.Select(x => { last.TryGetValue(x, out double was); last[x] = t.TotalMs[x]; return $"{x} {(last[x] - was) / 120:0.00}"; }));
+                    int there = Count(fluid.ReadParticles(), box, s, out _, out float fast), wet = 0;
+                    var flags = fluid.Flag.Read<int>();
+                    double high = 0; int columns = 0;
+                    for (int z = 0; z < s.Nz; z++) for (int x = 0; x < s.Nx; x++)
+                    {
+                        int run = 0; bool inside = false;
+                        for (int y = 0; y < s.Ny; y++)
+                        {
+                            var at = (Vector3)(box.Corner + box.X * ((x + 0.5) * s.Dx) + box.Y * ((y + 0.5) * s.Dx) + box.Z * ((z + 0.5) * s.Dx) - new Vector3D(0, 60000 - Sea, 0));
+                            if (Vector3.Min(at, room.RoomLow) != room.RoomLow || Vector3.Max(at, room.RoomHigh) != room.RoomHigh || room.Open.At(at) < 0) continue;
+                            inside = true;
+                            if (flags[x + s.Nx * (y + s.Ny * z)] > 0) run++;
+                        }
+                        if (inside) { columns++; high += run * s.Dx; wet += run; }
+                    }
+                    float m3 = s.Dx * s.Dx * s.Dx;
+                    Console.WriteLine($"  after {n / 30} s: {there * m3 / 8:0} m3 of particles take up {wet * m3:0} m3, {high / columns:0.00} m deep; by hand {its.Water:0} m3, {its.Surface(up, flood.Cell).Middle.Y - room.RoomLow.Y:0.00} m; fastest {fast:0} m/s");
+                    Console.WriteLine($"  {n / 30 - 4} to {n / 30} s: {Since(stepping)}; surface: {Since(drawing)}");
+                }
 
                 foreach (float at in times.Where(x => (int)Math.Round(x * 30) == n))
                 {
@@ -214,6 +245,7 @@ namespace FluidBox
                     var spray = Spray();
                     m.Say = $"after {at} s: {there * cell:0} m3 in the room, by hand {its.Water:0} of {its.Total:0}; {parts.Count(p => p.PadP > 0)} particles in all, {inWall} in a wall, fastest {fastest:0.0} m/s; {fluid.WCounter.Read<int>()[0]} drops, foam and bubbles made; spray list {spray[0]}, with loose water {spray[1]}";
                     Console.WriteLine("  " + m.Say);
+                    if (Program.F(o, "stages", 0) > 0) Console.WriteLine("    so far: " + Short(stepping) + "; surface: " + Short(drawing));
                     Moments.Add(m);
                 }
             }

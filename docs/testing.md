@@ -37,8 +37,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
 - `flooding` (M8 step 7b) opens the door of `dryroom`'s room under water: the water must come in bit by bit and drain once the door is shut;
   then a block is broken out and it must fill up to the sea. Played 2026-12-28 with the rising level: passes. Since then the simulation must show
-  the water that comes in (`..._burst`): **not played yet**. Without the game: `python3 tools/fluid.py field` (the
-  volumes, the rates, the drawn cells, the burst's walls and box), `python3 tools/fluid.py surface --waterline 4` (pictures of a room filling) and `--waterline 5` (water bursting
+  the water that comes in (`..._burst`): played the same day, it did, but the test failed on its own rule for "full", which now compares the room's level with the sea's: **not played since**. Without the game: `python3 tools/fluid.py field` (the
+  volumes, the rates, the drawn cells, the burst's walls and box), `python3 tools/fluid.py surface --waterline 4` (pictures of a room filling) and `--waterline 5` (`--roof 1` with a deck and a window, `--until 36` for the cost as it fills; water bursting
   into the hold of a big ship, with the volume beside the sum by hand and the cost).
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
   it is found (red), and the frame rate on each: the levels take turns every

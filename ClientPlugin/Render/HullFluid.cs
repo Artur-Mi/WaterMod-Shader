@@ -182,7 +182,7 @@ public static class HullFluid
         sprayArgs = MyManagers.Buffers.CreateIndirectArgsBuffer("WaterHullSprayArgs", 4, 4);
         if (!room)
             return;
-        roomSum = Make("RoomSum", 32 * numCells, 4);
+        roomSum = Make("RoomSum", 16 * numCells, 4);
         for (int i = 0; i < surfaces.Length; i++)
             surfaces[i] = new SurfaceTexture(2 * nx, 2 * ny, 2 * nz);
     }

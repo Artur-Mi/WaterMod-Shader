@@ -785,14 +785,38 @@ float4 WaterSurfacePS(float4 position)
         // What shines out of the water comes from metres below, where sunlight that went in beside a shadow arrives too: a
         // ship's shadow on deep water is only a little darker, a mountain's as dark as ever. A part stays with the surface.
         float3 waterLight = bodyLight;
+        float ownPath = pathBehind;         // of that, in the water this is the surface of
+#ifdef DRY_ROOMS
+        // Through a room's hole one looks on into the sea: that part shines as in the window beside it (UnderwaterVolumePS)
+        float3 beyond = 0;
+        [branch] if (Indoors)
+        {
+            float3 on = normalize(behind - P - V * 1e-4);
+            float s0 = 0, s1 = min(0.98 * pathBehind, 40);
+            [branch] if (!RoomAt(P + on * s1))
+            {
+                [loop] for (int i = 0; i < 7; i++)
+                {
+                    float m = 0.5 * (s0 + s1);
+                    if (RoomAt(P + on * m)) s0 = m;
+                    else s1 = m;
+                }
+                ownPath = s1;
+                float3 daylight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * sunUp / M_PI + SkyLight(up, 1) * frame_.Light.ambientDiffuseFactor;
+                beyond = WaterInScatter(daylight, max(UnderwaterParams.y - dot(up, P + on * s1), 0), dot(on, up), pathBehind - s1) * OutOfWater * exp(-Absorption.rgb * s1);
+            }
+        }
+#endif
         [branch] if (shadow < 0.99 && sunUp > 0.05)
         {
             float3 into = normalize(behind - P - V * 1e-4);
             float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);
-            float lit = 0.5 * (SunShadowBeside(P + into * min(0.29 * seen, 0.25 * pathBehind), shadowMap) + SunShadowBeside(P + into * min(1.39 * seen, 0.75 * pathBehind), shadowMap));
+            float3 first = P + into * min(0.29 * seen, 0.25 * ownPath), second = P + into * min(1.39 * seen, 0.75 * ownPath);
+            float lit = 0.5 * (SunShadowBeside(first, shadowMap) + SunShadowBeside(second, shadowMap));
             // Light also comes sideways, out of the lit water around: right beside a hull the way down stays in its shade, and
             // the strip along the waterline was nearly black. Three points a mean way of the light from here.
-            [branch] if (lit < 0.95 && dist < 300)
+            // Not into a room: its plates are between it and that water.
+            [branch] if (lit < 0.95 && dist < 300 && !Indoors)
             {
                 float3 away = normalize(up * dot(toSun, up) - toSun + V * 1e-3), side = cross(away, up);
                 float r = min(seen, 8);
@@ -835,7 +859,10 @@ float4 WaterSurfacePS(float4 position)
         // What stands in the shade under water still gets the light of the water around it (0.4: a painted hull). Not at the
         // waterline itself, or it would part from the dry hull above.
         float bounced = 0.4 * (1 - shadow) * saturate(vertical * 3);
-        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * SkyParams.z * waterLight * (1 - transmit * (1 - bounced));
+        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * SkyParams.z * waterLight * (1 - (ownPath < pathBehind ? exp(-Absorption.rgb * ownPath) : transmit * (1 - bounced)));
+#ifdef DRY_ROOMS
+        body += beyond;
+#endif
         // M7: light of the local lights scattered by the water under the surface, along the straight view ray (the seabed
         // and the lamps are drawn at their true place, PLAN 16.3 D3).
         float3 glow = LocalLightsInScatter(P, P / dist, min(pathBehind, 200), pixelF);

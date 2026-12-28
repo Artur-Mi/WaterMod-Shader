@@ -482,6 +482,13 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 //--------------------------------------------------------------------------------------------------------------------
 #if defined(K_DIVERGENCE)
+#ifndef ROOM_SPREAD
+#define ROOM_SPREAD 3
+#endif
+#ifndef ROOM_CROWD
+#define ROOM_CROWD 1.15
+#endif
+static const float RoomSpread = ROOM_SPREAD, RoomCrowd = ROOM_CROWD;        // 1/s for each time too full; times the particles of still water
 // Divergence of each water cell (air cells: 0). Not RESIDUAL: also the density fix, and the pressure of air cells set
 // to 0 (water cells keep last step's pressure as the solver's start). RESIDUAL: the divergence left after the solve.
 // PACKED (P6): instead of the divergence, each cell's pressure coefficients for K_SOR PACKED (Coef): the open parts of
@@ -557,6 +564,21 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     }
     d /= Dx;
     if (sumA <= 0) d = 0;
+#if defined(SURFQ) && defined(HULL_FIELD)
+    [branch] if (RoomPlane.z > 0)
+    {
+        // Water that falls into a room and is stirred for a minute crowds together at the bottom, a bit in each step: nothing above pushes it apart
+        // again. By the mean of a cell and its neighbours, as single cells are uneven in good water too (all of them pushed apart, the sea swelled).
+        float crowd = 2 * Raw[i], cells = 2;
+        [unroll] for (int a3 = 0; a3 < 3; a3++) [unroll] for (int s3 = -1; s3 <= 1; s3 += 2)
+        {
+            int3 nb3 = c + s3 * E[a3];
+            if (!CellInside(nb3) || Open[FaceIndex(a3, s3 > 0 ? nb3 : c)] <= 0) continue;
+            crowd += Raw[CellIndex(nb3)]; cells++;
+        }
+        d -= RoomSpread * clamp(crowd / (cells * PPC) - RoomCrowd, 0, 1);
+    }
+#endif
 #if defined(PACKED)
     uint packed = 0;
     float ghost = 0;
@@ -1826,18 +1848,26 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 // film draws the same (Look.hlsl, K_SPLAT, K_FIELD, K_SMOOTH), after Zhu and Bridson 2005: the distance to the particles' weighted middle.
 #define RN (N * 2)
 #define RH (0.5 * Dx)
-#define ROOM_W 16384.0
-#define ROOM_X 4096.0
+#define ROOM_W 512.0       // two sums in one number, 16 bits each: they hold 128 particles right at the cell, some ten times what still water has
+#define ROOM_X 100.0
+#define ROOM_R 2.3         // fine cells: how far a particle reaches, a bit over one of the simulation's
 static const float RoomBall = 0.5 * RH, RoomLone = 0.35;        // m; weight: less than that is a drop, which the spray draws
 int RIndex(int3 c) { return c.x + RN.x * (c.y + RN.y * c.z); }
 float3 Lifted(float3 pm) { return float3(pm.x, pm.y + SwellAt(pm.xz).x, pm.z); }
+bool Steel(int3 c) { return HullSdf((c + 0.5) * Dx) < 0; }
 #endif
 
 #if defined(K_ROOMSPLAT)
 StructuredBuffer<PStore> Particles : register(t0);
 StructuredBuffer<int> Flag : register(t1);
-RWStructuredBuffer<int> Sum : register(u0);         // 4 per fine cell: weight, weight x way from the cell's centre
-bool Wet(int3 c) { return c.y < 0 || any(c.xz < 0) || any(c.xz >= N.xz) || c.y < N.y && Flag[CellIndex(c)] > 0; }
+RWStructuredBuffer<uint> Sum : register(u0);        // 2 per fine cell: weight and, times weight, the way from the cell's centre (+ ROOM_R)
+bool Wet(int3 c)
+{
+    if (c.y < 0 || any(c.xz < 0) || any(c.xz >= N.xz)) return true;
+    if (c.y >= N.y) return false;
+    [branch] if (Flag[CellIndex(c)] > 0) return true;
+    return Steel(c);
+}
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1846,32 +1876,41 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float4 p = POS_OF(Particles, id.x);
     if (p.w == 0) return;
     float3 pm = p.xyz * Dx;
-    if (any(pm < RoomLow.xyz - Dx) || any(pm > RoomHigh.xyz + Dx) || ShutSdf(Lifted(pm)) > 2 * Dx) return;     // the sea outside is drawn as ever
+    if (any(pm < RoomLow.xyz - Dx) || any(pm > RoomHigh.xyz + Dx)) return;
+    float shut = ShutSdf(Lifted(pm));
+    if (shut > 2 * Dx) return;      // the sea outside is drawn as ever
     int3 c = clamp((int3)floor(p.xyz), 0, N - 1);
     // Two cells from any air it cannot touch the surface
-    bool deep = true;
-    [unroll] for (int a = 0; a < 3; a++) deep = deep && Wet(c + E[a]) && Wet(c - E[a]) && Wet(c + 2 * E[a]) && Wet(c - 2 * E[a]);
-    if (deep) return;
+    bool dry = false;
+    [unroll] for (int a = 0; a < 3; a++) [unroll] for (int m = 1; m <= 2; m++)
+        dry = dry || !Wet(c + m * E[a]) || !Wet(c - m * E[a]);
+    if (!dry) return;
+    // Water outside stays out of the ship's plates: a window would show it as the room's
+    bool outside = shut > 0 && HullSdf(pm) < 3 * Dx;
     float3 x = p.xyz * 2;
     int3 b = (int3)floor(x);
-    const float radius = 2.3;                       // fine cells: a bit over one of the simulation's
-    for (int k = -2; k <= 2; k++) for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++)
+    [loop] for (int k = -2; k <= 2; k++) [loop] for (int j = -2; j <= 2; j++)
     {
-        int3 f = b + int3(i, j, k);
-        if (any(f < 0) || any(f >= RN)) continue;
-        float3 d = x - (f + 0.5); float s = 1 - dot(d, d) / (radius * radius);
-        if (s <= 0) continue;
-        float w = s * s * s; int at = 4 * RIndex(f);
-        InterlockedAdd(Sum[at], (int)(w * ROOM_W));
-        InterlockedAdd(Sum[at + 1], (int)(w * d.x * ROOM_X));
-        InterlockedAdd(Sum[at + 2], (int)(w * d.y * ROOM_X));
-        InterlockedAdd(Sum[at + 3], (int)(w * d.z * ROOM_X));
+        float2 yz = x.yz - (b.yz + int2(j, k) + 0.5);
+        float left = ROOM_R * ROOM_R - dot(yz, yz);
+        if (left <= 0 || any(b.yz + int2(j, k) < 0) || any(b.yz + int2(j, k) >= RN.yz)) continue;
+        left = sqrt(left);
+        int from = max((int)ceil(x.x - left - 0.5), 0), to = min((int)floor(x.x + left - 0.5), RN.x - 1);
+        [loop] for (int i = from; i <= to; i++)
+        {
+            int3 f = int3(i, b.y + j, b.z + k);
+            [branch] if (outside) { if (HullSdf((f + 0.5) * RH) < 0) continue; }
+            float3 d = float3(x.x - (i + 0.5), yz); float s = saturate(1 - dot(d, d) / (ROOM_R * ROOM_R));
+            float w = s * s * s; int at = 2 * RIndex(f); float3 way = w * (d + ROOM_R) * ROOM_X + 0.5;
+            InterlockedAdd(Sum[at], (uint)(w * ROOM_W + 0.5) | (uint)way.x << 16);
+            InterlockedAdd(Sum[at + 1], (uint)way.y | (uint)way.z << 16);
+        }
     }
 }
 #endif
 
 #if defined(K_ROOMFIELD)
-StructuredBuffer<int> Sum : register(t0);
+StructuredBuffer<uint> Sum : register(t0);
 StructuredBuffer<int> Flag : register(t1);
 RWTexture3D<float> Field : register(u0);            // distance to the surface (m), less than 0 in the water
 
@@ -1880,19 +1919,40 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     int3 f = id;
     if (any(f >= RN)) return;
-    int at = 4 * RIndex(f); float w = Sum[at] / ROOM_W;
+    int at = 2 * RIndex(f); uint one = Sum[at], two = Sum[at + 1]; float w = (one & 0xffff) / ROOM_W;
     int3 c = f / 2;
+    [branch] if (HullSdf((f + 0.5) * RH) < 0)
+    {
+        // In a plate: water as far as there is some on it in the room, or the smoothing takes a thin sheet off the floor, and a surface would stand
+        // before each wall. Through and through: a window with water on both sides shows none either.
+        bool on = w >= RoomLone;
+        [unroll] for (int a = 0; a < 3; a++) [unroll] for (int m = -2; m <= 2; m++)
+        {
+            int3 b = c + m * E[a];
+            if (m == 0 || on || !CellInside(b) || Flag[CellIndex(b)] <= 0) continue;
+            bool covered = b.y + 1 < N.y && Flag[CellIndex(b + E[1])] > 0 || Steel(b + E[1]);
+            on = covered && !Steel(b) && ShutSdf(Lifted((b + 0.5) * Dx)) < 0;
+        }
+        Field[f] = on ? -2 * RH : 2 * RH;
+        return;
+    }
+    // The sea outside, against a plate: smoothed, it would come through and stand in the windows. At a hole's mouth there is no plate behind it.
+    float3 pl = Lifted((f + 0.5) * RH); float shut = ShutSdf(pl);
+    [branch] if (shut > 0 && shut < 1.5 * Dx)
+    {
+        float2 e = float2(0.5 * Dx, 0);
+        float3 out3 = float3(ShutSdf(pl + e.xyy) - ShutSdf(pl - e.xyy), ShutSdf(pl + e.yxy) - ShutSdf(pl - e.yxy), ShutSdf(pl + e.yyx) - ShutSdf(pl - e.yyx));
+        if (HullSdf((f + 0.5) * RH - out3 / max(length(out3), 1e-4) * (shut + 0.35)) < 0) { Field[f] = 2 * RH; return; }
+    }
     bool deep = Flag[CellIndex(c)] > 0 && c.y + 1 < N.y && Flag[CellIndex(c + E[1])] > 0;
     float d;
     if (w < RoomLone) d = deep ? -2 * RH : 2 * RH;
     else
     {
-        float3 m = float3(Sum[at + 1], Sum[at + 2], Sum[at + 3]) / ROOM_X / w * RH;
-        d = length(m) - RoomBall;
+        float3 way = (float3(one >> 16, two & 0xffff, two >> 16) / (ROOM_X * w) - ROOM_R) * RH;
+        d = length(way) - RoomBall;
         if (deep) d = min(d, -0.35 * RH);           // no holes where the particles only lie unevenly
         d += 0.6 * RH * saturate(1 - (w - RoomLone) / RoomLone);
-        // A thin sheet on the floor goes on into the floor, or the smoothing takes it away
-        if (HullSdf((f + 0.5) * RH) < 0) d = -2 * RH;
     }
     Field[f] = clamp(d, -2 * RH, 2 * RH);
 }

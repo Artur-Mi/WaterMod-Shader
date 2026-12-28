@@ -142,14 +142,15 @@ for (int i = 0; i < 120; i++) yield return null;
 
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
 FLOOD = """
-string text = "rooms=0|water=0|holds=0|level=-99|shut=False|dry=False";
+string text = "rooms=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
+foreach (var e in (IEnumerable)Static("Bridge.DryRooms", "entries")) if (Get(e, "Grid") == Boat) sea = N(Convert.ToSingle(Get(e, "Sea")));
 foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
 {
     var flood = Get(Get(g, "Volume"), "Flood"); if (flood == null) { text = text.Replace("dry=False", "dry=True"); break; }
     var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
     text = "rooms=" + rooms.Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False";
 }
-Console.Write(text + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
+Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
 """
 
 HOLE = """
@@ -795,10 +796,12 @@ def _flooding(mcp, scene, folder):
     if state["dry"] != "True": faults.append(f"it did not drain ({held[-1]:.0f} m3 left)")
     shot("drained")
     if mcp.run(HOLE, timeout=30, at=scene.hole).strip() != "True": faults.append("the block did not break")
-    # All the sea's (a ceiling under water: no room any more), or a room that stands as high as the sea. dry: not noticed yet
-    up = lambda s: s["dry"] != "True" and (s["rooms"] == "0" or float(s["holds"]) > 0 and float(s["water"]) > 0.98 * float(s["holds"]) and s["burst"] != "True")
+    # All the sea's (a ceiling under water: no room any more), or a room that stands as high as the sea, which its swell moves on. dry: not
+    # noticed yet. Not by what the room holds: it reaches up over the sea
+    up = lambda s: s["dry"] != "True" and s["burst"] != "True" and (s["rooms"] == "0" or float(s["level"]) > float(s["sea"]) - 0.3)
     held, state = follow("hole", 60, up)
     if sum(x > 0 for x in held) < 5: faults.append("through the hole it filled at a stroke")
+    now["hole_level"], now["hole_sea"] = state["level"], state["sea"]
     if not up(state): faults.append("with a hole in it, it did not fill up to the sea")
     shot("full")
     shot("full_outside", (-17, 3, 8), (0, -2, 0))
