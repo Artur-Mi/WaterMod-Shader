@@ -5,7 +5,7 @@ reflex", "it needs to react to all lighting in the game, not only the sun", "the
 waterline. No milestone of its own number: it goes between the steps of [M8](m8-hull-water.md).
 
 **Status:** played in the game four times, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). A strip in the window is still
-darker than it should be (fixed since). Reflections of ships [rewritten](#ships-in-the-mirror-2026-12-28) on 2026-12-28, not played yet. The user
+darker than it should be (fixed since). Reflections of ships [rewritten](#ships-in-the-mirror-2026-12-28) on 2026-12-28 and played. The user
 has not judged the look.
 
 ![Offline: before on the left, now on the right](img/sea-surface-offline.jpg)
@@ -133,7 +133,7 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
 ## Ships in the mirror (2026-12-28)
 
 The user: "reflection is with problems", "and when close, they're grainy". In the game's pictures the boats were hardly mirrored, only
-scattered dark specks. **Built and checked offline, not played yet.**
+scattered dark specks. Built and checked offline, [played](#the-mirror-played-2026-12-28) the same day: works, too grainy under trees, too dear.
 
 ![Offline: before, now, and the exact mirror image](img/sea-mirror-offline.jpg)
 
@@ -163,7 +163,27 @@ scattered dark specks. **Built and checked offline, not played yet.**
 | 90 m off, 15 m up | none | 41 % | 18.8 | 5.1 | 2.2 |
 
 Part of what is missing stands outside the picture or faces away from the eye, which a mirror made of what is on the screen cannot have;
-how much of it was not measured. Cost offline: 0.7 to 0.85 ms for the mirror, 0.64 before; in the game not measured. `field` checks two of the views.
+how much of it was not measured. Cost offline: 0.7 to 0.85 ms for the mirror, 0.64 before. `field` checks two of the views.
+
+### The mirror, played (2026-12-28)
+
+Scenes `reflections` (new: ground and trees at the test beach, asked for by the user), `bowwave`, `openboat`, and `openboat` with the user's
+boat. All passed. `openboat` and `reflections` take each view with the mirror, without it, and with where it finds something.
+
+- **Hulls** are mirrored right down from the waterline, on the test boat and the user's; at 8 m from the user's boat no grain is seen.
+- **Ground and trees** are found and mirrored too. But **trees far off are dots of 2 x 2 pixels**: leaves against a bright sky
+  change from one look to the next, and the four pixels of a square show nearly the same. The offline boat has no such fine things.
+- **It costs 4 to 7 fps**, more than thought (1). Most of it goes for water that mirrors nothing but the sky: it takes all six steps.
+
+  | fps | With the mirror | Without |
+  |---|---|---|
+  | The beach, two turns each | 36.4, 39.3 | 40.6, 42.4 |
+  | `openboat`, sailing | 36.8 | 43.5 |
+  | The user's boat, sailing | 31.6 | 36.1 |
+
+  The sea's own pass at the beach: 11.7 and 9.9 ms with it, 8.2 and 7.5 without. What the old mirror cost in these views was not measured.
+- **Next, not built:** the scene in half size with smaller copies of itself, holding only what stands above the water. One look into a
+  small copy is the mean of many pixels (no dots), and tells at once where there is nothing to find (no steps).
 
 ## Still open
 

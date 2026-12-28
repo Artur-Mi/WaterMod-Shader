@@ -449,6 +449,37 @@ def _waterline(mcp, folder):
     return faults, {"black": shares, "strip": strips}
 
 
+def _mirrors(mcp, scene, folder, views):
+    """Pictures of what the sea mirrors: with its reflections, without, and where they are found (red)."""
+    for name, eye, target in views:
+        for how, settings in (("", "Reflections=Low"), ("_off", "Reflections=Off"), ("_found", "Reflections=Low;DebugView=Reflections")):
+            mcp.run(SET, timeout=20, pairs=settings)
+            mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+            mcp.run(WAIT, timeout=60, ticks=60)
+            (folder / f"mirror_{name}{how}.jpg").write_bytes(mcp.picture())
+            mcp.run(SET, timeout=20, pairs="DebugView=None;Reflections=Low")
+
+
+def _shore_mirror(mcp, scene, folder):
+    """(faults, numbers): ground and trees in the sea's mirror, and the frame rate with and without them."""
+    now, pictures = {}, {}
+    _mirrors(mcp, scene, folder, (("trees", scene.eye, scene.target), ("land", (0, 3, 70), (0, 1, -20)), ("along", (-45, 3, 14), (40, 1, 0))))
+    mcp.run(AIM, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
+    mcp.run(FPS, fps=1000)
+    try:
+        for how in ("Low", "Off", "Low", "Off"):             # twice, as numbers of one view differ by themselves
+            mcp.run(SET, timeout=20, pairs="Reflections=" + how)
+            mcp.run(WAIT, timeout=90, ticks=700)
+            cost = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
+            now.setdefault("fps_" + how.lower(), []).append(float(cost["fps"]))
+            now.setdefault("sea_ms_" + how.lower(), []).append(float(cost["sea"]))
+            pictures[how] = mcp.picture()
+    finally:
+        mcp.run(FPS, fps=60)
+    now["mirror_differs"] = round(_difference(pictures["Low"], pictures["Off"]), 2)
+    return [], now
+
+
 def _open_boat(mcp, scene, folder):
     """(faults, numbers): the sea stays out of an open boat, at rest and under way, and comes in when its rail is under.
     WMS_BOAT: a grid's file to look at instead, WMS_SEA: heights of the sea in that grid (m); then only pictures and numbers."""
@@ -475,6 +506,8 @@ def _open_boat(mcp, scene, folder):
             shot("rest" + tag + off, scene.eye, scene.target)
             shot("into" + tag + off, (0.5, 11, 5), (0, 0, 0))
         mcp.run(SET, timeout=20, pairs="DryRooms=true")
+        if not n:
+            _mirrors(mcp, scene, folder, (("side", (0, 4, 20), (0, 0.5, 0)), ("close", (2, 2.2, 8), (0, 0, 0))))
     if now["dry_failed"] == "True":
         faults.append("dry rooms switched themselves off")
     if not file:
@@ -503,6 +536,9 @@ def _open_boat(mcp, scene, folder):
             mcp.run(SET, timeout=20, pairs="DryRooms=" + on)
             mcp.run(WAIT, timeout=90, ticks=700)
             now["fps_dry" if on == "true" else "fps_plain"] = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))["fps"]
+        mcp.run(SET, timeout=20, pairs="Reflections=Off")    # as fps_plain, without the mirror
+        mcp.run(WAIT, timeout=90, ticks=700)
+        now["fps_plain_no_mirror"] = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))["fps"]
     finally:
         mcp.run(FPS, fps=60)
     return faults, now
@@ -654,6 +690,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.open_boat:
             wrong, numbers = _open_boat(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.mirrors:
+            wrong, numbers = _shore_mirror(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.hull_view:

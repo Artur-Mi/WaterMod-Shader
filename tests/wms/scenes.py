@@ -27,6 +27,7 @@ class Scene:
     sea_waves: bool = False            # the FFT waves are drawn; also a picture and the cost with the simple ones
     open_boat: bool = False            # M8 step 4: an open boat at rest and under way: no sea inside it
     dry_room: bool = False             # M8 step 4: a watertight room with a window across the waterline, seen from inside and outside
+    mirrors: bool = False              # what the sea mirrors of ground and trees, and what that costs
     groups: tuple = field(default=())
 
 
@@ -35,6 +36,7 @@ SCENES = [
     Scene("dusk", "open sea against a low sun", (0, 6, 0), (-80, 2, 28), sun=LOW, differs=2, sea_waves=True, groups=("surface",)),
     Scene("parity", "the drawn waves are the waves that ships float on", (0, 4, 0), (30, 0, 0), settings="ParityProbe=true", parity=True, groups=("quick", "physics")),
     Scene("shore", "a beach: see-through, foam, caustics", (0, 8, -35), (0, -2, 30), place="shore", differs=2, groups=("quick", "surface")),
+    Scene("reflections", "ground and trees mirrored in the sea", (0, 2.5, 5), (-8, 1.5, 60), place="shore", mirrors=True, groups=("surface",)),
     Scene("boat", "a boat at the waterline", (-22, 7, 20), (4, 0, 0), boat=True, differs=2, groups=("surface", "ships")),
     Scene("high", "from 10 km up", (0, 10000, 0), (6000, 0, 0), differs=1, groups=("far",)),
     Scene("below", "looking up from under the water", (0, -6, 0), (12, 2, 0), settings="Refraction=true", groups=("quick", "underwater")),

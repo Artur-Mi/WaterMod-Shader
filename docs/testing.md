@@ -35,6 +35,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   frame rate with and without and leaves pictures from the side, the bow, the stern and above. Played 2026-12-27: passes, with
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
+- `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view with it, without and where it is found
+  (red), and the frame rate with and without. `openboat` takes two such views of the boat. Played 2026-12-28.
 - `waterline` looks along the sea with the eyes at its level while the waves pass: no black pixels. Played
   2026-12-27: failed, fixed, passes.
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
