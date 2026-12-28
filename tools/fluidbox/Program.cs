@@ -47,6 +47,7 @@ namespace FluidBox
                         case "follow": FollowScene.Run(gpu, opt, outDir); break;
                         case "disasm": Disasm(gpu, args[1], args.Length > 2 ? args[2] : null); break;
                         case "field": return FieldCheck.Run(gpu);
+                        case "sea": SeaScene.Run(gpu, opt, outDir); break;
                         case "ptest": PressureTest(gpu, opt); break;
                         default: Console.WriteLine("unknown command " + cmd); return 1;
                     }

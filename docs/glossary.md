@@ -21,7 +21,8 @@ Terms used in the code and the docs.
 | **Cube-sphere** | Six cube faces projected onto the sphere; the quadtree's roots |
 | **Patch** | One quadtree leaf, drawn as an instance of the shared 16×16-cell grid |
 | **Swell** | The mod's large waves (its Perlin noise), the ones its physics floats ships on; displaces the mesh |
-| **Detail waves, chop, ripples** | Visual-only small waves on top of the swell: 8 directional sine waves and 2 noise layers; normals only |
+| **Detail waves, chop, ripples** | Visual-only small waves on top of the swell: 8 directional sine waves and 2 noise layers; normals only. Without `SeaWaves` |
+| **FFT waves, sea waves** | The small waves since 2026-12-27: about 30 000, 35 m to 10 cm, by a Fourier transform on the GPU every frame; slopes only ([sea-surface.md](milestones/sea-surface.md)) |
 | **Sea state** | How rough the sea is, from the mod's wave height × weather; scales detail waves and foam |
 | **WaveTimer** | The mod's wave phase, advanced by `WaveSpeed` every simulation tick |
 | **Lattice split** | Splitting a noise input into an integer cell (computed in double on the CPU) and a small float offset, so the GPU keeps precision as the timer and planet size grow |

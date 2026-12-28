@@ -45,6 +45,11 @@ cbuffer WaterGlobals : register(b8)
     float4 CausticFrac[RIPPLE_LAYERS]; // as RippleFrac, at the caustic scale
     float4 ShoreCell[3];               // world-fixed lattice cells at the camera: [0] bubbles, [1] patches/warp, [2] fine bubbles (w units per metre)
     float4 ShoreFrac[3];               // offsets of the camera from those cells; [0].w foam pulse period (s)
+    // The FFT waves (SeaWaves.hlsli, Render/SeaWaves.cs)
+    float4 SeaRows[6];                 // per tile two: metres from the camera to tiles, dot(xyz, P) + w
+    float4 SeaTile;                    // xyz metres per tile, w 1 = they are there, 0 = ChopK and the ripples instead
+    float4 SeaRough;                   // xyz slope variance per tile at sea state 1, w that of the waves too short to draw
+    float4 SkyParams;                  // the air in the game's sky maps against the air one sees: x how much weaker (0 = none, by night), y the grey mixed in; z share of the water body's own light
 };
 
 // Per patch, INSTANCE_STRIDE float4:

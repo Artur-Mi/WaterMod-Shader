@@ -42,7 +42,7 @@ public static class WaterRenderer
         public Vector4 CameraFrac;
         public Vector4 UnderwaterParams;
         public Vector4 UnderwaterColor;
-        // followed by DetailVectors (ChopK, ChopSlope, RippleCell, RippleFrac in WaterCommon.hlsli)
+        // followed by DetailVectors (from ChopK on in WaterCommon.hlsli)
     }
 
     // Visual-only detail waves (PLAN 5.4). Fixed world-axis directions spread over the sphere, so
@@ -80,7 +80,7 @@ public static class WaterRenderer
     private const double FoamPulsePeriod = 7.0;
     private const double ShoreClockWrap = FoamPulsePeriod * 512;
 
-    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2;
+    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2 + SeaWaves.VectorCount + 1;
     private static readonly Vector4[] detailVectors = new Vector4[DetailVectorCount];
 
     // Detail-wave clock in seconds: follows the simulation speed and stops on pause.
@@ -146,6 +146,7 @@ public static class WaterRenderer
     {
         failed = false;
         HullFluid.ResetForSession();
+        SeaWaves.ResetForSession();
         HullSpray.ResetForSession();
         DryWater.ResetForSession();
         failureMessage = null;
@@ -317,8 +318,10 @@ public static class WaterRenderer
                 {
                     GpuTimer.Begin(rc);
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
+                    SeaWaves.Update(rc, planets[nearest].Center, cameraPos, detailTime); // compute only, too
                     Begin(rc, Drawable(ShaderSet.Variant(refraction, settings.Preset)));
                     begun = true;
+                    SeaWaves.Bind(rc);
                     HullFluid.BindView(rc, cameraPos); // the water a ship pushes, or the debug view; nothing when there is none
                 }
 
@@ -367,6 +370,7 @@ public static class WaterRenderer
             if (begun)
             {
                 HullFluid.UnbindView(rc);
+                SeaWaves.Unbind(rc);
                 if (dryFrame)
                     DryWater.Unbind(rc);
                 End(rc);
@@ -750,13 +754,15 @@ public static class WaterRenderer
 
         float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
-        g.ShadingParams = new Vector4(0.3f, 2e-4f, 0.75f, (float)(detailTime % ShoreClockWrap));
+        g.ShadingParams = new Vector4(0.3f * BodyLight, 1.5e-3f, 0.75f, (float)(detailTime % ShoreClockWrap));
         // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
         var q = frameSettings;
         int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 24, SsrQuality.Low => 12, _ => 0 };
         g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
+        SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 1);
+        detailVectors[DetailVectorCount - 1] = Sky(cameraPos, Vector3.Normalize((Vector3)(cameraPos - water.Center)), toSun);
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
@@ -765,6 +771,29 @@ public static class WaterRenderer
         mapping.Unmap();
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
+    }
+
+    /// <summary>
+    /// The light from the water itself, seen from above, of what <see cref="WaterOptics.ScatterColor"/> says. That alone hid the waves:
+    /// a real sea shows mostly the sky.
+    /// </summary>
+    private const float BodyLight = 0.6f;
+
+    /// <summary>
+    /// How the air in the game's sky maps, which the sea mirrors, differs from the air one sees (MyAtmosphereRenderer): drawn with
+    /// a weaker multiplier (3 instead of 17) and with grey mixed in. x how much stronger to make it, fading out at night, when only the
+    /// skybox is left (MirroredSky in WaterPS.hlsl takes that from the skybox itself); y the grey; z <see cref="BodyLight"/>.
+    /// </summary>
+    private static Vector4 Sky(Vector3D cameraPos, Vector3 up, Vector3 toSun)
+    {
+        var planet = MyRender11.Environment.Planet;
+        var light = MyRender11.Environment.Data.EnvironmentLight;
+        float drawn = planet.AtmosphereIntensityAmbientMultiplier * light.EnvAtmosphereBrightness;
+        if (drawn < 1e-3f || planet.AtmosphereIntensityMultiplier < 1e-3f || !MyAtmosphereRenderer.Enabled || MyAtmosphereRenderer.GetNearestAtmosphereId(cameraPos) == null)
+            return new Vector4(0, 0, BodyLight, 0);
+        float day = MathHelper.Clamp((Vector3.Dot(toSun, up) + 0.3f) / 0.3f, 0, 1);
+        float strength = MathHelper.Clamp(planet.AtmosphereIntensityMultiplier / drawn, 0.25f, 12);
+        return new Vector4(strength * day, MathHelper.Clamp(planet.AtmosphereDesaturationFactorForward, 0, 0.8f), BodyLight, 0);
     }
 
     private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);

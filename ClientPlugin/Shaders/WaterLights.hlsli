@@ -169,10 +169,11 @@ float3 LocalLightsSurface(SurfaceInterface s, float2 pixel, bool fromBelow)
     return acc;
 }
 
-// LocalLightsSurface(s, pixel, false), and in the same loop into foam the irradiance / pi from the lights above the water
+// The local lights on the sea from above, mirrored by its waves as the sun is (SeaGlitter; variance: of the slope), plus diffuse
+// when s.albedo is not 0. In the same loop into foam the irradiance / pi from the lights above the water
 // on a surface facing foamN (Lambert, falloff, cone, mask, shadow), so foam is lit the way the sun lights it. The cone,
 // mask and 7-tap spot shadow are taken once per light for both (M7 step 6: a separate foam loop paid them twice).
-float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float3 foamN, float2 pixel, out float3 foam)
+float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float variance, float3 foamN, float2 pixel, out float3 foam)
 {
     float3 acc = 0;
     foam = 0;
@@ -192,8 +193,9 @@ float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float3 foamN, float2 pixel,
         float k = att.x * above * SpotFactor(i, s.position, L, true);
         if (k <= 1e-5)
             continue;
-        acc += k * CalculateLight(s, L, Lights[i].ColorFalloff.rgb, 1, Lights[i].Factors.x, Lights[i].Factors.y * att.y);
-        foam += Lights[i].ColorFalloff.rgb * (k * att.y * Lights[i].Factors.y * saturate(dot(foamN, L)));
+        float3 light = Lights[i].ColorFalloff.rgb * (k * att.y * Lights[i].Factors.y);
+        acc += light * (SeaGlitter(s.N, s.V, L, variance) + s.albedo * (saturate(dot(s.N, L)) / M_PI));
+        foam += light * saturate(dot(foamN, L));
     }
     foam /= M_PI;
     return acc;

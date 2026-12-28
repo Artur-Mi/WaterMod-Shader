@@ -271,6 +271,9 @@ def _bow_wave(mcp, scene, folder):
     now["bow_burnt"] = _burnt((folder / "bow.jpg").read_bytes())
     if now["bow_burnt"] > 0.3:
         faults.append(f"the foam at the bow is one flat white: {now['bow_burnt']} of it at the top of the scale")
+    now["hull_strip"] = max(_hull_strip(shots[1]), _hull_strip((folder / "stern.jpg").read_bytes()))
+    if now["hull_strip"] > 0.05:
+        faults.append(f"a nearly black strip along the hull at the waterline ({now['hull_strip']} % of the picture)")
     if now["differs"] < 1.5 * now["by_itself"]:
         faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
     return faults, now
@@ -305,6 +308,30 @@ def _black(picture, left=0.0, top=0.0, right=1.0, bottom=1.0):
     w, h = image.size
     pixels = list(image.crop((int(left * w), int(top * h), int(right * w), int(bottom * h))).getdata())
     return round(sum(1 for p in pixels if max(p) < 16) / len(pixels), 4)
+
+
+def _dip(picture, left, top, right, bottom):
+    """(usual, worst): the darkest two pixels of a column that crosses the waterline, against the water at its foot. Worst: one column
+    in fifty. In the pictures of 2026-12-27, before the fix: a dark band (0.59 usual) and black dashes (0.51 worst)."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("L")
+    w, h = image.size
+    found = []
+    for x in range(int(left * w), int(right * w), 3):
+        column = list(image.crop((x, int(top * h), x + 1, int(bottom * h))).getdata())
+        water = sorted(column[-12:])[6]
+        found.append(min(a + b for a, b in zip(column[:-12], column[1:-11])) / 2 / max(water, 1))
+    found.sort()
+    return round(found[len(found) // 2], 2), round(found[len(found) // 50], 2)
+
+
+def _hull_strip(picture):
+    """Share (%) of nearly black water: in the shade right beside the hull, before the fix of 2026-12-27, 0.11 to 0.17."""
+    import io
+    from PIL import Image
+    pixels = list(Image.open(io.BytesIO(picture)).convert("RGB").getdata())
+    return round(100 * sum(1 for r, g, b in pixels if r < 20 and 28 < b < 60) / len(pixels), 3)
 
 
 def _strip(picture):
@@ -370,6 +397,9 @@ def _dry_room(mcp, scene, folder):
             picture = shot(name + ("" if on == "true" else "_off"), eye, target, plain + on)
             if (name, on) == ("window", "true"):
                 now["window_black"] = _black(picture, 0.4, 0.47, 0.6, 0.52)     # eye level, where the crests are
+                now["window_line"] = _dip(picture, 0.38, 0.47, 0.62, 0.53)
+            if (name, on) == ("window_low", "true"):
+                now["window_low_line"] = _dip(picture, 0.38, 0.355, 0.62, 0.43)
     for on in ("false", "true"):                             # what it costs, at the window
         mcp.run(SET, timeout=20, pairs=plain + on)
         mcp.run(AIM, timeout=20, place=scene.place, eye=low, target=out)
@@ -383,6 +413,9 @@ def _dry_room(mcp, scene, folder):
     if now["window_top"] > 0.01: faults.append(f"water above the waterline in the window ({now['window_top']:.0%})")
     if now["window_low"] < 0.8: faults.append(f"no water below the waterline in the window ({now['window_low']:.0%})")
     if now["window_black"] > 0.001: faults.append(f"a black line in the window ({now['window_black']:.2%})")
+    for key in ("window_line", "window_low_line"):
+        if now[key][0] < 0.75: faults.append(f"a dark band along the waterline in the window ({key} {now[key][0]})")
+        elif now[key][1] < 0.6: faults.append(f"dark dashes on the waterline in the window ({key} {now[key][1]})")
     if now["door"] != "Open": faults.append(f"the door did not open ({now['door']})")
     elif now["wall_door_open"] < 0.8: faults.append("the door is open and the room still dry")
     if now["dry_failed"] == "True": faults.append("dry rooms switched themselves off")
@@ -433,6 +466,16 @@ def run(mcp, scene, log):
             now["differs"] = round(_difference(with_it, without), 2)
             if now["differs"] < scene.differs:
                 faults.append(f"looks the same with the plugin off (difference {now['differs']}, at least {scene.differs})")
+        if scene.sea_waves:
+            now["sea_waves"] = mcp.run('Console.Write(Static("Render.SeaWaves", "Shown"));', timeout=20).strip()
+            if now["sea_waves"] != "True":
+                faults.append("the FFT waves are not there")
+            mcp.run(SWITCH, timeout=60, on=True)
+            mcp.run(SET, timeout=20, pairs="SeaWaves=false")
+            mcp.run(WAIT, timeout=60, ticks=660)
+            now["ms_simple_waves"] = _look(mcp)["ms"]
+            (folder / "simple_waves.jpg").write_bytes(mcp.picture())
+            mcp.run(SET, timeout=20, pairs="SeaWaves=true")
         if scene.toggles:
             for on in (False, True, False, True):
                 mcp.run(SWITCH, timeout=60, on=on)

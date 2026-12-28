@@ -59,6 +59,7 @@ namespace FluidBox
             Shapes();
             for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
             DryCheck.Run(gpu, Say);
+            SeaScene.Check(gpu, Say);
             Console.WriteLine(faults == 0 ? "field: ok" : $"field: {faults} faults");
             return faults == 0 ? 0 : 1;
         }

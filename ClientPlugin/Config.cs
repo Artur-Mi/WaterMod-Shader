@@ -70,6 +70,7 @@ public class Config : INotifyPropertyChanged
     private bool gpuTiming = false;
     private bool useModUnderwaterFog = false;
     private bool dryRooms = true;
+    private bool seaWaves = true;
     private bool hullWater = false;
     private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
@@ -127,6 +128,13 @@ public class Config : INotifyPropertyChanged
     {
         get => glow;
         set => SetDriven(ref glow, value);
+    }
+
+    [Checkbox(description: "Full small waves: about 30000 of them, from 35 m down to 10 cm, computed on the graphics card each frame (an FFT). Off: the eight simple waves and the ripples from before.")]
+    public bool SeaWaves
+    {
+        get => seaWaves;
+        set => SetField(ref seaWaves, value);
     }
 
     [Slider(0f, 2f, 0.05f, description: "Strength of the visual-only small waves (chop and ripples) on top of the physics swell. 0 shows the swell alone.")]

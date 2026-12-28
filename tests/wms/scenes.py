@@ -24,13 +24,14 @@ class Scene:
     hull_view: bool = False            # M8 step 3: the simulated hull must lie on the real boat, at rest and turning
     bow_wave: bool = False             # M8 step 5: a boat under way pushes the drawn sea, one at rest does not
     no_black: bool = False             # no black pixels in several pictures while the waves pass (only where nothing else is black)
+    sea_waves: bool = False            # the FFT waves are drawn; also a picture and the cost with the simple ones
     dry_room: bool = False             # M8 step 4: a watertight room with a window across the waterline, seen from inside and outside
     groups: tuple = field(default=())
 
 
 SCENES = [
-    Scene("noon", "open sea at noon from a ship's mast", (0, 12, 0), (60, 0, 0), differs=2, most_ms=6, groups=("quick", "surface")),
-    Scene("dusk", "open sea against a low sun", (0, 6, 0), (-80, 2, 28), sun=LOW, differs=2, groups=("surface",)),
+    Scene("noon", "open sea at noon from a ship's mast", (0, 12, 0), (60, 0, 0), differs=2, most_ms=6, sea_waves=True, groups=("quick", "surface")),
+    Scene("dusk", "open sea against a low sun", (0, 6, 0), (-80, 2, 28), sun=LOW, differs=2, sea_waves=True, groups=("surface",)),
     Scene("parity", "the drawn waves are the waves that ships float on", (0, 4, 0), (30, 0, 0), settings="ParityProbe=true", parity=True, groups=("quick", "physics")),
     Scene("shore", "a beach: see-through, foam, caustics", (0, 8, -35), (0, -2, 30), place="shore", differs=2, groups=("quick", "surface")),
     Scene("boat", "a boat at the waterline", (-22, 7, 20), (4, 0, 0), boat=True, differs=2, groups=("surface", "ships")),

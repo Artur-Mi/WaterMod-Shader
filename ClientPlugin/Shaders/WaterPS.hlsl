@@ -11,6 +11,8 @@
 #endif
 #define HULL_SAMPLER LinearSampler
 #include "WaterCommon.hlsli"
+#define SEA_SAMPLER TextureSampler
+#include "SeaWaves.hlsli"
 #include "HullFoam.hlsli"
 #include "WaterLights.hlsli"
 #ifdef DRY_ROOMS
@@ -175,6 +177,21 @@ float SunShadow(float3 worldPosition, uint2 pixel)
 #endif
 }
 
+// The same with a single look into the map: for light that reaches a place scattered through water, where no edge shows.
+float SunShadowTap(float3 worldPosition)
+{
+#ifdef NO_SHADOWS
+    return 1;
+#else
+    float3 at;
+    int cascade = CalculateCascadeIndexFromSplitAndSkipInvalid(length(worldPosition), worldPosition, at);
+    if (cascade >= csm_.CascadeCount)
+        return 1;
+    float lit = CSM.SampleCmpLevelZero(ShadowmapSampler, float3(at.xy, cascade), at.z);
+    return 1 - (1 - lit) * (1 - frame_.Light.shadowFadeout);
+#endif
+}
+
 // Light the water body scatters towards the eye along a ray under water (M6). The light from above at depth z is
 // E0 * exp(-K z) (K = absorption), so the radiance of an endless water body there is S * E0 * exp(-K z); along the ray
 // it fades with the extinction sigma (absorption + out-scattering) and the depth changes as z(t) = z0 - mu * t
@@ -318,6 +335,21 @@ float3 HullWaterView(float3 P)
     return lerp(float3(0, 0.35, 0.12), float3(0, 0.6, 0.25), frac(d) < 0.5) + (min(edge.x, edge.y) < 0.5 ? 0.4 : 0);
 }
 
+// The sky in direction R as one sees it: the skybox, and over it the air. The game's sky maps hold both, but each at a strength of
+// its own (the skybox 5 times too strong, times 2.4 for all mirrors; the air too weak and too grey). The skybox is at hand, so take
+// it out of the map and put it back at its real strength. gloss 1: sharp; a rough sea mirrors a wide part of the sky, a smaller
+// level of the maps.
+float3 MirroredSky(float3 R, float gloss, float farFactor)
+{
+    uint w, h, levels, boxW, boxH, boxLevels;
+    SkyboxIBLCloseTex.GetDimensions(0, w, h, levels);
+    float level = max((1 - gloss) * (levels - frame_.Light.SkipIBLevels), 0) + frame_.Light.SkipIBLevels;
+    SkyboxTex.GetDimensions(0, boxW, boxH, boxLevels);
+    float3 box = SkyboxTex.SampleLevel(TextureSampler, ApplySkyboxOrientation(-R), level + max(log2((float)boxW / w), 0)).rgb;
+    float3 air = SkyParams.x > 0 ? SeaSky(max(SampleIBL(float3(-R.x, R.y, R.z), level, farFactor) - box * frame_.Light.envSkyboxBrightness, 0), SkyParams.xy) : 0;
+    return box * frame_.Light.skyboxBrightness + air;
+}
+
 float4 WaterSurfacePS(WaterVertexOut input)
 {
     float3 P = input.ViewPos;
@@ -366,7 +398,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
 #endif
 
     // Metres covered by one pixel, for filtering the detail waves.
-    float footprint = max(length(ddx(P)), length(ddy(P)));
+    float3 dPdx = ddx(P), dPdy = ddy(P);
+    float footprint = max(length(dPdx), length(dPdy));
 
     // Swell (physics surface): exact analytic gradient.
     float4 swell = SwellNoise(input.NoiseCell, input.NoiseOffset);
@@ -378,7 +411,19 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float lostVariance = 0;
     float rippleBreakup = 0;
 
-    // Directional chop: sines with phases anchored at the camera in double on the CPU.
+    // The FFT waves; without them the directional chop: sines with phases anchored at the camera in double on the CPU.
+    bool fft = SeaTile.w > 0;
+    SeaWaves sea = (SeaWaves)0;
+    [branch] if (fft)
+    {
+        float scale = sqrt(seaState) * strength;
+        sea = SeaWavesAt(P, dPdx, dPdy, SeaRows, SeaTile.xyz, scale, SeaRough.xyz);
+        grad += sea.Long;
+        lostVariance = sea.Lost + SeaRough.w * scale * scale;
+        rippleBreakup = sea.Break * 0.7;
+        crest += sea.Break * 0.3 * scale;
+    }
+    else
     [unroll]
     for (uint i = 0; i < CHOP_WAVES; i++)
     {
@@ -406,7 +451,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         lostVariance += 0.5 * dot(hullWater.yz, hullWater.yz) * (1 - filt * filt);
     }
 
-    // Slope for the refraction shift: swell, chop and a ship's waves only, never calmed. The ripples change it from pixel to
+    // Slope for the refraction shift: swell, chop (the longest FFT tile) and a ship's waves only, never calmed. The ripples change it from pixel to
     // pixel and tore submerged objects into fragments; the calming switches off at the outline of anything just
     // under the surface and made the shift jump there (M5 fix). The shift still fades at the shore through depth.
     float3 refractGrad = grad - dot(grad, up) * up;
@@ -498,7 +543,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
 #endif
 
     // Two scrolling procedural ripple layers (3D gradient noise, lattice split at the camera).
-    [branch] if (QualityParams.w > 0)
+    grad += sea.Slope - sea.Long;
+    [branch] if (QualityParams.w > 0 && !fft)
     [unroll]
     for (uint r = 0; r < RIPPLE_LAYERS; r++)
     {
@@ -529,7 +575,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
     }
 
     // Gloss: base roughness + unresolved detail + how much the normal changes across the pixel.
-    float3 dnx = ddx(n), dny = ddy(n);
+    // Not the FFT waves': what a pixel cannot show of those is known (sea.Lost).
+    float3 dnx = ddx(fft ? refractGrad * calm : n), dny = ddy(fft ? refractGrad * calm : n);
     float pixelVariance = 0.5 * (dot(dnx, dnx) + dot(dny, dny));
     float variance = ShadingParams.y + lostVariance + pixelVariance;
     float gloss = GlossFromVariance(variance);
@@ -584,6 +631,15 @@ float4 WaterSurfacePS(WaterVertexOut input)
             float3 into = normalize(behind - P - V * 1e-4);
             float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);
             float lit = 0.5 * (SunShadow(P + into * min(0.29 * seen, 0.25 * pathBehind), pixel) + SunShadow(P + into * min(1.39 * seen, 0.75 * pathBehind), pixel));
+            // Light also comes sideways, out of the lit water around: right beside a hull the way down stays in its shade, and
+            // the strip along the waterline was nearly black. Three points a mean way of the light from here.
+            [branch] if (lit < 0.95 && dist < 300)
+            {
+                float3 away = normalize(up * dot(toSun, up) - toSun + V * 1e-3), side = cross(away, up);
+                float r = min(seen, 8);
+                float around = (SunShadowTap(P + away * r) + SunShadowTap(P + (side * 0.866 - away * 0.5) * r) + SunShadowTap(P - (side * 0.866 + away * 0.5) * r)) / 3;
+                lit = 1 - (1 - lit) * (1 - 0.6 * around);
+            }
             waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((1 - shadow) * 0.8 * lit * sunUp / M_PI);
         }
 
@@ -617,29 +673,28 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Beer-Lambert over the view path, plus the vertical path of the light reaching the seabed.
         float3 transmit = exp(-Absorption.rgb * path);
         float3 seabedLight = exp(-Absorption.rgb * vertical);
-        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * waterLight * (1 - transmit);
+        // What stands in the shade under water still gets the light of the water around it (0.4: a painted hull). Not at the
+        // waterline itself, or it would part from the dry hull above.
+        float bounced = 0.4 * (1 - shadow) * saturate(vertical * 3);
+        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * SkyParams.z * waterLight * (1 - transmit * (1 - bounced));
         // M7: light of the local lights scattered by the water under the surface, along the straight view ray (the seabed
         // and the lamps are drawn at their true place, PLAN 16.3 D3).
         float3 glow = LocalLightsInScatter(P, P / dist, min(pathBehind, 200), pixelF);
         body += glow;
         localDebug += glow;
 
-        // Surface reflection on top, weighted by Fresnel (Schlick, F0 0.02).
-        float F = 0.02 + 0.98 * pow(1 - saturate(dot(n, V)), 5);
+        // Surface reflection on top, weighted by what a sea this rough mirrors. The body loses this much and no more, or light
+        // goes missing (a dark strip along the horizon).
+        float F = SeaMirrors(dot(n, V), variance);
         SurfaceInterface specSurface = surface;
         specSurface.albedo = 0;
         specSurface.base_color = 0;
         specSurface.gloss = lerp(saturate(gloss * 0.6), gloss, calm);
         // A mirrored ray that dives meets the next wave, which mirrors the sky low over the horizon: keep it above the water
         // (below the horizon the sky map holds the dark ground).
-        float3 R = reflect(-V, n);
+        float3 R = reflect(-V, SeaFacing(n, V, variance));
         R = normalize(R + up * max(0.02 - dot(R, up), 0));
-        float3 nSky = normalize(V + R);
-        float3 skyReflection = AmbientSpecular(surface.f0, specSurface.gloss, nSky, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
-        // What a rough surface really mirrors of the sky, by the game's own table. At grazing angles that is less than Fresnel
-        // says: the body must lose this much and no more, or light goes missing (a dark strip along the horizon).
-        float2 envBrdf = AmbientBRDFTex.Sample(DefaultSampler, float2(specSurface.gloss, saturate(dot(nSky, V))));
-        float mirrored = saturate(0.02 * envBrdf.x + envBrdf.y);
+        float3 skyReflection = MirroredSky(R, specSurface.gloss, ambientFarFactor) * F;
         // Screen-space reflections replace the sky reflection where they hit, blended by confidence.
         float4 ssr = 0;
         // Looking steeply down, Fresnel leaves almost nothing of the reflection: skip the march (M5 cost).
@@ -648,14 +703,13 @@ float4 WaterSurfacePS(WaterVertexOut input)
             ssr = ScreenSpaceReflection(P, R, dist, specSurface.gloss, V);
             ssr.a *= saturate((F - 0.035) / 0.03);
             skyReflection = lerp(skyReflection, ssr.rgb * F, ssr.a);
-            mirrored = lerp(mirrored, F, ssr.a);
         }
-        float3 reflection = skyReflection + MainDirectionalLight(specSurface) * shadow;
+        float3 reflection = skyReflection + sunLight * SeaGlitter(n, V, toSun, variance);
         // M7: highlights of the local lights, stretched by the waves like the sun's.
-        float3 lightSpec = LocalLightsSurfaceAndFoam(specSurface, up, pixelF, localFoam);
+        float3 lightSpec = LocalLightsSurfaceAndFoam(specSurface, variance, up, pixelF, localFoam);
         reflection += lightSpec;
         localDebug += lightSpec;
-        shaded = body * (1 - mirrored) + reflection;
+        shaded = body * (1 - F) + reflection;
 
         // Shore foam (PLAN 5.7, 5.9), measured by the vertical water depth at the unshifted point behind, a
         // property of the world point. On a beach that varies slowly; on a vertical face (hull, block, rock) it
@@ -691,7 +745,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Seen from below, refraction near the critical angle magnifies every tilt of the surface: the window's edge
         // breaks up and wobbles with the waves, and patches outside it let light through. Tilt the normal more than
         // from above so the window is alive, not a clean circle.
-        float3 nb = -normalize(upAir - tangentGrad * 2.5);
+        float3 nb = -normalize(upAir - tangentGrad * (fft ? 1.4 : 2.5));      // the FFT waves are steeper
         float cosI = saturate(dot(nb, V));
         float3 T = refract(-V, nb, WATER_IOR);   // into the air; zero beyond the critical angle (~48.6 deg): Snell's window
         bool tir = dot(T, T) < 1e-6;
@@ -717,7 +771,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
             // Inside the window: the world above the water along the refracted ray. The sky comes from the game's
             // sky probes (the scene copy is taken before the atmosphere, so its sky is not the final one); the shore
             // and anything else above the water from the scene copy, where the ray lands on screen.
-            float3 airView = SampleIBL(float3(-T.x, T.y, T.z), frame_.Light.SkipIBLevels, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
+            float3 airView = MirroredSky(T, 1, ambientFarFactor);
             float projDepth;
             float2 uvT = ProjectToUv(P + T * 60, projDepth);
             [branch] if (projDepth > 0 && all(uvT > 0) && all(uvT < 1))
@@ -753,11 +807,21 @@ float4 WaterSurfacePS(WaterVertexOut input)
 #endif
     {
         shaded += AmbientDiffuse(albedo, n, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
-        if (debugView != DEBUG_LIGHTING)
-            shaded += AmbientSpecular(surface.f0, gloss, n, V, ambientFarFactor) * frame_.Light.ambientSpecularFactor;
-        shaded += MainDirectionalLight(surface) * shadow;
+        if (debugView == DEBUG_LIGHTING)
+            shaded += MainDirectionalLight(surface) * shadow;
+        else
+        {
+            // The same light as above, without what shows through
+            float3 toSun = -frame_.Light.directionalLightVec;
+            float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
+            float F = SeaMirrors(dot(n, V), variance);
+            float3 R = reflect(-V, SeaFacing(n, V, variance));
+            R = normalize(R + up * max(0.02 - dot(R, up), 0));
+            shaded = (shaded + albedo * sunLight * saturate(dot(toSun, n)) / M_PI) * (1 - F)
+                + MirroredSky(R, gloss, ambientFarFactor) * F + sunLight * SeaGlitter(n, V, toSun, variance);
+        }
         // M7: highlights of the local lights on the opaque sea.
-        float3 lights = LocalLightsSurfaceAndFoam(surface, up, pixelF, localFoam);
+        float3 lights = LocalLightsSurfaceAndFoam(surface, variance, up, pixelF, localFoam);
         shaded += lights;
         localDebug += lights;
     }
@@ -768,7 +832,9 @@ float4 WaterSurfacePS(WaterVertexOut input)
     for (uint c = 0; c < CHOP_WAVES; c++)
         chopAmp += ChopSlopeAmp(c) * strength / length(ChopK[c].xyz);
     float crestNorm = crest / max(WaveParams.x + chopAmp, 0.05);
-    float steep = length(tangentGrad);
+    if (fft)
+        chopAmp = 0.8 * strength * sqrt(seaState);
+    float steep = length(fft ? refractGrad * calm : tangentGrad);
     float foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
     foam *= saturate(0.45 + 0.9 * rippleBreakup);
     foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
@@ -920,6 +986,12 @@ VolumeOut UnderwaterVolumePS(float4 position)
     path = allDry ? 0 : max(path - dryPath, 0);
     bool pointDry = !surface && !sky && DryAt(q - dir * 0.02);
 #endif
+    // A ray that rises leaves the water, also where no surface was drawn: the drawn one is a mesh, and at the waterline a pixel
+    // can fall between it and the exact waves of the test above. Without this the sky there lost all its light and got none
+    // from the water: black dashes along the waterline, in a window and when the head goes under.
+    float rising = dot(ray, -normalize(PlanetCenterRadius.xyz)) / rayLen;
+    if (!surface && rising > 1e-3)
+        path = min(path, s / rising);
 
     float3 upC = -normalize(PlanetCenterRadius.xyz);
     float3 toSun = -frame_.Light.directionalLightVec;
@@ -1044,7 +1116,7 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     SurfaceInterface s = (SurfaceInterface)0;
     s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;
     float3 lamps;
-    LocalLightsSurfaceAndFoam(s, V, position.xy, lamps);
+    LocalLightsSurfaceAndFoam(s, 1, V, position.xy, lamps);
     float day = saturate(dot(toSun, up) * 8 + 0.2);
     float3 c = 0.62 * (sun * day * (0.6 + 0.6 * pow(saturate(dot(-V, toSun)), 4)) + sky + lamps);
     return float4(Fog(c, depth) * cover, cover);
