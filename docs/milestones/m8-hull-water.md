@@ -572,4 +572,11 @@ from inside and through the window from outside; two rooms with a door between; 
     steps left out do (`follow --lag 1.1`, `1.3`: the game's picture): see D3. That also explains the point left open above, the blunt
     boat that throws less water aside. Steps of the right length (`--hz 25`, `20`) give the V again, offline.
   - `StepTime` built; `field` checks the water's time against the game's from 25 to 120 fps, and `bowwave` measures it (`water_time`).
-    No more steps run than before. **Not played in the game yet.**
+    No more steps run than before. Played: next entry.
+- 2026-12-27, **`StepTime` played in the game**: `bowwave` and `openboat` pass, `water_time` 1.011. The pictures show the foam opening out at
+  the bow and lying in a collar one to three metres wide on both test boats; on the user's boat it is wider than before, still slim, as its bow is.
+  - With the ship's water: 41.8 fps (`bowwave`, 41.7 before the change), the user's boat 31.3 (30.9). Its small test boat, really under way
+    this time: 36.6 fps with dry holds, 40.8 without. The user's boat without them: 35.0.
+  - `bowwave` without the ship's water gave 60.9 fps, 50.9 in the run before, with the same settings: that number is not steady from run
+    to run, so what the ship's water costs is known only as "9 to 19 fps". Open.
+  - Seen in the pictures: drops of spray come over the rail and fall on the deck; the large boat's foam is torn into separate strips along its sides.
