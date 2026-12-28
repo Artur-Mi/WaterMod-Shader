@@ -242,6 +242,7 @@ def _bow_wave(mcp, scene, folder):
             break
     if state["shown"] != "True":
         return faults + ["the boat under way makes no waves"], {**now, **state}
+    mcp.run(WAIT, timeout=60, ticks=600)                     # the foam behind the boat needs some seconds to gather
     views = (("bow", (24, 3, 9), (6, 0.5, 0)), ("stern", (-26, 6, 0), (0, 0, 0)), ("top", (0, 45, 1), (0, 0, 0)), ("side", scene.eye, scene.target))
     mcp.run(FPS, fps=1000)                                   # what the machine can do
     try:

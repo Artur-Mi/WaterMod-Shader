@@ -22,7 +22,7 @@ against the 2.0 ms proposed: the middle row of the gate. The budget itself is st
 
 **Step 5 is in the sea** (seen in the pictures of the scene `bowwave`; the user's word on the look is open): with `HullWater` on (default off), the nearest moving ship's simulated water lifts and tilts the sea
 around it. The gate's trims are **not** in: the band is still 3 m deep and the box 55 × 31.5 m, as in the look the user
-accepted; whether they are needed is decided on the cost the scene `bowwave` reports. The foam trail (step 6) is built too and not played in the game yet; nor is the spray (step 7).
+accepted; whether they are needed is decided on the cost the scene `bowwave` reports. The foam trail (step 6) and the spray (step 7) are played in the game too, by the same scene; the look is not yet confirmed by the user.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -511,3 +511,12 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   Checked by `tools/fluid.py field`: of 1024 particles of every kind exactly the right ones are listed, a drop is drawn within
   2 cm of its place in the world with its right distance, and not at all behind a wall, on four ships anywhere on the planet.
   **Not checked without the game:** its light, its blending into the picture, and what steps 6 and 7 cost.
+- 2026-12-27, **steps 6 and 7 played in the game** (scene `bowwave`, passes: around the boat the picture differs by 22.4 from the
+  one with the waves switched off, which differs by 1.8 from itself). A boat of 22 x 8 m at 10 m/s leaves foam at both sides and
+  behind it, the bow throws spray, nothing at rest, no errors. **44.7 fps with the ship's water, 55.8 without, in the same view**
+  (GTX 1050 Ti, 5.5 ms a step). Whether it looks right is the user's to say. Seen in the pictures:
+  - The bow in the sun is one flat white: 89 % of its pixels there are at the top of the scale. In the shade the same foam shows
+    its threads. Open.
+  - A dark patch right behind the stern, where the water lies in the boat's shade. It is there without the waves too, smaller. Not
+    explained yet, open.
+  - The first four pictures were taken before the foam had gathered; the scene waits 10 s now (not played since).
