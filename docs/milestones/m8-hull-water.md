@@ -593,7 +593,7 @@ from inside and through the window from outside; two rooms with a door between; 
   - Deck: clear on the small test boat, not on the user's: fainter drops still over the bow.
   - fps: `bowwave` 39.2 with the ship's water, 51.9 without; `openboat` 39.4 with dry holds, 38.8 without; the user's boat 33.0
     and 36.1. Within what these numbers differ from run to run, so no cost seen.
-- 2026-12-27, **thin decks**. Built, checked offline, **not played yet**. `OffDeck` asked how deep the hull is below a drop, 0.4 m for
+- 2026-12-27, **thin decks**. Built, checked offline, played the same day (`openboat` with the user's boat: no drops over its deck in the pictures, 32.7 fps with dry holds, 35.3 without). `OffDeck` asked how deep the hull is below a drop, 0.4 m for
   none at all. A small ship's deck is one 0.5 m block, 0.25 m deep at most, and a panel is never inside: there drops were only fainter.
   It now asks how near the hull comes to the line straight down. `field` had the same mistake, as it copied the rule; it now goes by the
   blocks, and has a fifth boat with a thin deck. There the old rule got 43 wrong and on the others 8 to 10, the new one none.
