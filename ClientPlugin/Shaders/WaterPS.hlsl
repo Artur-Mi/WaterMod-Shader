@@ -802,8 +802,15 @@ float4 WaterSurfacePS(float4 position)
                     else s1 = m;
                 }
                 ownPath = s1;
+                // Out over the sea it is air first, and a view that rises leaves the sea again
+                float deepOut = UnderwaterParams.y - dot(up, P + on * s1), climb = dot(on, up), sea = pathBehind - s1;
+                if (deepOut < 0)
+                    sea = climb < -1e-3 ? max(sea + deepOut / -climb, 0) : 0;
+                else if (climb > 1e-3)
+                    sea = min(sea, deepOut / climb);
+                pathBehind = s1 + sea;
                 float3 daylight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * sunUp / M_PI + SkyLight(up, 1) * frame_.Light.ambientDiffuseFactor;
-                beyond = WaterInScatter(daylight, max(UnderwaterParams.y - dot(up, P + on * s1), 0), dot(on, up), pathBehind - s1) * OutOfWater * exp(-Absorption.rgb * s1);
+                beyond = WaterInScatter(daylight, max(deepOut, 0), climb, sea) * OutOfWater * exp(-Absorption.rgb * s1);
             }
         }
 #endif
@@ -815,12 +822,20 @@ float4 WaterSurfacePS(float4 position)
             float lit = 0.5 * (SunShadowBeside(first, shadowMap) + SunShadowBeside(second, shadowMap));
             // Light also comes sideways, out of the lit water around: right beside a hull the way down stays in its shade, and
             // the strip along the waterline was nearly black. Three points a mean way of the light from here.
-            // Not into a room: its plates are between it and that water.
-            [branch] if (lit < 0.95 && dist < 300 && !Indoors)
+            [branch] if (lit < 0.95 && dist < 300)
             {
                 float3 away = normalize(up * dot(toSun, up) - toSun + V * 1e-3), side = cross(away, up);
                 float r = min(seen, 8);
-                float around = (SunShadowBeside(P + away * r, shadowMap) + SunShadowBeside(P + (side * 0.866 - away * 0.5) * r, shadowMap) + SunShadowBeside(P - (side * 0.866 + away * 0.5) * r, shadowMap)) / 3;
+                float3 beside[3] = { P + away * r, P + (side * 0.866 - away * 0.5) * r, P - (side * 0.866 + away * 0.5) * r };
+                float around = 0;
+                [unroll] for (int b = 0; b < 3; b++)
+                {
+#ifdef DRY_ROOMS
+                    // In a room only out of its own water: its plates are between it and the sea
+                    [branch] if (Indoors && !RoomAt(beside[b])) continue;
+#endif
+                    around += SunShadowBeside(beside[b], shadowMap) / 3;
+                }
                 lit = 1 - (1 - lit) * (1 - 0.6 * around);
             }
             waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((1 - shadow) * 0.8 * lit * sunUp / M_PI);

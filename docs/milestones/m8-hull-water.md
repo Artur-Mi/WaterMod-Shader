@@ -2,7 +2,7 @@
 
 Status (2026-12-28): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
 the sea) played in game by the scene `bowwave`, dearer than its budget. The user has not confirmed any of them in game yet. Step 7b (flooding): the levels were
-played in game by the scene `flooding`; the simulated burst played in game the same day, with faults that are fixed offline since.
+played in game by the scene `flooding`; the simulated burst passes the same scene since that day.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -27,7 +27,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 
 **Step 7b, flooding:** rooms with a hole fill as a level, through the hole's real size, and drain when tight again (`Flood`,
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
-climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, the window, dark foam and lost fps, are fixed offline (`fluid.py surface --waterline 5 --roof 1`), **not played since**.
+climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day; behind the room's water a window's glass still loses its tint.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -713,7 +713,7 @@ from inside and through the window from outside; two rooms with a door between; 
     level only 54. Water shoots in, foams, climbs and settles into the level (film for the user). My 46 fps worked out before were too many: a step grew from 4.4 to 9.2 ms as the room filled.
   - Ultra's foam, from astern: at least as much as High's. High 44 to 47 fps there, Ultra 34 to 37.
   - Faults: the sea in the room's window drawn as the room's own water, bright, with dark arcs; foam darker than the water in a dark room; the fps above.
-- 2026-12-28, **those faults fixed**. Built, checked offline, **not played yet**. Offline scene with a deck over the hold and a window beside the hole (`--roof 1`): it showed all three.
+- 2026-12-28, **those faults fixed**. Built, checked offline; played next (below). Offline scene with a deck over the hold and a window beside the hole (`--roof 1`): it showed all three.
   - *The window.* Particles of the sea outside reached into the window's plate, and the smoothing carried them on through it. Now they stay out of plates; in a plate there is water only where some
     lies on it in the room. The sea in the window is as without a burst.
   - *Dark foam.* The foam was right, the water too bright: it took sunlight sideways out of the lit sea, through the plates. Not in a room any more. What is seen through the hole beyond the room
@@ -723,5 +723,15 @@ from inside and through the window from outside; two rooms with a door between; 
     1 700 to 1 900 m³ take up some 1 450. The surface's sums are packed in two numbers for each cell instead of four, and walls count as water when a particle asks whether it is deep.
     A step after 32 to 36 s: 9.0 ms before, 5.5 now, of it the surface 5.3 and 1.8. Worked out from the run above: about 40 fps at the end instead of 35.
   - In 24 views without flooding no pixel differs. A flooded room's water changes a little where it lies in the shade.
+- 2026-12-28, **played again** (same machine and settings; no error of the plugin in the log).
+  - `flooding` passes: through the door 0, 25, 46, 67, 92 m³, through the hole 0 to 238 m³ in 17 readings, the simulation shown in 15; full 0.22 m under the sea; 57.3 fps at the window when full.
+  - The ship of 50 m, High: 75.8 fps with a dry hold; while it bursts 48.3, 37.7, 37.1, 42.9, 45.7, 46.3, 41.9 fps, every 5 s up to 36 s (286 to 1 707 m³). **A step stays at 5.4 to 5.6 ms** as the hold fills;
+    it grew to 9.2 before. The end, which had been slowest, has 42 to 46 fps instead of 35. The same view with the level only: 60 to 67 fps (54 in the run before).
+  - In the window no bright patch and no arcs in the first second any more; the water in the dark room is dark, and foam lighter than it.
+  - Still wrong: **the sea behind the room's water and a window is far brighter than through the bare window**. The colour is right: with the pane broken out there is no seam (0.97 to 1.02 times). It is the pane:
+    the game draws glass after the sea, the room's water stands before it and hides it, and with it its tint. That lets 0.13, 0.17, 0.28 of the sky through (r, g, b, off the pictures), and 0.04, 0.10, 0.17
+    of the sea. Only a room's water knows no glass; to darken it there the shader has to know which of a room's walls are glass. Not built.
+  - Two smaller ones, fixed after the run, checked offline only: a view that left the room over the sea took the sky for endless water (dark shapes at the top of the window), and the water along the
+    shaded side of an open hold was too dark, as it got no light from the sunlit water in the same hold.
 - 2026-12-28, **Ultra's foam** (fault from the run above). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.
