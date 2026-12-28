@@ -15,8 +15,9 @@ namespace FluidBox
     /// </summary>
     static class SprayCheck
     {
+        /// <param name="solid">the ship in boxes, grid frame (m)</param>
         /// <param name="surface">the sea's real distance from the planet's centre, in a direction</param>
-        public static void Run(Gpu gpu, HullBox box, FieldOnGpu field, Vector3D centre, Func<Vector3D, double> surface, int seed, Action<string, double, double, string> say)
+        public static void Run(Gpu gpu, HullBox box, FieldOnGpu field, Vector3D centre, Func<Vector3D, double> surface, int seed, BoundingBox[] solid, Action<string, double, double, string> say)
         {
             const int pool = 1024, width = 1280, height = 720, sum = 8;
             const float near = 0.05f, blend = 0.25f;
@@ -59,21 +60,27 @@ namespace FluidBox
                 Vector3 AnyPlace(double side) => new Vector3((float)(side + rnd.NextDouble() * (box.Nx * box.Dx - 2 * side)) / box.Dx, (float)(box.Rest + 0.3 + 3 * rnd.NextDouble()) / box.Dx, (float)(side + rnd.NextDouble() * (box.Nz * box.Dx - 2 * side)) / box.Dx);
                 Vector3 AnyWay() => new Vector3((float)rnd.NextDouble() * 12 - 6, (float)rnd.NextDouble() * 6, (float)rnd.NextDouble() * 12 - 6);
 
-                // Beside the ship (1) or over its deck (0), and how sure that is: the GPU's filter and swell are some cm off
+                // Beside the ship or over its deck, from the blocks themselves, not from the distances the shader uses. Not sure near
+                // the edge, where drops fade
+                BoundingBox Grown(BoundingBox b, Vector3 by) => new BoundingBox(b.Min - by, b.Max + by);
                 bool Beside(Vector3 cells, out bool sure)
                 {
-                    float deep = 0;
                     Vector3 m = cells * box.Dx;
                     Vector3D at = box.Corner + box.X * m.X + box.Z * m.Z + box.Y * box.Rest;
                     float rise = (float)(surface(Vector3D.Normalize(at - centre)) - (at - centre).Length());
-                    for (float d = 0.4f; d < 7; d += 0.3f + 0.4f * d)
+                    bool over = false, close = false;
+                    for (float d = 0; d < 6.9f; d += 0.02f)
                     {
                         var p = new Vector4(m.X, m.Y + rise - d, m.Z, 1);
-                        var q = new Vector3(Vector4.Dot(box.H.FieldX, p), Vector4.Dot(box.H.FieldY, p), Vector4.Dot(box.H.FieldZ, p));
-                        deep = Math.Min(deep, field.Field.At(field.Field.Origin + q * field.Field.Cell));
+                        var q = field.Field.Origin + new Vector3(Vector4.Dot(box.H.FieldX, p), Vector4.Dot(box.H.FieldY, p), Vector4.Dot(box.H.FieldZ, p)) * field.Field.Cell;
+                        foreach (var b in solid)
+                        {
+                            over |= Grown(b, new Vector3(-0.3f, 0, -0.3f)).Contains(q) != ContainmentType.Disjoint;
+                            close |= Grown(b, new Vector3(0.9f * field.Field.Cell + 0.05f)).Contains(q) != ContainmentType.Disjoint;
+                        }
                     }
-                    sure = Math.Abs(deep + 0.396f) > 0.1f;
-                    return deep > -0.396f;
+                    sure = over || !close;
+                    return !over;
                 }
                 Vector3 SurePlace(double side, bool beside)
                 {

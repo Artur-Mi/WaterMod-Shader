@@ -59,6 +59,7 @@ namespace FluidBox
             Shapes();
             Pace();
             for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
+            Placement(gpu, 5, true);
             DryCheck.Run(gpu, Say);
             SeaScene.Check(gpu, Say);
             Console.WriteLine(faults == 0 ? "field: ok" : $"field: {faults} faults");
@@ -145,12 +146,33 @@ namespace FluidBox
             Say("its side", Math.Abs(ship.At(new Vector3(100, 30, -1.25f))), 0.02);
         }
 
+        /// <summary>A small catamaran, 12 x 5 m: the deck lies on two narrow hulls, with nothing but air and sea below it.</summary>
+        static HullField ThinDeck(out BoundingBox[] solid)
+        {
+            var full = HullField.CoverageOf(new[] { new Vector3(-1, -1, -1), new Vector3(1, -1, -1), new Vector3(-1, 1, -1), new Vector3(1, 1, -1),
+                new Vector3(-1, -1, 1), new Vector3(1, -1, 1), new Vector3(-1, 1, 1), new Vector3(1, 1, 1) }, 1);
+            var blocks = new List<HullField.Block>();
+            for (int x = 0; x < 24; x++)
+            for (int z = 0; z < 10; z++)
+            for (int y = 0; y < 4; y++)
+            {
+                var at = new Vector3I(x, y, z);
+                if (y < 3 ? z == 0 || z == 9 : x < 12) blocks.Add(new HullField.Block { Min = at, Max = at, Coverage = full });
+                else if (y == 3) blocks.Add(new HullField.Block { Min = at, Max = at, Lo = new Vector3(at) * 0.5f - new Vector3(0.25f, 0.03f, 0.25f), Hi = new Vector3(at) * 0.5f + new Vector3(0.25f, 0.03f, 0.25f) });
+            }
+            solid = new[] { new BoundingBox(new Vector3(-0.25f, 1.25f, -0.25f), new Vector3(5.75f, 1.75f, 4.75f)), new BoundingBox(new Vector3(5.75f, 1.47f, -0.25f), new Vector3(11.75f, 1.53f, 4.75f)),
+                new BoundingBox(new Vector3(-0.25f), new Vector3(11.75f, 1.25f, 0.25f)), new BoundingBox(new Vector3(-0.25f, -0.25f, 4.25f), new Vector3(11.75f, 1.25f, 4.75f)) };
+            return new HullField(blocks, 0.5f, 1, 1);
+        }
+
         /// <summary>A rolling, pitching and turning boat on a swell: where the GPU has it, and that its velocity carries it there.</summary>
-        static void Placement(Gpu gpu, int seed)
+        /// <param name="thin">only the spray, over a boat whose deck is one small block thick, and panels ahead</param>
+        static void Placement(Gpu gpu, int seed, bool thin = false)
         {
             var rnd = new Random(seed);
             Vector3D Any() => Vector3D.Normalize(new Vector3D(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
-            var field = HullBox.TestBoat();
+            var solid = new[] { new BoundingBox(new Vector3(-1.25f), new Vector3(18.75f, 3.75f, 6.25f)) };
+            var field = thin ? ThinDeck(out solid) : HullBox.TestBoat();
             const double radius = 60000;
             const float speed = 0.1f, scale = 3;     // 2.5 times the usual speed, so that the swell's rise counts
             var centre = Any() * 1e6;
@@ -237,8 +259,13 @@ namespace FluidBox
             for (int i = 0; i < n; i++)
                 if (Math.Abs(a0[2 * i].X) < 1) drift.Add(Math.Abs(a1[2 * i].X - a0[2 * i].X) / dt);
             drift.Sort();
+            if (thin)
+            {
+                SprayCheck.Run(gpu, box, on, centre, dir => Surface(dir, timer1), seed, solid, (what, much, most, unit) => Say(what, much, most, unit));
+                return;
+            }
             PatchCheck.Run(gpu, box, seed, (what, much, most, unit) => Say(what, much, most, unit));
-            SprayCheck.Run(gpu, box, on, centre, dir => Surface(dir, timer1), seed, (what, much, most, unit) => Say(what, much, most, unit));
+            SprayCheck.Run(gpu, box, on, centre, dir => Surface(dir, timer1), seed, solid, (what, much, most, unit) => Say(what, much, most, unit));
             PatchCheck.Foam(gpu, ship, water, world0, seed, (what, much, most, unit) => Say(what, much, most, unit));
             Say($"boat {seed}: the hull's own velocity against its motion (95 % of {drift.Count} points)", drift[(int)(0.95 * drift.Count)], 0.15, "m/s");
         }

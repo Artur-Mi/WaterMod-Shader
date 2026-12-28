@@ -1804,14 +1804,19 @@ StructuredBuffer<SprayParticle> Particles : register(t0);
 StructuredBuffer<int> Top : register(t1);           // K_TOP
 #endif
 
-// 1 beside the ship, 0 over it: the air holds drops back, the ship drives on under them, and they rained on the deck. Soft over
-// the last 0.4 m to the rail. An open hold is filled in the hull's volume, so it counts as deck.
+// 1 beside the ship, 0 over it: the air holds drops back, the ship drives on under them, and they rained on the deck. An open hold
+// is filled in the hull's volume, so it counts as deck. Asks how near the hull comes to the line straight down, not how deep that
+// line goes: a deck one block thick is nowhere deep, and a panel fills so little of its cell that it is never inside at all.
 float OffDeck(float3 pm)
 {
-    float deep = 0;
-    [loop] for (float d = 0.4; d < 7; d += 0.3 + 0.4 * d)
-        deep = min(deep, HullSdf(pm - float3(0, d, 0)));
-    return saturate(1 + deep / 0.4);
+    float least = 0.5 * FieldSize.w, near = 1e9, d = 0;     // half a cell; a panel in the middle of its cell is a little nearer
+    [loop] for (int i = 0; i < 70 && d < 7 && near > least; i++)
+    {
+        float s = HullSdf(pm - float3(0, d, 0));
+        near = min(near, s);
+        d += max(s - least, 0.1);
+    }
+    return saturate((near / least - 1) / 0.6);
 }
 
 [numthreads(GROUP, 1, 1)]

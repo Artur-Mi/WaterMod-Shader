@@ -580,10 +580,20 @@ from inside and through the window from outside; two rooms with a door between; 
   - `bowwave` without the ship's water gave 60.9 fps, 50.9 in the run before, with the same settings: that number is not steady from run
     to run, so what the ship's water costs is known only as "9 to 19 fps". Open.
   - Seen in the pictures: drops of spray come over the rail and fall on the deck; the large boat's foam is torn into separate strips along its sides.
-- 2026-12-27, **deck, side foam and window** (asked for by the user: "fix them"). Built, checked offline, **not played in the game yet**:
+- 2026-12-27, **deck, side foam and window** (asked for by the user: "fix them"). Built, checked offline, played the same day (next entry):
   - No spray over the deck (`OffDeck` in `K_SPRAYLIST`): a drop with the hull under it is not drawn, softly over the last 0.4 m to the
     rail. `field` lists drops over four ships: exactly those over the deck are left out.
   - Foam takes a random walk (`Churn`, 0.4 m2/s) for the eddies the grid does not have. Without it foam gathers in lines along the hull. Drawn
     offline at 0, 0.12, 0.25 and 0.5: lines at 0, lace from 0.25 on, the collar at the bow the same.
   - The window: see [sea-surface](sea-surface.md#still-open).
   - Drops were drawn as if steps were always 1/30 s; the step's real length now goes along (`PatchParams.z`).
+- 2026-12-27, **played** (`dryroom`, `bowwave`, `openboat`, and `openboat` with the user's boat; all passed). In the pictures:
+  - Window: the strip is gone, 0.96 at the line (0.68 before).
+  - Side foam: lace instead of lines, on all three boats.
+  - Deck: clear on the small test boat, not on the user's: fainter drops still over the bow.
+  - fps: `bowwave` 39.2 with the ship's water, 51.9 without; `openboat` 39.4 with dry holds, 38.8 without; the user's boat 33.0
+    and 36.1. Within what these numbers differ from run to run, so no cost seen.
+- 2026-12-27, **thin decks**. Built, checked offline, **not played yet**. `OffDeck` asked how deep the hull is below a drop, 0.4 m for
+  none at all. A small ship's deck is one 0.5 m block, 0.25 m deep at most, and a panel is never inside: there drops were only fainter.
+  It now asks how near the hull comes to the line straight down. `field` had the same mistake, as it copied the rule; it now goes by the
+  blocks, and has a fifth boat with a thin deck. There the old rule got 43 wrong and on the others 8 to 10, the new one none.

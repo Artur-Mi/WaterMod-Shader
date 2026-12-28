@@ -131,7 +131,7 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
 
 ## Still open
 
-- The band in the window: a fix is built, not played yet (2026-12-27). The pane is not the cause. The view without it
+- The band in the window: fixed, seen in the scene `dryroom` (2026-12-27): 0.96 at the line, 0.68 before, 1 is no strip. The user has yet to judge it. The pane is not the cause. The view without it
   (`window_no_glass`, 0.97) had dry rooms off, so there the sea was measured against itself; that picture is taken no more. The
   strip is the open sea, dimmed by the pane as much as the sky is. The water below it was too bright: light that leaves water for air
   gets 1 / 1.33² as bright, which the view from above had (`BodyLight`) and the view out of a dry room had not (`OutOfWater` in
