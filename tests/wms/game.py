@@ -268,9 +268,23 @@ def _bow_wave(mcp, scene, folder):
     now["hull_failed"] = read()["hull_failed"]
     if now["hull_failed"] == "True":
         faults.append("the hull water switched itself off")
+    now["bow_burnt"] = _burnt((folder / "bow.jpg").read_bytes())
+    if now["bow_burnt"] > 0.3:
+        faults.append(f"the foam at the bow is one flat white: {now['bow_burnt']} of it at the top of the scale")
     if now["differs"] < 1.5 * now["by_itself"]:
         faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
     return faults, now
+
+
+def _burnt(picture):
+    """Share of the bright pixels at the boat, seen from ahead, that are pure white. 0.64 before the fix of 2026-12-27."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("RGB")
+    w, h = image.size
+    least = [min(p) for p in image.crop((int(0.347 * w), int(0.45 * h), int(0.653 * w), int(0.622 * h))).getdata()]
+    bright = [v for v in least if v >= 170]
+    return round(sum(1 for v in bright if v >= 248) / max(len(bright), 1), 2)
 
 
 def _wet(picture, top, bottom):

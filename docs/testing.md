@@ -33,7 +33,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `bowwave` (M8 step 5) drives a boat at 10 m/s with `HullWater` on, the camera going along: nothing at rest; under way the
   water at the hull must change when the waves are switched off, by more than it does by itself in the same time. Reports the
   frame rate with and without and leaves pictures from the side, the bow, the stern and above. Played 2026-12-27: passes, with
-  foam and spray (steps 6 and 7). It has waited 10 s for the foam to gather before its pictures since then, not played.
+  foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
+  before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
 - `waterline` looks along the sea with the eyes at its level while the waves pass: no black pixels. Played
   2026-12-27: failed, fixed, passes.
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view

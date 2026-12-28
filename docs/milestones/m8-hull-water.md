@@ -520,3 +520,14 @@ has a volume (`dev:ClientPlugin/Bridge/ModWakeHiding.cs`), the probe removed, a 
   - A dark patch right behind the stern, where the water lies in the boat's shade. It is there without the waves too, smaller. Not
     explained yet, open.
   - The first four pictures were taken before the foam had gathered; the scene waits 10 s now (not played since).
+- 2026-12-27, **the white bow and the dark patch**, fixed and played in the game (scene `bowwave`, passes; the user chose this fix).
+  - Thick foam got heaps and hollows (`HullFoamRelief`), is less white than thin foam, and the spray over it is dimmer. Of the
+    bright pixels at the bow, seen from ahead, 64 % were pure white, now none; the scene fails over 30 %.
+  - The dark patch was the boat's own shadow. The sea took all sunlight from the water body where its surface is in shadow. Now two
+    more shadow lookups, 0.29 and 1.39 mean path lengths down the view ray, give back up to 80 % of it (`waterLight` in
+    `WaterPS.hlsl`). Only pixels in shadow pay. **This changes the sea without ships' water too:** shadows of ships on it are paler; a
+    shadow wide enough to cover those points (a mountain's) should stay as it was, by the arithmetic, not looked at in the game.
+  - Left: a narrow, nearly black strip along the waterline on the shaded side, where one looks at the hull's own shaded side
+    under water.
+  - 43.2 fps with the ship's water, 52.0 without. The sea itself takes 7.5 ms, 7.4 in the run before. The foam at the bow comes
+    and goes between pictures of the same view; probably the swell, which lifts and drops the sea at a boat held at one height.

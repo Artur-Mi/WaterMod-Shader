@@ -40,6 +40,13 @@ float2 HullFoamAt(float2 texel)
     float edge = min(min(texel.x, texel.y), min(FOAM_N - texel.x, FOAM_N - texel.y));
     return edge <= 0 ? 0 : HullFoamMap.SampleLevel(HULL_SAMPLER, texel / FOAM_N, 0) * (saturate(edge / 8) * FoamParams.x);
 }
+// Thick foam lies in heaps and hollows: without them a bow full of it is one flat white. x: 0 in a hollow, 1 on a heap; yz: slope
+// along the map's axes
+float3 HullFoamRelief(float2 w, float footprint)
+{
+    float3 a = FoamNoise(w * 0.9 + 7), b = FoamNoise(w * 2.7 + 17), c = FoamNoise(w * 7.1 + 5) * saturate(1.2 - footprint * 8);
+    return float3(saturate(0.5 + 0.45 * a.x + 0.3 * b.x + 0.2 * c.x), a.yz * 0.09 + b.yz * 0.095 + c.yz * 0.057);
+}
 // How much of a point foam covers: thick foam is closed, thinning foam opens into cells and then threads. w: metres, fixed in
 // the world; footprint: a pixel's size there (m)
 float HullFoamCover(float2 w, float amount, float footprint)

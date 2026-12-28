@@ -576,6 +576,16 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float sunUp = saturate(dot(toSun, up));
         float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
         float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        // What shines out of the water comes from metres below, where sunlight that went in beside a shadow arrives too: a
+        // ship's shadow on deep water is only a little darker, a mountain's as dark as ever. A part stays with the surface.
+        float3 waterLight = bodyLight;
+        [branch] if (shadow < 0.99 && sunUp > 0.05)
+        {
+            float3 into = normalize(behind - P - V * 1e-4);
+            float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);
+            float lit = 0.5 * (SunShadow(P + into * min(0.29 * seen, 0.25 * pathBehind), pixel) + SunShadow(P + into * min(1.39 * seen, 0.75 * pathBehind), pixel));
+            waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((1 - shadow) * 0.8 * lit * sunUp / M_PI);
+        }
 
         // Deep water: nothing behind survives the absorption (< 0.1 %): skip the seabed and caustics (M5 cost).
         float minSigma = min(Absorption.r, min(Absorption.g, Absorption.b));
@@ -607,7 +617,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Beer-Lambert over the view path, plus the vertical path of the light reaching the seabed.
         float3 transmit = exp(-Absorption.rgb * path);
         float3 seabedLight = exp(-Absorption.rgb * vertical);
-        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * bodyLight * (1 - transmit);
+        float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * waterLight * (1 - transmit);
         // M7: light of the local lights scattered by the water under the surface, along the straight view ray (the seabed
         // and the lamps are drawn at their true place, PLAN 16.3 D3).
         float3 glow = LocalLightsInScatter(P, P / dist, min(pathBehind, 200), pixelF);
@@ -802,7 +812,9 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float2 here = HullFoamTexel(P);
         float2 rise = float2(HullFoamAt(here + float2(0.5, 0)).x - HullFoamAt(here - float2(0.5, 0)).x,
             HullFoamAt(here + float2(0, 0.5)).x - HullFoamAt(here - float2(0, 0.5)).x);
-        rise = rise * 0.8 + 0.35 * foamRough;
+        float heap = saturate(hullFoam.x * 1.6 - 0.2);
+        float3 relief = HullFoamRelief(foamAt, footprint);
+        rise = rise * 0.8 + 0.35 * foamRough + relief.yz * heap;
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
         float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14);
         float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
@@ -810,7 +822,9 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
         float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
         shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
-        float3 white = ShadingParams.z * grain * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
+        // Closed foam is wet: less white than a thread on dark water, its hollows more so, with some of the water's blue
+        float3 tone = lerp(1, lerp(float3(0.35, 0.40, 0.42), 0.88, relief.x), heap);
+        float3 white = ShadingParams.z * grain * tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
         shaded = lerp(shaded, white, cover);
         foam = max(foam, cover);
     }
@@ -1032,7 +1046,7 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     float3 lamps;
     LocalLightsSurfaceAndFoam(s, V, position.xy, lamps);
     float day = saturate(dot(toSun, up) * 8 + 0.2);
-    float3 c = 0.85 * (sun * day * (0.6 + 0.6 * pow(saturate(dot(-V, toSun)), 4)) + sky + lamps);
+    float3 c = 0.62 * (sun * day * (0.6 + 0.6 * pow(saturate(dot(-V, toSun)), 4)) + sky + lamps);
     return float4(Fog(c, depth) * cover, cover);
 }
 #else
