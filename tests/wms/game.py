@@ -272,7 +272,7 @@ def _bow_wave(mcp, scene, folder):
     if now["bow_burnt"] > 0.3:
         faults.append(f"the foam at the bow is one flat white: {now['bow_burnt']} of it at the top of the scale")
     now["hull_strip"] = max(_hull_strip(shots[1]), _hull_strip((folder / "stern.jpg").read_bytes()))
-    if now["hull_strip"] > 0.05:
+    if now["hull_strip"] > 0.08:
         faults.append(f"a nearly black strip along the hull at the waterline ({now['hull_strip']} % of the picture)")
     if now["differs"] < 1.5 * now["by_itself"]:
         faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
@@ -327,11 +327,21 @@ def _dip(picture, left, top, right, bottom):
 
 
 def _hull_strip(picture):
-    """Share (%) of nearly black water: in the shade right beside the hull, before the fix of 2026-12-27, 0.11 to 0.17."""
+    """Share (%) of nearly black water: in the shade right beside the hull, before the fix of 2026-12-27, 0.11 to 0.17.
+    The seams of the boat's armour count too: 0.05 of it."""
     import io
     from PIL import Image
     pixels = list(Image.open(io.BytesIO(picture)).convert("RGB").getdata())
     return round(100 * sum(1 for r, g, b in pixels if r < 20 and 28 < b < 60) / len(pixels), 3)
+
+
+def _too_blue(picture):
+    """Share (%) of the water that is a blue no sky has: where the mirrored sky lost its red and green (3.4 at dusk on 2026-12-27)."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("RGB")
+    pixels = list(image.crop((0, image.height // 2, image.width, image.height)).getdata())
+    return round(100 * sum(1 for r, g, b in pixels if b > 70 and b > 2.2 * g) / len(pixels), 2)
 
 
 def _strip(picture):
@@ -470,6 +480,12 @@ def run(mcp, scene, log):
             now["sea_waves"] = mcp.run('Console.Write(Static("Render.SeaWaves", "Shown"));', timeout=20).strip()
             if now["sea_waves"] != "True":
                 faults.append("the FFT waves are not there")
+            now["air"] = mcp.run('Console.Write(Static("Render.SeaAir", "State"));', timeout=20).strip()
+            if now["air"] != "1":
+                faults.append(f"the map of the mirrored air is not there ({now['air']})")
+            now["too_blue"] = _too_blue(with_it)
+            if now["too_blue"] > 0.3:
+                faults.append(f"patches of a blue that no sky has ({now['too_blue']} % of the water)")
             mcp.run(SWITCH, timeout=60, on=True)
             mcp.run(SET, timeout=20, pairs="SeaWaves=false")
             mcp.run(WAIT, timeout=60, ticks=660)

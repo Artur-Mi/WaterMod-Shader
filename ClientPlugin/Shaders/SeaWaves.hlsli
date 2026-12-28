@@ -77,11 +77,4 @@ float SeaGlitter(float3 n, float3 v, float3 l, float variance)
     return min(f * facets / (4 * sqrt(nv * nv + 0.08 * a2)), 4) * saturate(dot(n, l) * 20 + 0.5);
 }
 
-// The air in the game's sky maps is painted weaker and greyer than the air one sees: back to its strength and colour. sky: x how
-// much stronger (0: no such air), y the part of grey mixed in.
-float3 SeaSky(float3 c, float2 sky)
-{
-    return max(c - dot(c, float3(0.3, 0.59, 0.11)) * sky.y, 0) * (sky.x / (1 - sky.y));
-}
-
 #endif

@@ -44,8 +44,8 @@ progress log.
 | **M8** | Hull water: bow wave, wash, foam and spray from a fluid simulation that follows the hull | Step 1 measured in game, step 2's look accepted by the user, step 3 (real ships' hulls, a debug view) tested in game 2026-12-27 (scene `hullshape`), not yet confirmed by the user; step 4 (dry rooms) tested in game 2026-12-27 (scene `dryroom`), not yet confirmed by the user; step 5 (the bow wave in the sea, `HullWater`, default off) played in game 2026-12-27 (scene `bowwave`), over its cost budget, look not yet confirmed by the user; steps 6 and 7 (foam trail, spray) played in game 2026-12-27 by the same scene, look not yet confirmed by the user | [m8-hull-water.md](docs/milestones/m8-hull-water.md) |
 | **M9** | Hardening and release: MSAA path, Linux check, compatibility checks, README with before and after shots, PluginHub manifest and submission | Not started; not planned yet | [m9-release.md](docs/milestones/m9-release.md) |
 
-The open sea's surface (FFT waves, light, reflections) was reworked on 2026-12-27 beside M8; built, not played in the game
-yet: [sea-surface.md](docs/milestones/sea-surface.md).
+The open sea's surface (FFT waves, light, reflections) was reworked on 2026-12-27 beside M8; played once, two
+faults found and fixed since, the fixes not played yet: [sea-surface.md](docs/milestones/sea-surface.md).
 
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).

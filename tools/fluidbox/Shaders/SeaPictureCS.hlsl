@@ -32,6 +32,13 @@ float3 Sky(float3 d)
     c = lerp(c * float3(1.0, 0.75, 0.6) + float3(5, 2.4, 0.9) * pow(s, 6) * exp(-6 * max(d.y, 0)), c, low);
     return c + 3 * pow(s, 60) * lerp(float3(1, 0.7, 0.4), 1, low);
 }
+// What the sea mirrors now: the sky one sees, blurred with the roughness (in the plugin SeaAir.hlsli and the skybox)
+float3 SeenSky(float3 d, float variance)
+{
+    d.y = d.y >= 0 ? sqrt(d.y * d.y + variance * 0.2) : d.y;
+    return Sky(normalize(d));
+}
+
 // What the game's sky map holds: weaker, greyer, blurred with the roughness
 float3 Probe(float3 d, float variance)
 {
@@ -111,7 +118,7 @@ float3 Shade(float3 p, float3 dx, float3 dy)
     float3 f = SeaFacing(n, v, variance), R = reflect(-v, f);
     R = normalize(R + up * max(0.02 - dot(R, up), 0));
     float F = SeaMirrors(dot(n, v), variance);
-    return body * (Old.y * (1 - F)) + SeaSky(Probe(R, variance), float2(2.36, 0.5)) * F + SunE * SeaGlitter(n, v, l, variance)
+    return body * (Old.y * (1 - F)) + SeenSky(R, variance) * F + SunE * SeaGlitter(n, v, l, variance)
         + LampLight(p, n, v, variance);
 }
 

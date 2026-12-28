@@ -49,7 +49,8 @@ cbuffer WaterGlobals : register(b8)
     float4 SeaRows[6];                 // per tile two: metres from the camera to tiles, dot(xyz, P) + w
     float4 SeaTile;                    // xyz metres per tile, w 1 = they are there, 0 = ChopK and the ripples instead
     float4 SeaRough;                   // xyz slope variance per tile at sea state 1, w that of the waves too short to draw
-    float4 SkyParams;                  // the air in the game's sky maps against the air one sees: x how much weaker (0 = none, by night), y the grey mixed in; z share of the water body's own light
+    float4 SkyParams;                  // z share of the water body's own light
+    float4 AirUp;                      // the map of the air (SeaAir.hlsli): xyz up where it was made; w 1 there, 0 no air here, -1 take the game's sky maps
 };
 
 // Per patch, INSTANCE_STRIDE float4:

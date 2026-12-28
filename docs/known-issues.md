@@ -23,8 +23,8 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 
 ## Open TODOs
 
-- **The sea's new surface has not been seen in the game** (2026-12-27): FFT waves, mirrored sky and skybox, sun and lamps on the waves,
-  and the fixes for the dark line at the waterline ([sea-surface.md](milestones/sea-surface.md)).
+- **The sea's new surface:** played once on 2026-12-27. The dark band in a window's waterline and blue patches in the mirrored sky have a fix
+  that is built, not played ([sea-surface.md](milestones/sea-surface.md#still-open)).
 - **Clouds are not mirrored:** the game keeps them out of its sky maps.
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full

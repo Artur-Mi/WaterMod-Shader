@@ -13,6 +13,15 @@
 #include "WaterCommon.hlsli"
 #define SEA_SAMPLER TextureSampler
 #include "SeaWaves.hlsli"
+#include "SeaAir.hlsli"
+
+// The light of the whole sky on water that lies level, ships and rooms around the camera left out where the map of the air is there.
+float3 SkyLight(float3 up, float farFactor)
+{
+    [branch] if (AirUp.w > 0)
+        return SeaAirLight();
+    return AmbientDiffuse(1, up, farFactor);
+}
 #include "HullFoam.hlsli"
 #include "WaterLights.hlsli"
 #ifdef DRY_ROOMS
@@ -335,19 +344,21 @@ float3 HullWaterView(float3 P)
     return lerp(float3(0, 0.35, 0.12), float3(0, 0.6, 0.25), frac(d) < 0.5) + (min(edge.x, edge.y) < 0.5 ? 0.4 : 0);
 }
 
-// The sky in direction R as one sees it: the skybox, and over it the air. The game's sky maps hold both, but each at a strength of
-// its own (the skybox 5 times too strong, times 2.4 for all mirrors; the air too weak and too grey). The skybox is at hand, so take
-// it out of the map and put it back at its real strength. gloss 1: sharp; a rough sea mirrors a wide part of the sky, a smaller
-// level of the maps.
+// The sky in direction R as one sees it: the skybox, and over it the air (SeaAirCS.hlsl). Not from the game's sky maps: they hold the
+// skybox 5 times too strong and the air too weak and grey, times 2.4 for all mirrors, and in place of the sky any ship or room around
+// the camera. gloss 1: sharp; a rough sea mirrors a wide part of the sky, a smaller level of the maps.
 float3 MirroredSky(float3 R, float gloss, float farFactor)
 {
     uint w, h, levels, boxW, boxH, boxLevels;
     SkyboxIBLCloseTex.GetDimensions(0, w, h, levels);
     float level = max((1 - gloss) * (levels - frame_.Light.SkipIBLevels), 0) + frame_.Light.SkipIBLevels;
+    [branch] if (AirUp.w < 0)
+        return SampleIBL(float3(-R.x, R.y, R.z), level, farFactor) * frame_.Light.ambientSpecularFactor;
     SkyboxTex.GetDimensions(0, boxW, boxH, boxLevels);
-    float3 box = SkyboxTex.SampleLevel(TextureSampler, ApplySkyboxOrientation(-R), level + max(log2((float)boxW / w), 0)).rgb;
-    float3 air = SkyParams.x > 0 ? SeaSky(max(SampleIBL(float3(-R.x, R.y, R.z), level, farFactor) - box * frame_.Light.envSkyboxBrightness, 0), SkyParams.xy) : 0;
-    return box * frame_.Light.skyboxBrightness + air;
+    float3 box = SkyboxTex.SampleLevel(TextureSampler, ApplySkyboxOrientation(-R), level + max(log2((float)boxW / w), 0)).rgb * frame_.Light.skyboxBrightness;
+    [branch] if (AirUp.w > 0)
+        box += SeaAirMap.SampleLevel(LinearSampler, SeaAirPlace(R, AirUp.xyz), max(level - 1, 0)).rgb;
+    return box;
 }
 
 float4 WaterSurfacePS(WaterVertexOut input)
@@ -622,7 +633,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float3 toSun = -frame_.Light.directionalLightVec;
         float sunUp = saturate(dot(toSun, up));
         float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
-        float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        float3 bodyLight = sunLight * sunUp / M_PI + SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // What shines out of the water comes from metres below, where sunlight that went in beside a shadow arrives too: a
         // ship's shadow on deep water is only a little darker, a mountain's as dark as ever. A part stays with the surface.
         float3 waterLight = bodyLight;
@@ -760,7 +771,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // Outside the window (and the Fresnel part inside it) the surface mirrors the water body below: the M4
         // in-scattered sea colour, lit by the sun through the surface and the sky.
         float3 bodyLight = sunLight * saturate(dot(toSun, upAir)) / M_PI
-            + AmbientDiffuse(1, upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+            + SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // The reflected ray runs down into an endless water body from depth 0.
         float3 R = reflect(-V, nb);
         float3 waterBody = WaterInScatter(bodyLight, 0, min(dot(R, upAir), 0), 1e4);
@@ -806,7 +817,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
     else
 #endif
     {
-        shaded += AmbientDiffuse(albedo, n, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        shaded += albedo * SkyLight(n, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         if (debugView == DEBUG_LIGHTING)
             shaded += MainDirectionalLight(surface) * shadow;
         else
@@ -866,7 +877,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float3 foamAlbedo = ShadingParams.z;
         float ln = saturate(dot(-frame_.Light.directionalLightVec, up));
         float3 foamLit = foamAlbedo / M_PI * ln * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
-            + AmbientDiffuse(foamAlbedo, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
+            + foamAlbedo * SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
             + foamAlbedo * localFoam;
         shaded = lerp(shaded, foamLit, foam);
     }
@@ -884,7 +895,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
         float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14);
         float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
-        float3 skyE = AmbientDiffuse(1, up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        float3 skyE = SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
         float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
         shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
@@ -1007,7 +1018,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
 #endif
 
     float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor;
-    float3 bodyLight = sunLight * sunUp / M_PI + AmbientDiffuse(1, upC, 1) * frame_.Light.ambientDiffuseFactor;
+    float3 bodyLight = sunLight * sunUp / M_PI + SkyLight(upC, 1) * frame_.Light.ambientDiffuseFactor;
     // Extinction along the view ray: absorption plus out-scattering (grey), so everything fades into the water colour.
     float3 extinction = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
     float3 transmit = exp(-extinction * path);
@@ -1112,7 +1123,7 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     float3 up = -normalize(PlanetCenterRadius.xyz), V = -normalize(P), toSun = -frame_.Light.directionalLightVec;
     float farFactor = GetAmbientFarFactor(depth);
     float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * SunShadow(P, (uint2)position.xy) / M_PI;
-    float3 sky = AmbientDiffuse(1, up, farFactor) * frame_.Light.ambientDiffuseFactor;
+    float3 sky = SkyLight(up, farFactor) * frame_.Light.ambientDiffuseFactor;
     SurfaceInterface s = (SurfaceInterface)0;
     s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;
     float3 lamps;

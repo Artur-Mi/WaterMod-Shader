@@ -106,6 +106,8 @@ ClientPlugin/
     HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
     SpraySprite.cs           M8 step 7: the pictures of drops and mist, worked out; the prototype uses the same
     SeaWaves.cs              the FFT waves of the open sea: the map of their slopes, every frame, compute only. Fails alone
+    SeaAir.cs                the air over the whole sky for the sea to mirror, by the game's atmosphere shader. Fails alone
+    MipMap.cs                a map a compute shader writes, with mip levels: for these two
     SeaSpectrum.cs           which waves those are, and where their tiles lie on the planet; the prototype uses the same
     DryWater.cs              M8 step 4: the dry rooms of this frame for the shaders (b11, t7) and for the light glare
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
@@ -133,6 +135,8 @@ ClientPlugin/
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
     SeaWavesCS.hlsl          the FFT waves: rows, then columns (cs_5_0)
     SeaWaves.hlsli           reads their map, and what light does on rough water: mirrored sky, sun and lamps
+    SeaAirCS.hlsl            the map of the air: the game's atmosphere, once per direction (cs_5_0)
+    SeaAir.hlsli             where a direction lies in it, and reading it
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
     DryRooms.hlsli           M8 step 4: is a point dry, and how much of a ray is; only in the DRY_ROOMS shaders
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
@@ -154,7 +158,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   recompile after device resets.
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, and the pair `HullSprayVS`, `HullSprayPS`. 20 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), 2 compute kernels for the FFT waves (`SeaWaves.Macros`), and 37 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, and the pair `HullSprayVS`, `HullSprayPS`. 20 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 37 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -199,6 +203,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
 | b8, b12, t0 (vertex stage); b8, b12, t8, t22 (pixel stage) | M8 step 7: the list of drops (t0); the drops' pictures, then the half-size sum (t8); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullSpray.Draw`, `Unbind` | spray |
 | t18 (pixel stage) | the FFT waves: slopes and their squares, 3 layers of 256 × 256 with mip levels; read with s3, which repeats | `SeaWaves.Bind`, `Unbind` | surface |
+| t19 (pixel stage) | the air over the sky, 128 × 128 with mip levels; the alpha of its first three texels: the light of the sky | `BindLighting`, `UnbindCommon` | all |
+| b0, b1 and b2 (one buffer, 192 bytes), t5, t10, u0, s0–s5 (compute stage) | the frame's constants, the game's `AtmosphereConstants` with ours behind them, its density table, the skybox | `SeaAir.Update`, before `Begin` | the map of the air |
 | b11, t0, u0 (compute stage) | the FFT waves' clock (64 bytes), spectrum and half-done transform; unbound at once | `SeaWaves.Update`, before `Begin` | FFT waves |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |
@@ -241,6 +247,7 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | `LocalLightSplit` | Only the split is off for the session (M6 look under water) |
 | `GpuTimer` | Only the timing is off |
 | `DryRooms`, `DryWater` (M8), or their shaders do not compile | Only dry rooms are off for the session: the sea shows inside |
+| `SeaAir`, or its shader does not compile | The sea mirrors the game's sky maps for the session |
 | `SeaWaves`, or its kernels do not compile | Only the FFT waves are off for the session: the eight simple waves and the ripples are back |
 | `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays |
 

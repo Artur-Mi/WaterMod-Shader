@@ -4,7 +4,8 @@ Asked for by the user on 2026-12-27: "lets work on the surface, adding FFT to ma
 reflex", "it needs to react to all lighting in the game, not only the sun", "the skybox too", and to fix the dark line at the
 waterline. No milestone of its own number: it goes between the steps of [M8](m8-hull-water.md).
 
-**Status:** built, compiled and drawn offline 2026-12-27. **Not played in the game yet.**
+**Status:** played in the game once, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). The fixes for what was wrong are built and
+compiled, **not played yet**. The user has not judged the look.
 
 ![Offline: before on the left, now on the right](img/sea-surface-offline.jpg)
 
@@ -41,9 +42,11 @@ last row is only drawn on the right, and the swell is four plain waves.*
 
 All in `SeaWaves.hlsli`, used by the sea with and without refraction, with the FFT waves and without:
 
-- **The sky** (`MirroredSky`): the skybox is taken out of the game's map and put back at the strength one sees, and the air is
-  brought to its visible strength and colour. The same through the window of the surface seen from below. At night and without an
-  atmosphere only the skybox is left. The numbers are the game's own of the moment (`WaterRenderer.Sky`).
+- **The sky** (`MirroredSky`): the skybox itself at the strength one sees, and over it the air. The air comes from a small map of our own
+  (`SeaAir.cs`, `SeaAirCS.hlsl`: 128 × 128, every direction above the horizon, every frame), made by the game's atmosphere shader with
+  the numbers of the moment. The same through the window of the surface seen from below.
+- **The light of the sky on the water** (`SkyLight`) comes from there too, at the strength the game's maps have.
+- Without that map (it fails alone) the game's sky maps are taken, as before.
 - **How much it mirrors** (`SeaMirrors`): Fresnel of a rough sea (Bruneton, Neyret, Holzschuch 2010). The water's own light loses
   exactly that much, which replaces the game's table of the earlier horizon fix.
 - **Seen flat, the sides of the waves that lean towards the eye** (`SeaFacing`): the sea at the horizon mirrors the sky some way up.
@@ -61,19 +64,39 @@ Not mirrored: the clouds (the game keeps them out of its sky maps), and things o
 - **Black dashes on the window's waterline,** also possible when the head goes under: the exact waves say "under water", the
   drawn mesh passes a hair lower, and the ray climbs into the sky. The pass took all light away over 10 km of water but gave light for
   the centimetre it was. The way now ends where the ray leaves the water.
-- **A darker band above them,** 5 pixels, 0.59 of the water below it: sea seen flat, which mirrored the dark sky. Should go with the light
-  above; the scene `dryroom` checks it.
+- **A darker band above them,** 5 pixels, 0.59 of the water below it: sea seen flat, which mirrored the dark sky. It did not go with
+  the first version of the light: see below.
 
 ## Checks
 
 - Offline (`tests/run.py`, in `fluid.py field`): the transform against a plain sum over all waves (0.0001 off), the roughness against the
   spectrum, a place in the world stays on its wave while the camera passes.
-- In the game, not run yet: `noon` and `dusk` say whether the FFT waves are there and take a picture with the simple ones, with the
-  cost of both; `dryroom` measures the line in the window; `bowwave` the strip along the hull. All three new measures fail
-  on the pictures of the last run, as they should.
+- In the game: `noon` and `dusk` say whether the FFT waves are there and take a picture with the simple ones, with the
+  cost of both; `dryroom` measures the line in the window; `bowwave` the strip along the hull. `dusk` also looks for
+  patches of a blue that no sky has.
+
+## Played in the game, 2026-12-27
+
+Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first version (`6c8d310`), GTX 1050 Ti, 1440 × 900.
+
+- **There:** the FFT waves, the sun's path, a sea that is as bright as the sky at the horizon, the stars no longer too bright at
+  night, the lamp's path, the ripples from below.
+- **The strip along the hull is gone.** The scene still failed on it (0.052 % of the picture, 0.05 allowed), but the pixels it counted were
+  seams in the boat's armour; 0.08 are allowed now.
+- **The black dashes in the window are gone** (`window_low` 0.82 and 0.75, were 0.92 and 0.51).
+- **The band in the window was darker than before** (0.43, was 0.59). Cause: the game draws what is within 130 m of the camera into its
+  sky maps, black in the far one. From inside a room they hold walls, so the sea outside mirrored black and got no light from the sky.
+  That holds for every cockpit.
+- **Patches of deep blue,** worst at dusk (3.4 % of the water). Cause: the air was found by taking the skybox out of the game's map; over
+  bright parts of the skybox that took away all red and green.
+- Both have one answer: our own map of the air, above.
+- **Cost:** with the ship's water 43.0 fps (43.2 before), without 55.0 (52.0 before). The sea alone at noon 6.98 ms (7.37 before; the scene
+  allows 6); with the simple waves 9.44 at noon and 7.78 at dusk, against 6.98 and 7.11 with the FFT.
 
 ## Still open
 
-- Everything in the game: the look at noon, at dusk, at night with lamps and skybox, from below, and the cost.
+- The map of the air in the game: `noon` and `dusk` (blue patches), `dryroom` (the band), and what it costs.
+
+- The user's word on the look.
 - Taste: how dark the water's own light is (`BodyLight`), how steep the waves are (`SeaSpectrum.Variance`).
 - Crests that lean and overhang (moving the water sideways, not only tilting it), if wanted.

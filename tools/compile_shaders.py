@@ -123,6 +123,7 @@ def permutations():
             yield "WaterPS.hlsl", "ps_5_0", macros + [("DRY_ROOMS", None)]     # the second half of ShaderSet.pixelShaders (M8 step 4)
     for kernel in ("K_ROWS", "K_COLUMNS"):          # SeaWaves.Macros
         yield "SeaWavesCS.hlsl", "cs_5_0", [(kernel, "1")]
+    yield "SeaAirCS.hlsl", "cs_5_0", []
     for kernel in HULL_KERNELS:
         yield "HullFluidCS.hlsl", "cs_5_0", [(m.split("=")[0], m.split("=")[1] if "=" in m else "1") for m in ["HULL_FIELD"] + kernel.split()]
 

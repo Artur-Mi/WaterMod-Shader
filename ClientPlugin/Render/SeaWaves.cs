@@ -3,8 +3,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using SharpDX.Direct3D;
-using SharpDX.Direct3D11;
-using SharpDX.DXGI;
 using VRage.Render11.Common;
 using VRage.Render11.RenderContext;
 using VRage.Render11.Resources;
@@ -34,7 +32,7 @@ public static class SeaWaves
     private static volatile Vector4[] spectrum;
 
     private static ISrvUavBuffer waves, half;
-    private static SlopeMap map;
+    private static MipMap map;            // a layer per tile
     private static readonly SeaPlacement placement = new SeaPlacement();
     private static readonly Vector4[] clock = new Vector4[1 + SeaSpectrum.Tiles];
     private static Vector3D centre;
@@ -164,39 +162,6 @@ public static class SeaWaves
         try { waves = MyManagers.Buffers.CreateSrvUav("WaterSeaSpectrum", spectrum.Length, 16, data.AddrOfPinnedObject()); }
         finally { data.Free(); }
         half = MyManagers.Buffers.CreateSrvUav("WaterSeaHalf", spectrum.Length, 8);
-        map = new SlopeMap();
-    }
-
-    /// <summary>A layer per tile, with mip levels the GPU fills. Made here: the game's managers have no such kind.</summary>
-    private sealed class SlopeMap : ISrvBindable, IUavBindable, IDisposable
-    {
-        public readonly SharpDX.Direct3D11.Device Device = MyRender11.DeviceInstance;
-        private readonly Texture2D texture;
-
-        public SlopeMap()
-        {
-            texture = new Texture2D(Device, new Texture2DDescription
-            {
-                Width = SeaSpectrum.N, Height = SeaSpectrum.N, ArraySize = SeaSpectrum.Tiles, MipLevels = 0, Format = Format.R16G16B16A16_Float,
-                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-                BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess | BindFlags.RenderTarget,
-            });
-            Srv = new ShaderResourceView(Device, texture);
-            Uav = new UnorderedAccessView(Device, texture);
-        }
-
-        public ShaderResourceView Srv { get; }
-        public UnorderedAccessView Uav { get; }
-        public string Name => "WaterSeaSlopes";
-        public SharpDX.Direct3D11.Resource Resource => texture;
-        public Vector3I Size3 => new Vector3I(SeaSpectrum.N, SeaSpectrum.N, SeaSpectrum.Tiles);
-        public Vector2I Size => new Vector2I(SeaSpectrum.N);
-
-        public void Dispose()
-        {
-            Uav.Dispose();
-            Srv.Dispose();
-            texture.Dispose();
-        }
+        map = new MipMap("WaterSeaSlopes", SeaSpectrum.N, SeaSpectrum.Tiles);
     }
 }

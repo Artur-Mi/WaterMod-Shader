@@ -80,7 +80,7 @@ public static class WaterRenderer
     private const double FoamPulsePeriod = 7.0;
     private const double ShoreClockWrap = FoamPulsePeriod * 512;
 
-    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2 + SeaWaves.VectorCount + 1;
+    private const int DetailVectorCount = ChopWaves + ChopWaves / 4 + RippleLayers * 4 + ShoreAnchors * 2 + SeaWaves.VectorCount + 2;
     private static readonly Vector4[] detailVectors = new Vector4[DetailVectorCount];
 
     // Detail-wave clock in seconds: follows the simulation speed and stops on pause.
@@ -147,6 +147,7 @@ public static class WaterRenderer
         failed = false;
         HullFluid.ResetForSession();
         SeaWaves.ResetForSession();
+        SeaAir.ResetForSession();
         HullSpray.ResetForSession();
         DryWater.ResetForSession();
         failureMessage = null;
@@ -319,6 +320,7 @@ public static class WaterRenderer
                     GpuTimer.Begin(rc);
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
                     SeaWaves.Update(rc, planets[nearest].Center, cameraPos, detailTime); // compute only, too
+                    SeaAir.Update(rc, planets[nearest].Center, cameraPos);
                     Begin(rc, Drawable(ShaderSet.Variant(refraction, settings.Preset)));
                     begun = true;
                     SeaWaves.Bind(rc);
@@ -348,6 +350,7 @@ public static class WaterRenderer
             if (volumePending && !begun)
             {
                 GpuTimer.Begin(rc);
+                SeaAir.Update(rc, planets[nearest].Center, cameraPos);
                 Begin(rc, Drawable(ShaderSet.Variant(true, settings.Preset)));
                 begun = true;
             }
@@ -667,12 +670,15 @@ public static class WaterRenderer
     }
 
     /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
+    internal static ISrvBindable Skybox() => MyManagers.Textures.GetTempTexture(MyRender11.Environment.Data.Skybox,
+        new MyTextureStreamingManager.QueryArgs { SkipQualityReduction = true, TextureType = MyFileTextureEnum.CUBEMAP }, 10000);
+
     internal static void BindLighting(MyRenderContext rc, int shadowVariant)
     {
         rc.PixelShader.SetConstantBuffer(0, MyCommon.FrameConstants);
         rc.PixelShader.SetSamplers(0, MySamplerStateManager.StandardSamplers);
-        rc.PixelShader.SetSrv(10, MyManagers.Textures.GetTempTexture(MyRender11.Environment.Data.Skybox,
-            new MyTextureStreamingManager.QueryArgs { SkipQualityReduction = true, TextureType = MyFileTextureEnum.CUBEMAP }, 10000));
+        rc.PixelShader.SetSrv(10, Skybox());
+        SeaAir.Bind(rc);
         rc.PixelShader.SetSrv(11, MyManagers.EnvironmentProbe.CloseCubemapFinal);
         rc.PixelShader.SetSrv(17, MyManagers.EnvironmentProbe.FarCubemapFinal);
         rc.PixelShader.SetSrv(15, MyCommon.GetAmbientBrdfLut());
@@ -715,6 +721,7 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(15, null);
         rc.PixelShader.SetSrv(16, null);
         rc.PixelShader.SetSrv(17, null);
+        SeaAir.Unbind(rc);
         rc.PixelShader.SetSrv(SceneColorSlot, null);
         rc.PixelShader.SetSrv(SceneDepthSlot, null);
         // M7: the local lights' b10 (bound past the stage caches) and t23-t31. s15 stays: the transparent stage binds it too.
@@ -761,8 +768,9 @@ public static class WaterRenderer
         g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
-        SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 1);
-        detailVectors[DetailVectorCount - 1] = Sky(cameraPos, Vector3.Normalize((Vector3)(cameraPos - water.Center)), toSun);
+        SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 2);
+        detailVectors[DetailVectorCount - 2] = new Vector4(0, 0, BodyLight, 0);
+        detailVectors[DetailVectorCount - 1] = SeaAir.Up;
 
         IConstantBuffer cb = rc.GetObjectCB(GlobalsSize);
         var mapping = MyMapping.MapDiscard(rc, cb);
@@ -778,23 +786,6 @@ public static class WaterRenderer
     /// a real sea shows mostly the sky.
     /// </summary>
     private const float BodyLight = 0.6f;
-
-    /// <summary>
-    /// How the air in the game's sky maps, which the sea mirrors, differs from the air one sees (MyAtmosphereRenderer): drawn with
-    /// a weaker multiplier (3 instead of 17) and with grey mixed in. x how much stronger to make it, fading out at night, when only the
-    /// skybox is left (MirroredSky in WaterPS.hlsl takes that from the skybox itself); y the grey; z <see cref="BodyLight"/>.
-    /// </summary>
-    private static Vector4 Sky(Vector3D cameraPos, Vector3 up, Vector3 toSun)
-    {
-        var planet = MyRender11.Environment.Planet;
-        var light = MyRender11.Environment.Data.EnvironmentLight;
-        float drawn = planet.AtmosphereIntensityAmbientMultiplier * light.EnvAtmosphereBrightness;
-        if (drawn < 1e-3f || planet.AtmosphereIntensityMultiplier < 1e-3f || !MyAtmosphereRenderer.Enabled || MyAtmosphereRenderer.GetNearestAtmosphereId(cameraPos) == null)
-            return new Vector4(0, 0, BodyLight, 0);
-        float day = MathHelper.Clamp((Vector3.Dot(toSun, up) + 0.3f) / 0.3f, 0, 1);
-        float strength = MathHelper.Clamp(planet.AtmosphereIntensityMultiplier / drawn, 0.25f, 12);
-        return new Vector4(strength * day, MathHelper.Clamp(planet.AtmosphereDesaturationFactorForward, 0, 0.8f), BodyLight, 0);
-    }
 
     private static float IntBits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
 
