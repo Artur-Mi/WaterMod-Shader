@@ -7,7 +7,7 @@ cbuffer Test : register(b0)
     float4 Place;               // x: metres east to the shore, y: how steep it is, z: height of the hill behind it, w: 1 = the island is there
     float4 Sun;                 // xyz: towards the sun, w: exposure
     float4 From;                // xyz: where a shadow map's rays start, w: their length (0: this is the camera's picture)
-    float4 BoxLo[8], BoxHi[8];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w > 0: with a sky
+    float4 BoxLo[24], BoxHi[24];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w > 0: with a sky
 };
 
 struct Corner { float4 Position : SV_Position; float2 At : TEXCOORD0; };
@@ -60,11 +60,12 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
             best = in_;
             n = -sign(d) * (near == in_);
             paint = b % 2 ? float3(0.7, 0.7, 0.68) : float3(0.05, 0.13, 0.35);
-            [branch] if (b >= 4)
+            [branch] if (b >= 4 || BoxLo[0].w > 8)      // all of a ship
             {
                 // Tiles of a metre in the flooded room
                 int3 tile = (int3)floor(o + d * in_ + 100 - n * 0.01);
                 paint = lerp(0.22, 0.5, (tile.x + tile.y + tile.z) & 1);
+                if (BoxLo[0].w > 8) paint = paint * 0.2 + 0.07;      // a ship's plates
             }
         }
     }

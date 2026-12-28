@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using ClientPlugin.Bridge;
+using ClientPlugin.Render;
 using VRageMath;
 
 namespace FluidBox
@@ -30,8 +32,131 @@ namespace FluidBox
             return v;
         }
 
+        /// <summary>The room the simulation floods (Burst.cs, HullBox.cs): its walls, its box and its time.</summary>
+        static void Burst(Action<string, double, double, string> say)
+        {
+            var up = Vector3.Up;
+            float sea = 2.5f + 4;
+            var hole = new Vector3I(-1, 1, 1);
+            var n = new Vector3I(3);
+            var tight = DryVolume.Build(Box(n, null), up, sea);
+            var holed = Again(Box(n, null, hole), up, sea, tight);
+            var burst = holed.Flood?.Burst;
+            if (burst == null || holed.Flood.BurstNumber != Flood.FirstNumber) { say("burst: the holed room is one for the simulation", 1, 0, "wrong"); return; }
+            // By the blocks: shut, the room and its hole are solid; open, both are not
+            int wrong = 0, seen = 0;
+            var rnd = new Random(4);
+            for (int i = 0; i < 20000; i++)
+            {
+                var p = new Vector3((float)(rnd.NextDouble() * 16 - 5), (float)(rnd.NextDouble() * 14 - 4), (float)(rnd.NextDouble() * 14 - 4));
+                if (Vector3.Min(p, burst.Low + 0.7f) != burst.Low + 0.7f || Vector3.Max(p, burst.High - 0.7f) != burst.High - 0.7f) continue;
+                Vector3 c = p / Block, edge = new Vector3(Math.Abs(c.X - (float)Math.Round(c.X)), Math.Abs(c.Y - (float)Math.Round(c.Y)), Math.Abs(c.Z - (float)Math.Round(c.Z)));
+                if (edge.X > 0.3f || edge.Y > 0.3f || edge.Z > 0.3f) continue;          // well inside a block
+                var b = Vector3I.Round(c);
+                bool inside = b.X >= 0 && b.Y >= 0 && b.Z >= 0 && b.X < 3 && b.Y < 3 && b.Z < 3 || b == hole;
+                bool hull = b.X >= -1 && b.Y >= -1 && b.Z >= -1 && b.X <= 3 && b.Y <= 3 && b.Z <= 3;
+                seen++;
+                if (burst.Shut.At(p) < 0 != hull || burst.Open.At(p) < 0 != (hull && !inside)) wrong++;
+            }
+            say($"burst: walls, room and hole at {seen} places", wrong + (seen < 1000 ? 1 : 0), 0, "wrong");
+            say("burst: sea before the hole, walls elsewhere", Math.Abs(burst.RoomLow.X - burst.Low.X - 6.875f) + Math.Abs(burst.High.X - burst.RoomHigh.X - 2.5f) + Math.Abs(burst.RoomLow.X + 3.75f), 0.01, "");
+            // The same walls again: the same object, so that nothing starts anew
+            var again = Again(Box(n, null, hole), up, sea, holed);
+            say("burst: nothing changed, the same room", ReferenceEquals(again.Flood?.Burst, burst) ? 0 : 1, 0, "wrong");
+            // Another hole in the same side: the water runs on
+            var more = Again(Box(n, null, hole, new Vector3I(-1, 2, 1)), up, sea, holed).Flood?.Burst;
+            say("burst: a second hole, and the water in it goes on", more != null && more != burst && more.GoesOnFrom(burst) ? 0 : 1, 0, "wrong");
+            // Small ships and rooms that stay shut have none
+            say("burst: none in a tight room", tight.Flood?.Burst == null ? 0 : 1, 0, "wrong");
+
+            // Its box, the ship lying anyhow by a few degrees: all of the room is in it, its corners where the ship has them
+            const double radius = 60000;
+            double off = 0, outside = 0;
+            for (int seed = 0; seed < 20; seed++)
+            {
+                rnd = new Random(seed);
+                Vector3D y = Vector3D.Normalize(new Vector3D(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
+                var world = MatrixD.CreateRotationX(rnd.NextDouble() * 0.16 - 0.08) * MatrixD.CreateRotationZ(rnd.NextDouble() * 0.16 - 0.08) * MatrixD.CreateRotationY(rnd.NextDouble() * 6)
+                    * MatrixD.CreateWorld(Vector3D.Zero, Vector3D.CalculatePerpendicularVector(y), y);
+                world.Translation = y * (radius - sea);
+                var water = new WaterSnapshot(1, Vector3D.Zero, radius, 1, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
+                var ship = new HullState(1, 1, burst.Open, 0, world, Vector3.Zero, Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                var box = new ClientPlugin.Render.HullBox();
+                if (!box.LayOut(ship, burst, water, world, seed % 2 == 1) || !box.Place(ship, burst, water, world)) { outside = 99; break; }
+                box.Step(ship, water, world, 1234.5);
+                box.SetRoom(new BurstState { Ship = ship, Room = burst, Number = 2, Level = new Vector3(2.5f, 1, 2.5f) }, water, world, 1234.5);
+                // The calm sea in the box is the drawn one, with the swell that is there
+                WaveNoiseMirror.Split(box.Y, radius, 1234.5, 3, out var cell, out var frac);
+                double lift = WaveNoiseMirror.NoiseGrad(cell, frac).W;
+                off = Math.Max(off, Math.Abs(box.H.RoomLow.W - lift));
+                Vector3D level = box.Corner + box.X * (box.Nx * box.Dx / 2) + box.Z * (box.Nz * box.Dx / 2) + box.Y * box.Rest;
+                off = Math.Max(off, Math.Abs(level.Length() - radius));
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = new Vector3((i & 1) == 0 ? burst.RoomLow.X : burst.RoomHigh.X, (i & 2) == 0 ? burst.RoomLow.Y : burst.RoomHigh.Y, (i & 4) == 0 ? burst.RoomLow.Z : burst.RoomHigh.Z);
+                    Vector3D q = Vector3D.Transform((Vector3D)corner, world) - box.Corner;
+                    double qx = Vector3D.Dot(q, box.X), qy = Vector3D.Dot(q, box.Y), qz = Vector3D.Dot(q, box.Z);
+                    outside = Math.Max(outside, Math.Max(Math.Max(-qx, qx - box.Nx * box.Dx), Math.Max(Math.Max(-qz, qz - box.Nz * box.Dx), -qy)));
+                    outside = Math.Max(outside, Math.Max(box.H.RoomLow.X - qx, qx - box.H.RoomHigh.X));
+                }
+            }
+            say("burst: the box's calm level and swell", off, 0.01, "m");
+            say("burst: the room out of its box, the ship leaning and turned", Math.Max(outside, 0), 0.01, "m");
+
+            // The strip along the box's sides where the sea is kept calm and filled up (HullFluid.Allocate) stays out of the room, with coarse cells too
+            var sizes = new HashSet<float>();
+            double least = 99;
+            foreach (var m in new[] { new Vector3I(3), new Vector3I(8, 3, 6), new Vector3I(16, 3, 8), new Vector3I(24, 3, 10), new Vector3I(32, 4, 14) })
+            {
+                var large = Again(Box(m, null, hole), up, sea, DryVolume.Build(Box(m, null), up, sea)).Flood?.Burst;
+                if (large == null) { least = -99; break; }
+                for (int seed = 0; seed < 10; seed++)
+                {
+                    rnd = new Random(seed);
+                    var world = MatrixD.CreateRotationX(rnd.NextDouble() * 0.1 - 0.05) * MatrixD.CreateRotationZ(rnd.NextDouble() * 0.1 - 0.05) * MatrixD.CreateRotationY(rnd.NextDouble() * 6);
+                    world.Translation = new Vector3D(0, radius - sea, 0);
+                    var water = new WaterSnapshot(1, Vector3D.Zero, radius, 1, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
+                    var ship = new HullState(1, 1, large.Open, 0, world, Vector3.Zero, Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                    var box = new ClientPlugin.Render.HullBox();
+                    if (!box.LayOut(ship, large, water, world, seed % 2 == 1)) continue;        // too large: it rises level only
+                    box.Place(ship, large, water, world);
+                    sizes.Add(box.Dx);
+                    double strip = ClientPlugin.Render.HullBox.Strip(box.Dx) * box.Dx;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        var corner = (new Vector3((i & 1) == 0 ? 0 : m.X, (i & 2) == 0 ? 0 : m.Y, (i & 4) == 0 ? 0 : m.Z) - 0.5f) * Block;
+                        Vector3D q = Vector3D.Transform((Vector3D)corner, world) - box.Corner;
+                        double qx = Vector3D.Dot(q, box.X), qz = Vector3D.Dot(q, box.Z);
+                        least = Math.Min(least, Math.Min(Math.Min(qx, box.Nx * box.Dx - qx), Math.Min(qz, box.Nz * box.Dx - qz)) - strip);
+                    }
+                }
+            }
+            say($"burst: the calm strip's reach into the room, cells of {string.Join(", ", sizes.OrderBy(x => x))} m", Math.Max(-least, 0), 0.01, "m");
+
+            // Its time: starts in the nearly empty room, runs until the level is up, then fades; and gives way to a ship that sails off
+            var flood = Again(Box(n, null, hole), up, sea, tight).Flood;
+            var room = flood.Rooms[0];
+            bool starts = BurstTime.Starts(room, sea, 0, 10), late = false;
+            var time = new BurstTime();
+            time.Start();
+            double from = 0, end = 0;
+            for (int i = 0; i < 60 * 200 && time.Running; i++)
+            {
+                flood.Run(Tick, sea);
+                time.Next(room, sea, 0, 10, Tick);
+                late |= room.Water > 0.5 * room.Total && BurstTime.Starts(room, sea, 0, 10);
+                if (from == 0 && time.Calm > 0) from = i * Tick;
+                end = i * Tick;
+            }
+            say($"burst: runs {end:0} s, calms from {from:0} s on, the room {100 * room.Water / room.Total:0} % full", starts && !late && !time.Running && end - from < 3 && room.Water > 0.9 * room.Total ? 0 : 1, 0, "wrong");
+            time.Start();
+            for (int i = 0; i < 60 * 4; i++) time.Next(holed.Flood.Rooms[0], sea, 12, 10, Tick);
+            say("burst: over when the ship sails off", time.Running || BurstTime.Starts(holed.Flood.Rooms[0], sea, 12, 10) ? 1 : 0, 0, "wrong");
+        }
+
         public static void Run(Gpu gpu, Action<string, double, double, string> say)
         {
+            Burst(say);
             // The test room of the game: 3 x 3 x 3 blocks inside, its middle under 4 m of sea; one block of a side goes
             var n = new Vector3I(3);
             var hole = new Vector3I(-1, 1, 1);

@@ -20,6 +20,7 @@ cbuffer WaterDryRooms : register(DRY_REG)
 };
 
 #define ROOM_WATER 16           // the w of SeaSwell where the water of such a room is drawn, far over any swell (FloodPS.hlsl)
+#define BURST_WATER 32          // and where the simulation's water in one is: then xyz is the surface's normal (BurstPS.hlsl)
 
 // Four cells each. High four bits: 0 wet, 1 dry, from 2 on the number of a room with water of its own, dry above that. Low four bits: the distance
 // in cells to the nearest cell with another number.

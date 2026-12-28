@@ -34,6 +34,9 @@ cbuffer HullField : register(HULL_REG)
     float4 FoamAxisU;   // for the sea: world metres from the camera to texels
     float4 FoamAxisV;
     float4 FoamParams;  // x: what is left of the map's foam since it was written, 0: none; yz: the map's corner (m), so that patterns stay put; w: time since the last map (s)
+    float4 RoomLow;     // a room the water bursts into (HullRoom.hlsli): its low and high corner, box metres; w: how high the swell lifts the box's sea now (m)
+    float4 RoomHigh;    // w: 0 the simulation's water, 1 the level it has calmed down to
+    float4 RoomPlane;   // x: that level (m over the box's floor); y: the room's number in DryCells; z: 1: the box is around a room, 0: around a ship; w: the box's height (m)
 };
 #define FOAM_N 512      // texels each way
 #define FOAM_TEXEL 0.25 // m

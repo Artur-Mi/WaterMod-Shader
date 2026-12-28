@@ -161,6 +161,7 @@ public static class WaterRenderer
         HullSpray.ResetForSession();
         DryWater.ResetForSession();
         FloodSurfaces.ResetForSession();
+        BurstSurface.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -296,6 +297,8 @@ public static class WaterRenderer
             bool volumeReady = ShaderSet.Ready(volumeSet, true), placeReady = ShaderSet.Ready(ShaderSet.Place, true);
             dryFrame = surfaceReady && volumeReady && placeReady;
             FloodSurfaces.Prepare();
+            if (Config.Current.Flooding && Config.Current.HullWater)
+                BurstSurface.Prepare();
         }
         if (dryFrame)
             volumePlanet = dryPlanet;
@@ -729,7 +732,10 @@ public static class WaterRenderer
         rc.PixelShader.Set(ShaderSet.Pixel(ShaderSet.Place, dryFrame));
         DrawInstances(rc);
         if (rooms)
+        {
             FloodSurfaces.Draw(rc, cameraPos);
+            BurstSurface.Draw(rc);
+        }
 
         if (Config.Current.DebugView != WaterDebugView.None)
             parts.Whole(size.X, size.Y, SeaParts.Debug);

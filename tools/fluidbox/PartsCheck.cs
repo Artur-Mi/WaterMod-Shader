@@ -67,7 +67,7 @@ namespace FluidBox
                 Matrix m = Matrix.CreateLookAt(Vector3.Zero, (Vector3)ahead, (Vector3)box.Y) * Matrix.CreatePerspectiveFieldOfView(1.2f, 1.6f, 0.05f, 1e5f);
                 box.SetView(eye);
                 Vector4 rect = SeaParts.None;
-                box.Cover(ref rect, true, true, eye, ref m, screen);
+                box.Cover(ref rect, true, true, false, eye, ref m, screen);
                 if (rect.X <= 0 && rect.Y <= 0 && rect.Z >= screen.X && rect.W >= screen.Y) whole++;
                 for (int k = 0; k < 400; k++)
                 {

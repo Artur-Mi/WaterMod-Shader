@@ -71,7 +71,7 @@ public class Plugin : IPlugin
             WaterTakeover.Update();
             HullShape.Update(Config.Current.Enabled && (Config.Current.HullWater || Config.Current.DebugView == WaterDebugView.HullWater));
             ModWakeHiding.Update(HullShape.Current, HullFluid.FoamOnSea);
-            DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms, Config.Current.Flooding);
+            DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms, Config.Current.Flooding, Config.Current.HullWater && HullFluid.Usable);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
             WaveParityProbe.Update();

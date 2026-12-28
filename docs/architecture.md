@@ -82,6 +82,8 @@ ClientPlugin/
                              checks it
     Flood.cs                 M8 step 7b: the rooms of a DryVolume that have a hole: their volume, their openings, how high the water stands in each.
                              Numbers only: the prototype checks it
+    Burst.cs                 M8 step 7b: the largest of those rooms for the simulation: its walls as volumes of distances, when it starts and ends.
+                             Numbers only: the prototype checks it
     HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
     HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.
                              Numbers only: the prototype checks it
@@ -117,6 +119,7 @@ ClientPlugin/
     SeaSpectrum.cs           which waves those are, and where their tiles lie on the planet; the prototype uses the same
     DryWater.cs              M8 step 4: the dry rooms of this frame for the shaders (b11, t7) and for the light glare
     FloodSurfaces.cs         M8 step 7b: the level water in rooms that fill or drain, drawn in the sea's first step. Fails alone
+    BurstSurface.cs          M8 step 7b: the simulated water in a room, drawn in the sea's first step after FloodSurfaces. Fails alone
     FloodLay.cs              M8 step 7b: how the square for it lies in a room. Arithmetic only
     SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water, lamps, neither. Arithmetic only
     CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
@@ -153,6 +156,8 @@ ClientPlugin/
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
     DryRooms.hlsli           M8 step 4: is a point dry, and how much of a ray is; only in the DRY_ROOMS shaders
     FloodVS/PS.hlsl          M8 step 7b: the water in a flooding room, a square cut to the room's cells
+    HullRoom.hlsli           M8 step 7b: is a point in the room the simulation floods; for its kernels and BurstPS
+    BurstVS/PS.hlsl          M8 step 7b: that room's box, and a march through the water's surface in it
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
     HullPatch.hlsli          M8 step 5: the height patch as the sea reads it (vertex, pixel and underwater shaders)
     HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
@@ -177,7 +182,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, and the pairs `HullSprayVS`, `HullSprayPS` and `FloodVS`, `FloodPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). 100 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 37 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). 102 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -218,10 +223,12 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t14 (pixel stage) | the noise of the light on the seabed, 128³ (R16_SNORM), repeating; with `Caustics` | `BindLighting`, `UnbindCommon` | surface, volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
-| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 336 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
+| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
 | b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones (464 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
 | b11 (vertex stage) | M8 step 7b: up to 16 rooms with water of their own (1024 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
+| t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |
+| b12 (vertex and pixel stage); t8, t9, t21 (pixel stage) | M8 step 7b: the box; the water's surface in that room (3D texture, R16F, cells half as large as the simulation's), the room as at t10, the scene's depth | `BurstSurface.Draw`, unbound after it | the sea's first step |
 | b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves | `HullFluid.BindView`, `UnbindView` | surface, volume |
 | t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
@@ -274,6 +281,7 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | `GpuTimer` | Only the timing is off |
 | `DryRooms`, `DryWater` (M8), or their shaders do not compile | Only dry rooms are off for the session: the sea shows inside |
 | `FloodSurfaces` (M8), or its shaders do not compile | Water in a flooding room has no surface for the session |
+| `BurstSurface` (M8), or its shaders do not compile | Water that bursts into a room is not simulated any more for the session: its level rises |
 | `SeaAir`, or its shader does not compile | The sea mirrors the game's sky maps for the session |
 | `SeaMirrorMap`, or its shader does not compile | The sea mirrors only the sky for the session |
 | `SeaWaves`, or its kernels do not compile | Only the FFT waves are off for the session: the eight simple waves and the ripples are back |

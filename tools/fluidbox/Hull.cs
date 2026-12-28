@@ -150,18 +150,25 @@ namespace FluidBox
                 new VRageMath.Vector3(8.75f, 0.25f, 2.5f) - new VRageMath.Vector3(X, Y, Z));
         }
 
+        /// <summary>A volume that lies where the box has put it.</summary>
+        public void Use(ClientPlugin.Render.HullBox box, ClientPlugin.Bridge.HullField field)
+        {
+            fieldBox = box;
+            Field = field;
+        }
+
         float[] FieldConstants()
         {
             // At the box's corner: the velocity of the middle, and the turning's part
             fieldBox.SetMotion(new VRageMath.Vector3(Vx, Vy, Vz) + VRageMath.Vector3.Cross(new VRageMath.Vector3(0, -YawRate, 0), new VRageMath.Vector3(-X, -Y, -Z)),
                 new VRageMath.Vector3(0, -YawRate, 0));
             fieldBox.H.BoxMove = new VRageMath.Vector4(MoveCos, MoveSin, MoveTx, MoveTz);
-            var bytes = new byte[256];
+            var bytes = new byte[System.Runtime.InteropServices.Marshal.SizeOf(fieldBox.H)];
             var h = System.Runtime.InteropServices.GCHandle.Alloc(bytes, System.Runtime.InteropServices.GCHandleType.Pinned);
             System.Runtime.InteropServices.Marshal.StructureToPtr(fieldBox.H, h.AddrOfPinnedObject(), false);
             h.Free();
-            var c = new float[64];
-            Buffer.BlockCopy(bytes, 0, c, 0, 256);
+            var c = new float[bytes.Length / 4];
+            Buffer.BlockCopy(bytes, 0, c, 0, bytes.Length);
             return c;
         }
 

@@ -71,7 +71,8 @@ public static class FloodSurfaces
                 if (grid.Surfaces == null) continue;
                 ref readonly var drawn = ref DryWater.Drawn(g);
                 for (int i = 0; i < grid.Surfaces.Length && n < Most; i++)
-                    Square(n++, g, in grid.Surfaces[i], grid.Levels.Up, in drawn, camera);
+                    if (grid.Surfaces[i].Number != grid.Bursting || !HullFluid.RoomShown || !BurstSurface.Usable)
+                        Square(n++, g, in grid.Surfaces[i], grid.Levels.Up, in drawn, camera);
             }
             if (n == 0)
                 return;

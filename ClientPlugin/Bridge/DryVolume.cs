@@ -414,6 +414,8 @@ public struct DryGrid
     public DryLevels Levels;
     /// <summary>The rooms with a water surface of their own, null: none.</summary>
     public FloodSurface[] Surfaces;
+    /// <summary>The number of the one that <see cref="BurstState"/> is about, 0: none.</summary>
+    public int Bursting;
 
     /// <summary>Dry metres between two points of the world.</summary>
     public float Between(ref MatrixD world, Vector3D from, Vector3D to)

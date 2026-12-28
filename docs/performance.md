@@ -71,7 +71,12 @@ at High 7.5 to 2.9 ms on the open sea in the game, 64 to 84 fps, and 34 to 45 fp
 
 **Ultra's finer ship's water** (`HullDetail` Fine, 2026-12-28), offline only, GTX 1050 Ti, the test boat at 10 m/s: 8.0 ms a step at 35 steps a second
 against 3.6 at 30 for High, and 3.0 ms a picture for its patch and drops against 1.8. Worked out from this: about 10 fps less than High on this card while a ship is under way,
-nothing with no ship under way. Not measured in the game.
+nothing with no ship under way. **In the game** the same day, a boat under way, in turns: High 55.2 fps, Ultra 44.2, without the ship's water 65.4.
+
+**Water bursting into a room** (D22, 2026-12-28), offline only, GTX 1050 Ti, 1440 x 900, a room of 37 x 15 m: 3.0 ms a step and 2.1 ms for its surface, 30 times a second. Looking for its surface takes about
+2.4 ms a picture, and shading it what a room's water costs anyway: views into the room take 5 to 12 ms, 2.4 without the burst, and 18 with the eye under its water. Worked out from
+this and the 62.8 fps the test room's window had in the game: about 46 fps while the water bursts in and is in view. For as long as the room fills, two minutes at most; nothing before or after. Ultra: 6.6 and 3.7 ms a step.
+Not measured in the game.
 
 ## Where the time goes, and what could cut it
 

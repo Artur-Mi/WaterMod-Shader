@@ -84,6 +84,9 @@ public static class DryWater
                 Vector3D eye = camera - m.Translation;
                 var local = new Vector3((float)Vector3D.Dot(eye, m.Right), (float)Vector3D.Dot(eye, m.Up), (float)Vector3D.Dot(eye, m.Backward));
                 DryLevels levels = list[i].Levels;
+                // The simulation's water is not level: from over it all is air up to its surface, from in it all is water
+                if (list[i].Bursting != 0 && HullFluid.RoomShown)
+                    levels.Set(list[i].Bursting, Vector3.Dot(levels.Up, local) > levels.Of(list[i].Bursting) ? -DryLevels.All : DryLevels.All);
                 CameraDry |= volume.IsNear(local, levels);
                 Flooding |= volume.Flood != null;
                 var up = new Vector4(levels.Up * volume.Cell, Vector3.Dot(levels.Up, volume.Origin));

@@ -420,7 +420,10 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #if defined(ROOF)
     // P6: a thin layer under the hull's bottom often holds no particle in some cell. As air, at pressure 0 deep under
     // the sea, it made water shoot in and out again as a jet. No air can be there: the hull is right above it, it lies
-    // below the calm level, and no neighbour is open air.
+    // below the calm level, and no neighbour is open air. In a room that floods there can: under its ceiling, in its hole.
+#ifdef HULL_FIELD
+    if (RoomPlane.z == 0)
+#endif
     if (Open[FaceIndex(1, c + E[1])] < 1 && c.y + 1 <= RestY && water >= 1 && air == 0) { Fluid[i] = 1; return; }
 #endif
     Fluid[i] = (water + closed >= 5 && water >= 3) ? 1 : 0;
@@ -1584,6 +1587,7 @@ RWStructuredBuffer<uint> WCounter : register(u1);
 RWStructuredBuffer<float4> Pot : register(u2);
 #endif
 static const float CollarWide = 2.5, CollarRate = 70;     // cells; new particles per cell and second
+static const float RoomTorn = 0.16;
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1634,6 +1638,15 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             collar *= thick * (0.15 + 2.2 * torn * torn);
         }
     }
+#ifdef HULL_FIELD
+    [branch] if (RoomPlane.z > 0 && ni.w > 0)
+    {
+        // Water that shoots in through a torn plate is white from the start, in patches as above
+        uint patch = (uint)(c.x / 2) * 73856093u ^ (uint)(c.z / 2) * 19349663u ^ (uint)(Frame / 8) * 83492791u;
+        float torn = Rand(patch);
+        collar = RoomTorn * saturate((length(vi) - 3) / 5) * (0.15 + 2.2 * torn * torn);
+    }
+#endif
     if (phiK <= 0 && collar <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
 
     float ita = 0, kappa = 0;
@@ -1721,6 +1734,9 @@ static const float Fresh = 1 - exp(-Dt / 0.2);          // averaged over 0.2 s i
 float ToSides(float2 b)
 {
     float2 size = N.xz * Dx;
+#ifdef HULL_FIELD
+    if (RoomPlane.z > 0) return 1;      // around a room these are its walls
+#endif
     return smoothstep(0, 5, size.x - b.x) * smoothstep(0, 4, min(b.y, size.y - b.y));
 }
 
@@ -1739,7 +1755,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 #if defined(K_FOAMSPLAT) || defined(K_FOAM)
 // Step 6: the foam map in world axes, as the prototype draws it (Look.hlsl, K_FOAMSPLAT with GAME, and K_FOAM).
-static const float FoamGain = 0.32 * 0.95 * 4 * Dx * Dx, FoamFade = 7;      // finer cells: more particles, each with less; s
+// Coarser cells make less foam, so each fleck counts for more. Finer ones make as much as cells of 0.5 m do (HullFluid.Allocate, share).
+static const float FoamGain = 0.32 * 0.95 * max(1, 4 * Dx * Dx), FoamFade = 7;      // s
 #endif
 
 #if defined(K_FOAMSPLAT)
@@ -1799,6 +1816,119 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+// Flattened, a file is there once only (ShaderSet): this one for all that need it
+#if defined(K_ROOMSPLAT) || defined(K_ROOMFIELD) || defined(K_ROOMSMOOTH) || defined(K_ROOMBLEND) || defined(K_SPRAYLIST)
+#include "HullRoom.hlsli"
+#endif
+
+#if defined(K_ROOMSPLAT) || defined(K_ROOMFIELD) || defined(K_ROOMSMOOTH) || defined(K_ROOMBLEND)
+// Step 7b (D22), after each step of a burst: the surface of the water in the room (HullRoom.hlsli), on cells half as large. The prototype's
+// film draws the same (Look.hlsl, K_SPLAT, K_FIELD, K_SMOOTH), after Zhu and Bridson 2005: the distance to the particles' weighted middle.
+#define RN (N * 2)
+#define RH (0.5 * Dx)
+#define ROOM_W 16384.0
+#define ROOM_X 4096.0
+static const float RoomBall = 0.5 * RH, RoomLone = 0.35;        // m; weight: less than that is a drop, which the spray draws
+int RIndex(int3 c) { return c.x + RN.x * (c.y + RN.y * c.z); }
+float3 Lifted(float3 pm) { return float3(pm.x, pm.y + SwellAt(pm.xz).x, pm.z); }
+#endif
+
+#if defined(K_ROOMSPLAT)
+StructuredBuffer<PStore> Particles : register(t0);
+StructuredBuffer<int> Flag : register(t1);
+RWStructuredBuffer<int> Sum : register(u0);         // 4 per fine cell: weight, weight x way from the cell's centre
+bool Wet(int3 c) { return c.y < 0 || any(c.xz < 0) || any(c.xz >= N.xz) || c.y < N.y && Flag[CellIndex(c)] > 0; }
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= NumParticles) return;
+    float4 p = POS_OF(Particles, id.x);
+    if (p.w == 0) return;
+    float3 pm = p.xyz * Dx;
+    if (any(pm < RoomLow.xyz - Dx) || any(pm > RoomHigh.xyz + Dx) || ShutSdf(Lifted(pm)) > 2 * Dx) return;     // the sea outside is drawn as ever
+    int3 c = clamp((int3)floor(p.xyz), 0, N - 1);
+    // Two cells from any air it cannot touch the surface
+    bool deep = true;
+    [unroll] for (int a = 0; a < 3; a++) deep = deep && Wet(c + E[a]) && Wet(c - E[a]) && Wet(c + 2 * E[a]) && Wet(c - 2 * E[a]);
+    if (deep) return;
+    float3 x = p.xyz * 2;
+    int3 b = (int3)floor(x);
+    const float radius = 2.3;                       // fine cells: a bit over one of the simulation's
+    for (int k = -2; k <= 2; k++) for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++)
+    {
+        int3 f = b + int3(i, j, k);
+        if (any(f < 0) || any(f >= RN)) continue;
+        float3 d = x - (f + 0.5); float s = 1 - dot(d, d) / (radius * radius);
+        if (s <= 0) continue;
+        float w = s * s * s; int at = 4 * RIndex(f);
+        InterlockedAdd(Sum[at], (int)(w * ROOM_W));
+        InterlockedAdd(Sum[at + 1], (int)(w * d.x * ROOM_X));
+        InterlockedAdd(Sum[at + 2], (int)(w * d.y * ROOM_X));
+        InterlockedAdd(Sum[at + 3], (int)(w * d.z * ROOM_X));
+    }
+}
+#endif
+
+#if defined(K_ROOMFIELD)
+StructuredBuffer<int> Sum : register(t0);
+StructuredBuffer<int> Flag : register(t1);
+RWTexture3D<float> Field : register(u0);            // distance to the surface (m), less than 0 in the water
+
+[numthreads(4, 4, 4)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int3 f = id;
+    if (any(f >= RN)) return;
+    int at = 4 * RIndex(f); float w = Sum[at] / ROOM_W;
+    int3 c = f / 2;
+    bool deep = Flag[CellIndex(c)] > 0 && c.y + 1 < N.y && Flag[CellIndex(c + E[1])] > 0;
+    float d;
+    if (w < RoomLone) d = deep ? -2 * RH : 2 * RH;
+    else
+    {
+        float3 m = float3(Sum[at + 1], Sum[at + 2], Sum[at + 3]) / ROOM_X / w * RH;
+        d = length(m) - RoomBall;
+        if (deep) d = min(d, -0.35 * RH);           // no holes where the particles only lie unevenly
+        d += 0.6 * RH * saturate(1 - (w - RoomLone) / RoomLone);
+        // A thin sheet on the floor goes on into the floor, or the smoothing takes it away
+        if (HullSdf((f + 0.5) * RH) < 0) d = -2 * RH;
+    }
+    Field[f] = clamp(d, -2 * RH, 2 * RH);
+}
+#endif
+
+#if defined(K_ROOMSMOOTH)
+// 3 x 3 x 3, the middle twice as much each way
+Texture3D<float> In : register(t0);
+RWTexture3D<float> Out : register(u0);
+[numthreads(4, 4, 4)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int3 f = id;
+    if (any(f >= RN)) return;
+    // Eight looks between the cells weigh the 27 as 1 2 1
+    float s = 0;
+    [unroll] for (int i = 0; i < 8; i++)
+        s += In.SampleLevel(HullSampler, (f + 0.5 + float3(i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5)) / RN, 0);
+    Out[f] = s / 8;
+}
+#endif
+
+#if defined(K_ROOMBLEND)
+// Once per frame: between the last two steps, and at last the level
+Texture3D<float> Before : register(t0);
+Texture3D<float> Now : register(t1);
+RWTexture3D<float> Out : register(u0);
+[numthreads(4, 4, 4)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int3)id >= RN)) return;
+    float d = lerp(Before[id], Now[id], PatchParams.x), still = (id.y + 0.5) * RH - RoomPlane.x;
+    Out[id] = lerp(d, clamp(still, -2 * RH, 2 * RH), RoomHigh.w);
+}
+#endif
+
 #if defined(K_SPRAYLIST)
 // Step 7: what is drawn as spray. SOURCE 0: the drops; SOURCE 1: the water itself where it flies over a gap, which the height
 // patch cannot show (a lip that breaks, a sheet thrown at the bow).
@@ -1811,6 +1941,7 @@ StructuredBuffer<Diffuse> Parts : register(t0);
 struct SprayParticle { uint4 A; uint4 B; uint4 C; };        // PStore of PFMT 48
 StructuredBuffer<SprayParticle> Particles : register(t0);
 StructuredBuffer<int> Top : register(t1);           // K_TOP
+StructuredBuffer<int> Count : register(t2);         // particles per cell, for a room
 #endif
 
 // 1 beside the ship, 0 over it: the air holds drops back, the ship drives on under them, and they rained on the deck. An open hold
@@ -1846,15 +1977,31 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (p.w == 0) return;
     int2 c = (int2)floor(p.xz);
     if (c.x < 1 || c.y < 1 || c.x >= N.x - 1 || c.y >= N.z - 1) return;
-    int top = Top[c.x + N.x * c.y];
-    if (p.y < (top < 0 ? BoxSize.w / Dx + 1 : top + 0.6)) return;
+    [branch] if (RoomPlane.z > 0)
+    {
+        // A few of them, off the rest: a lone one is no surface (K_ROOMFIELD)
+        int3 m = clamp((int3)floor(p.xyz), 1, N - 2); int around = 0;
+        [unroll] for (int n = 0; n < 27; n++) around += Count[CellIndex(m + int3(n % 3, n / 3 % 3, n / 9) - 1)];
+        if (around > 10) return;
+    }
+    else
+    {
+        int top = Top[c.x + N.x * c.y];
+        if (p.y < (top < 0 ? BoxSize.w / Dx + 1 : top + 0.6)) return;
+    }
     b = p.xyz * Dx; v = asfloat(Particles[id.x].B.xyz);
     o.Strength = 1; o.Size = 0.26 + 0.14 * any;
 #endif
     // Nothing pops at the box's sides
     float2 size = N.xz * Dx;
     o.Strength *= saturate(min(min(b.x, size.x - b.x), min(b.z, size.y - b.z)) / 2);
-    o.Strength *= ToSides(b.xz) * OffDeck(b) * min(pow(Dx / 0.5, 3), 1);      // with finer cells a drop stands for less water
+    if (RoomPlane.z > 0)
+    {
+        if (ShutSdf(float3(b.x, b.y + SwellAt(b.xz).x, b.z)) > 0) return;      // the drops in the room only: its floor is no deck
+        o.Strength *= 1 - RoomHigh.w;
+    }
+    else o.Strength *= ToSides(b.xz) * OffDeck(b);
+    o.Strength *= min(pow(Dx / 0.5, 3), 1);      // with finer cells a drop stands for less water
     if (o.Strength <= 0.01) return;
     o.Mist = smoothstep(7, 16, length(v));          // only fast water is torn into mist
     o.Pos = float3(b.x, b.y + SwellAt(b.xz).x, b.z);

@@ -69,6 +69,8 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-28 | The noise of the light on the seabed is a texture that repeats every 16 cells, no longer worked out for each pixel | It cost up to 1.5 ms in the shallows. It is other noise, so the lines lie elsewhere than before; they look the same | [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28) |
 | 2026-12-28 | The drawn triangle says which side of the sea is seen; the exact waves only over 10 m away, and only when clear | The mesh lies a few centimetres off the exact waves: with the eye between the two, the underside was lit as seen from the air | [sea-surface](milestones/sea-surface.md#the-eye-at-the-surface-2026-12-28) |
 | 2026-12-28 | Shore foam goes by the depth at the wave itself when the view passes a long way through the water; else, as since M4, by the depth at the point behind | Looking level, the point behind is a far shore: its foam was a white line on the nearest wave | [sea-surface](milestones/sea-surface.md#the-white-line-at-eye-level-2026-12-28) |
+| 2026-12-28 | Water that bursts into a room is a surface in a volume of distances, marched per pixel, not a height patch as at the bow | A jet out of a hole has air under it, water climbs walls and crates and falls back. The volume is small (one room), so the march costs 1 to 3 ms | [M8, D22](milestones/m8-hull-water.md#4-design-decisions) |
+| 2026-12-28 | How much water is in a flooding room is always the level's sum; the simulation only shows it | One rule for all rooms, presets and ship sizes; the simulation can stop at any moment without a jump, and may fail alone | [M8, D22](milestones/m8-hull-water.md#4-design-decisions) |
 
 ## Still to decide
 

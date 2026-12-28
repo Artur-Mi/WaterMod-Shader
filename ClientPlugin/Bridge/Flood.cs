@@ -72,8 +72,13 @@ public sealed class FloodRoom
     public float Churn;
     /// <summary>Where most of it comes in, grid frame (m).</summary>
     public Vector3 Inlet;
-    /// <summary>As high as the sea, or up to its ceiling under it: it is the sea from now on. Or empty: air again.</summary>
+    /// <summary>
+    /// Up to its ceiling under the sea: it is the sea from now on. Or empty: air again. A room with a surface keeps it, at the sea's height: as the
+    /// sea it would have the swell in it, and mirror the sky under a roof.
+    /// </summary>
     public bool Done;
+    /// <summary>The simulation is still at it (<see cref="BurstTime"/>): not done before that is.</summary>
+    public bool Hold;
 
     public float Total => Below[Below.Length - 1];
     public float Top => Bottom + Step * (Below.Length - 1);
@@ -119,12 +124,26 @@ public sealed class Flood
     public const int FirstNumber = 2, MostRooms = 8;    // 0 is the sea, 1 a dry room; DryLevel in DryRooms.hlsli, DryLevels
     private const float Gravity = 9.81f, Narrowed = 0.6f;
     private const float DrainSeconds = 30;
-    private const float Reached = 0.05f;                // m under the sea: the same height for the eye
+    private const float Reached = 0.05f;                // m from the sea: the same height for the eye
     private const float LeastWater = 0.5f;              // m3 of room under the sea; less is the sea at once, as ever
 
     public Vector3 Up;
     public float Cell;
     public FloodRoom[] Rooms;
+    /// <summary>The largest one that is open to the sea, for the simulation, and its number. null: none is fit for that.</summary>
+    public BurstRoom Burst;
+    public int BurstNumber;
+
+    /// <summary>Nothing comes in or goes out any more: another reading of the same grid would say the same.</summary>
+    public bool Still
+    {
+        get
+        {
+            foreach (var r in Rooms)
+                if (r.Done || r.Hold || r.Shut || r.Churn > 0.02f) return false;
+            return true;
+        }
+    }
 
     /// <summary>Some room is done: the grid must be read again.</summary>
     public bool Changed
@@ -203,7 +222,7 @@ public sealed class Flood
                 r.Water = MathHelper.Clamp(r.Water, 0, r.Total);
                 r.Level = r.LevelOf(r.Water);
                 bool empty = r.Water <= 1e-3 * r.Total;
-                r.Done = r.Shut ? empty : empty ? sea < r.Bottom : Math.Abs(sea - r.Level) < Reached || r.Water >= 0.999 * r.Total && sea > r.Top;
+                r.Done = !r.Hold && (r.Shut ? empty : empty ? sea < r.Bottom : r.Water >= 0.999 * r.Total && sea > r.Top - Reached);
             }
         }
     }
@@ -227,6 +246,7 @@ public sealed class Flood
                 int i = from.Key - FirstNumber;
                 if (i < 0 || i >= old.Rooms.Length) continue;
                 r.Water = MathHelper.Clamp(r.Water + (old.Rooms[i].Water - since[i]) * from.Value, 0, r.Total);
+                r.Hold |= old.Rooms[i].Hold;
                 if (old.Rooms[i].Churn < r.Churn) continue;
                 r.Churn = old.Rooms[i].Churn;
                 r.Inlet = old.Rooms[i].Inlet;
@@ -545,6 +565,13 @@ public sealed class Flood
             room.Water = MathHelper.Clamp(room.Water, 0, room.Total);
             room.Level = room.LevelOf(room.Water);
             flood.Rooms[k] = room;
+        }
+        // The largest first
+        for (int k = 0; k < active.Count && flood.Burst == null; k++)
+        {
+            if (flood.Rooms[k].Shut) continue;
+            flood.BurstNumber = FirstNumber + k;
+            flood.Burst = BurstRoom.Make(g, i => kind[i] == Wall, i => label[i] == seaLabel, numbers, flood, FirstNumber + k, old?.Burst);
         }
         return flood;
     }

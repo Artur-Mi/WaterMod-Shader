@@ -54,6 +54,7 @@ public static class DryRooms
         public Vector3 Up;
         public float Level;
         public double Above = double.NaN;       // m, the grid's middle over the sea, evened out
+        public float Sea;                       // where it stands now, along Flood.Up
         public int SettledAt = int.MaxValue;    // tick from which on a change is a flood
     }
 
@@ -75,7 +76,7 @@ public static class DryRooms
     private static readonly List<Entry> entries = new List<Entry>();
     private static readonly List<MyEntity> found = new List<MyEntity>();
     private static Job job;
-    private static bool failed, flooding;
+    private static bool failed, flooding, bursts;
     private static int tick, restUntil, errors;
 
     public static bool Failed => failed;
@@ -92,12 +93,16 @@ public static class DryRooms
         entries.Clear();
         job = null;
         current = none;
+        EndBurst();
     }
 
     /// <summary>Every tick, after the bridge.</summary>
-    public static void Update(bool wanted, bool rising)
+    /// <param name="rising">rooms fill slowly (step 7b)</param>
+    /// <param name="bursting">and the simulation is there to do it for one of them</param>
+    public static void Update(bool wanted, bool rising, bool bursting)
     {
         flooding = rising;
+        bursts = rising && bursting;
         if (failed)
             return;
         try
@@ -114,6 +119,7 @@ public static class DryRooms
             Read();
             foreach (var x in entries)
                 if (x.Volume?.Flood != null && !x.Grid.Closed) Rise(x);
+            FollowBurst(camera.Position);
             Publish();
         }
         catch (Exception e)
@@ -187,7 +193,7 @@ public static class DryRooms
                         : $"Dry rooms: '{done.For.Grid.DisplayName}', {done.Volume.Size.X} x {done.Volume.Size.Y} x {done.Volume.Size.Z} cells of {done.Volume.Cell} m, read in {done.Milliseconds:F1} ms");
                 // The levels rose on while it was read
                 Flood was = done.For.Volume?.Flood, now = done.Volume?.Flood;
-                if (was != null && now != null && done.Waters != null)
+                if (was != null && now != null && now != was && done.Waters != null)
                     now.Take(was, done.Waters);
                 if ((was == null) != (now == null))
                     Log.Info(now == null ? $"Flooding: '{done.For.Grid.DisplayName}': over"
@@ -221,7 +227,7 @@ public static class DryRooms
             {
                 lock (stamps)           // a job may still run when the session it was for has ended
                     mine.Shape = ReadShape(mine.For.Grid, mine.Min, mine.Max);
-                bool same = !moved && known?.Flood == null && mine.Shape != null && mine.Shape.Same(shape);
+                bool same = !moved && (known?.Flood == null || known.Flood.Still) && mine.Shape != null && mine.Shape.Same(shape);
                 mine.Volume = same ? known : DryVolume.Build(mine.Shape, mine.Up, mine.Level, mine.Flooding, known, mine.Waters);
             }
             catch (Exception e) { mine.Error = e; }
@@ -253,8 +259,11 @@ public static class DryRooms
     }
 
     /// <summary>How high the grid's middle is over the sea with its waves (m), and in the grid's frame the sea's up and that middle.</summary>
-    private static double OverTheSea(MyCubeGrid grid, out Vector3 localUp, out Vector3 localCentre)
+    private static double OverTheSea(MyCubeGrid grid, out Vector3 localUp, out Vector3 localCentre) => OverTheSea(grid, out localUp, out localCentre, out _);
+
+    private static double OverTheSea(MyCubeGrid grid, out Vector3 localUp, out Vector3 localCentre, out long planet)
     {
+        planet = 0;
         Vector3D centre = grid.PositionComp.WorldAABB.Center;
         double best = double.MaxValue, above = 0;
         Vector3D up = Vector3D.Up;
@@ -271,6 +280,7 @@ public static class DryRooms
             best = Math.Abs(height);
             above = height;
             up = dir;
+            planet = w.PlanetId;
         }
         MatrixD back = MatrixD.Transpose(grid.WorldMatrix);
         localUp = (Vector3)Vector3D.TransformNormal(up, back);
@@ -286,9 +296,98 @@ public static class DryRooms
     {
         var flood = entry.Volume.Flood;
         double above = OverTheSea(entry.Grid, out _, out Vector3 localCentre);
-        flood.Run(1f / 60, Vector3.Dot(flood.Up, localCentre) - (float)above);
+        entry.Sea = Vector3.Dot(flood.Up, localCentre) - (float)above;
+        flood.Run(1f / 60, entry.Sea);
         if (flood.Changed)
             entry.ReadAt = Math.Min(entry.ReadAt, tick - ReadEvery);     // a room is the sea now, or dry: ask at once
+    }
+
+    // ---- the room the simulation floods (D22)
+
+    private static volatile BurstState burst;
+    /// <summary>For the render side, null: none. As of this tick, never changed after it is published.</summary>
+    public static BurstState Burst => burst;
+    private static BurstTime burstTime;
+    private static Entry burstIn;
+    private static BurstRoom burstRoom;
+
+    private static void EndBurst()
+    {
+        burstTime = default;
+        burstIn = null;
+        burstRoom = null;
+        burst = null;
+    }
+
+    private static void FollowBurst(Vector3D eye)
+    {
+        if (burstTime.Running)
+        {
+            var flood = burstIn.Grid.Closed || !entries.Contains(burstIn) ? null : burstIn.Volume?.Flood;
+            // Its walls may have changed since: more holes, a door. With another box the water could not stay
+            if (!bursts || flood?.Burst == null || !flood.Burst.GoesOnFrom(burstRoom))
+                burstTime.Running = false;
+            else
+            {
+                burstRoom = flood.Burst;
+                var room = flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
+                burstTime.Next(room, burstIn.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60);
+            }
+            if (!burstTime.Running) EndBurst();
+        }
+        if (!burstTime.Running && bursts)
+            foreach (var x in entries)
+            {
+                var flood = x.Volume?.Flood;
+                if (flood?.Burst == null || x.Grid.Closed || !BurstTime.Starts(flood.Rooms[flood.BurstNumber - Flood.FirstNumber], x.Sea, Speed(x.Grid), Distance(x.Grid, flood.Burst, eye)))
+                    continue;
+                burstTime.Start();
+                burstIn = x;
+                burstRoom = flood.Burst;
+                Vector3 size = burstRoom.High - burstRoom.Low;
+                Log.Info($"Flooding: '{x.Grid.DisplayName}': the simulation takes over a room of {size.X:F0} x {size.Y:F0} x {size.Z:F0} m with what is around it");
+                break;
+            }
+        // However it ended, and in whichever reading of the grid: only the room it is at is held
+        foreach (var x in entries)
+        {
+            var flood = x.Volume?.Flood;
+            if (flood == null) continue;
+            for (int k = 0; k < flood.Rooms.Length; k++)
+                flood.Rooms[k].Hold = burstTime.Running && x == burstIn && k == flood.BurstNumber - Flood.FirstNumber;
+        }
+        if (!burstTime.Running)
+        {
+            burst = null;
+            return;
+        }
+        OverTheSea(burstIn.Grid, out Vector3 localUp, out _, out long planet);
+        // The grid's axes: the one nearest to up, and the room's long side
+        Vector3I up = Vector3I.Round(Vector3.DominantAxisProjection(localUp) / localUp.AbsMax()), ahead = Vector3I.Zero;
+        Vector3 room3 = (burstRoom.High - burstRoom.Low) * (Vector3.One - Vector3.Abs(new Vector3(up)));
+        ahead[room3.X >= room3.Y && room3.X >= room3.Z ? 0 : room3.Y >= room3.Z ? 1 : 2] = 1;
+        var grid = burstIn.Grid;
+        Vector3 velocity = Vector3.Zero, spin = Vector3.Zero;
+        if (grid.Physics != null && !grid.IsStatic)
+        {
+            velocity = grid.Physics.GetVelocityAtPoint(grid.WorldMatrix.Translation);
+            spin = grid.Physics.AngularVelocity;
+        }
+        var now = burstIn.Volume.Flood;
+        burst = new BurstState
+        {
+            Ship = new HullState(grid.EntityId, planet, burstRoom.Open, burstIn.RenderId, grid.WorldMatrix, velocity, spin, ahead, up), Room = burstRoom,
+            Number = now.BurstNumber, Level = now.Rooms[now.BurstNumber - Flood.FirstNumber].Surface(now.Up, now.Cell).Middle, Calm = burstTime.Calm,
+        };
+    }
+
+    private static float Speed(MyCubeGrid grid) => grid.Physics == null || grid.IsStatic ? 0 : grid.Physics.LinearVelocity.Length();
+
+    /// <summary>From the eye to a room (m), 0 in it.</summary>
+    private static float Distance(MyCubeGrid grid, BurstRoom room, Vector3D eye)
+    {
+        var local = (Vector3)Vector3D.TransformNormal(eye - grid.WorldMatrix.Translation, MatrixD.Transpose(grid.WorldMatrix));
+        return Vector3.Distance(local, Vector3.Clamp(local, room.RoomLow, room.RoomHigh));
     }
 
     private static void Publish()
@@ -311,6 +410,7 @@ public static class DryRooms
                 {
                     OverTheSea(x.Grid, out Vector3 up, out _);
                     list[n].Surfaces = x.Volume.Flood.Show(up, out list[n].Levels);
+                    list[n].Bursting = x == burstIn ? x.Volume.Flood.BurstNumber : 0;
                 }
                 n++;
             }

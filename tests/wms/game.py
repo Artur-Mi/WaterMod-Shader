@@ -149,7 +149,7 @@ foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, 
     var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
     text = "rooms=" + rooms.Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False";
 }
-Console.Write(text + "|flood_failed=" + ((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
+Console.Write(text + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
 """
 
 HOLE = """
@@ -747,7 +747,8 @@ def _dry_room(mcp, scene, folder):
 
 
 def _flooding(mcp, scene, folder):
-    """(faults, numbers): the room fills through its door bit by bit, drains when that is shut again, and fills to the sea when a block breaks."""
+    """(faults, numbers): the room fills through its door bit by bit, drains when that is shut again, and fills to the sea when a block breaks.
+    The simulation shows the water that bursts in (D22); how fast it fills is Flood.cs's either way."""
     faults, now, inside = [], {}, (-2.5, 1.2, 0)
     read = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
     for _ in range(25):                                      # its shaders, and ten seconds until a hole counts as one
@@ -765,14 +766,17 @@ def _flooding(mcp, scene, folder):
 
     def follow(name, seconds, done):
         """What it holds, about once a second, until done(reading)."""
-        held = []
+        held, bursts = [], 0
         for n in range(seconds):
             state = read()
             held.append(float(state["water"]))
+            bursts += state["burst"] == "True"
             if n % 3 == 0: shot(f"{name}_{n:02}")
             if done(state): break
             mcp.run(WAIT, timeout=30, ticks=40)
         now[name] = [round(x) for x in held]
+        now[name + "_burst"] = f"{bursts} of {len(held)} readings"
+        if not bursts and name != "door_shut": faults.append(f"{name}: the simulation did not show the water that came in")
         return held, state
 
     shot("before")
@@ -791,9 +795,11 @@ def _flooding(mcp, scene, folder):
     if state["dry"] != "True": faults.append(f"it did not drain ({held[-1]:.0f} m3 left)")
     shot("drained")
     if mcp.run(HOLE, timeout=30, at=scene.hole).strip() != "True": faults.append("the block did not break")
-    held, state = follow("hole", 40, lambda s: s["rooms"] == "0")
-    if len(held) < 5: faults.append("through the hole it filled at a stroke")
-    if state["rooms"] != "0" or state["dry"] == "True": faults.append("with a hole in it, it did not fill up to the sea")
+    # All the sea's (a ceiling under water: no room any more), or a room that stands as high as the sea. dry: not noticed yet
+    up = lambda s: s["dry"] != "True" and (s["rooms"] == "0" or float(s["holds"]) > 0 and float(s["water"]) > 0.98 * float(s["holds"]) and s["burst"] != "True")
+    held, state = follow("hole", 60, up)
+    if sum(x > 0 for x in held) < 5: faults.append("through the hole it filled at a stroke")
+    if not up(state): faults.append("with a hole in it, it did not fill up to the sea")
     shot("full")
     shot("full_outside", (-17, 3, 8), (0, -2, 0))
     now["flood_failed"] = read()["flood_failed"]

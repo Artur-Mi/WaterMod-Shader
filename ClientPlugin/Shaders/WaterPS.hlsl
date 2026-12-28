@@ -423,22 +423,37 @@ float4 WaterSurfacePS(float4 position)
     float3 up = normalize(P - PlanetCenterRadius.xyz);
     float strength = DetailParams.x;
     float seaState = DetailParams.w;
+    float3 burstSlope = 0, burstShape = 0;
 #ifdef DRY_ROOMS
     // M8 step 7b: the water in a flooding room (FloodPS.hlsl). No swell, only what the water coming in stirs up.
     float churned = 0;
     float2 churnedAt = 0;       // metres along two axes of the grid, for the foam to lie still in it
+    bool burst = false;         // the simulation's water in it (BurstPS.hlsl), with its own shape and foam
     [branch] if (swell.w > 0.5 * ROOM_WATER)
     {
         Indoors = RoomWater = true;
         RoomWaterAt = P;
         RoomWaterUp = up;
-        churned = swell.x;
-        uint g = (uint)(swell.z + 0.5);
-        float3 q = DryPoint(g, P) / length(DryRow[3 * g].xyz), a = abs(DryUp[g].xyz);
-        churnedAt = a.y >= max(a.x, a.z) ? q.xz : a.x >= a.z ? q.yz : q.xy;
+        burst = swell.w > 1.5 * ROOM_WATER;
+        [branch] if (burst)
+        {
+            // Steeper than 80 degrees, and overhanging, it is lit as if it were that steep
+            burstShape = normalize(swell.xyz);
+            burstSlope = up - burstShape / max(dot(burstShape, up), 0.17);
+#ifndef NO_SHIP
+            strength *= lerp(0.6, 0.12, RoomHigh.w);
+#endif
+        }
+        else
+        {
+            churned = swell.x;
+            uint g = (uint)(swell.z + 0.5);
+            float3 q = DryPoint(g, P) / length(DryRow[3 * g].xyz), a = abs(DryUp[g].xyz);
+            churnedAt = a.y >= max(a.x, a.z) ? q.xz : a.x >= a.z ? q.yz : q.xy;
+            strength *= lerp(0.12, 0.9, churned);
+        }
         swell = 0;
         seaState = 1;
-        strength *= lerp(0.12, 0.9, churned);
     }
 #endif
 
@@ -483,7 +498,7 @@ float4 WaterSurfacePS(float4 position)
 #endif
 
     // Swell (physics surface): exact analytic gradient.
-    float3 grad = swell.xyz * (WaveParams.z * WaveParams.x);
+    float3 grad = swell.xyz * (WaveParams.z * WaveParams.x) + burstSlope;
 #ifdef NO_SHIP
     float3 hullGrad = 0;
 #else
@@ -555,13 +570,30 @@ float4 WaterSurfacePS(float4 position)
 #ifndef NO_SHIP
     // M8 step 6: the foam a ship leaves behind, and the churned water under it.
     float2 hullFoam = 0, foamAt = 0, foamRough = 0;     // foam, bubbles; metres in the world; slope
-    [branch] if (above && FoamParams.x > 0 && !Indoors)
+    float3 foamU = 0, foamV = 0;                        // of a room's water only: the two axes of foamAt
+    [branch] if (above && FoamParams.x > 0)
     {
         float2 texel = HullFoamTexel(P);
         [branch] if (all(texel > 0) && all(texel < FOAM_N))
         {
             hullFoam = HullFoamAt(texel);
             foamAt = texel * FOAM_TEXEL + FoamParams.yz;
+#ifdef DRY_ROOMS
+            [branch] if (burst)
+            {
+                // The map lies level: on water that stands upright its foam's pattern would run down in streaks. There it takes the height for one
+                // of its axes, from a ragged line on.
+                float3 a = abs(float3(dot(BoxAxisX.xyz, burstShape), dot(BoxAxisY.xyz, burstShape), dot(BoxAxisZ.xyz, burstShape)));
+                hullFoam *= 0.52;       // seen from close by, and all of the water breaks: a web on it, closed only where it crashes
+                a *= 1 + 0.35 * FoamNoise(foamAt * 1.7 + 3).x * float3(1, -1, 1);
+                foamU = FoamAxisU.xyz * FOAM_TEXEL; foamV = FoamAxisV.xyz * FOAM_TEXEL;
+                [flatten] if (a.y < 0.8 * max(a.x, a.z))
+                {
+                    foamU = a.x > a.z ? BoxAxisZ.xyz : BoxAxisX.xyz; foamV = BoxAxisY.xyz;
+                    foamAt = float2(a.x > a.z ? dot(BoxAxisZ, float4(P, 1)) : dot(BoxAxisX, float4(P, 1)), dot(BoxAxisY, float4(P, 1)));
+                }
+            }
+#endif
             // Water that curls over is drawn as a steep front here: it carries the foam of the crest it falls from
             float steepWater = length(hullWater.yz);
             [branch] if (steepWater > 0.05)
@@ -580,6 +612,11 @@ float4 WaterSurfacePS(float4 position)
                 float churn = saturate(hullFoam.x * 0.9 + hullFoam.y * 0.8), clock = ShadingParams.w;
                 foamRough = (FoamNoise(foamAt * 2.3 + clock * float2(0.7, -0.5)).yz * 0.10
                     + FoamNoise(foamAt * 5.9 - clock * float2(0.6, 0.9)).yz * 0.06 * saturate(1 - footprint * 4));
+#ifdef DRY_ROOMS
+                [branch] if (burst)
+                    grad += (foamU * foamRough.x + foamV * foamRough.y) * churn;
+                else
+#endif
                 grad += (FoamAxisU.xyz * foamRough.x + FoamAxisV.xyz * foamRough.y) * (FOAM_TEXEL * churn);
                 lostVariance += 0.01 * churn;
             }
@@ -645,8 +682,9 @@ float4 WaterSurfacePS(float4 position)
     // The part inside a watertight room is no water (seen from above through a window or a hatch of glass).
     float3 intoWater = normalize(behind - P + V * -1e-4);
     float unusedLead;
-    bool behindDry = DryAt(behind - intoWater * 0.02);
-    pathBehind = max(pathBehind - DryAlong(P, intoWater, 0, pathBehind, unusedLead), 0);
+    bool behindDry = !burst && DryAt(behind - intoWater * 0.02);
+    [branch] if (!burst)
+        pathBehind = max(pathBehind - DryAlong(P, intoWater, 0, pathBehind, unusedLead), 0);
 #endif
     // Calm the shallows: normals and specular settle where the water thins to nothing.
     calm = above ? saturate(pathBehind / (WaterParams.y * 2.5)) : 1;
@@ -1015,6 +1053,14 @@ float4 WaterSurfacePS(float4 position)
         float3 relief = HullFoamRelief(foamAt, footprint);
         rise = rise * 0.8 + 0.35 * foamRough + relief.yz * heap;
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
+#ifdef DRY_ROOMS
+        [branch] if (burst)
+            fn = normalize(burstShape - foamU * rise.x - foamV * rise.y);
+#endif
+#ifdef DRY_ROOMS
+        [branch] if (burst)
+            relief.x = 0.6 + 0.4 * relief.x;
+#endif
         float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14);
         float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
         float3 skyE = SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;

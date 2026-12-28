@@ -77,7 +77,7 @@ namespace FluidBox
             {
                 Fx = s.Nx * fine, Fy = s.Ny * fine, Fz = s.Nz * fine, Pool = fluid.NumParticles, FH = s.Dx / fine, Dx = s.Dx, Rest = s.RestLevel,
                 BandY = fluid.BandBottom, Nx = s.Nx, Ny = s.Ny, Nz = s.Nz, NumDiffuse = s.WhitePool, SizeX = s.Nx * s.Dx, SizeZ = s.Nz * s.Dx,
-                W = 2 * w, H = 2 * h, FoamTexel = Texel, FoamN = FoamSize, FoamFade = Program.F(o, "trail", 7), FoamGain = Program.F(o, "foamgain", 0.32f) * (game ? 0.95f * (float)Math.Pow(s.Dx / 0.5f, 2) : 1),
+                W = 2 * w, H = 2 * h, FoamTexel = Texel, FoamN = FoamSize, FoamFade = Program.F(o, "trail", 7), FoamGain = Program.F(o, "foamgain", 0.32f) * (game ? 0.95f * (float)Math.Max(1, Math.Pow(s.Dx / 0.5f, 2)) : 1),
                 Sun = new Vec3(Program.F(o, "sunx", -0.35f), Program.F(o, "suny", 0.55f), Program.F(o, "sunz", 0.75f)).Normalized, SeaScale = Program.F(o, "sea", Program.F(o, "swell", 1)),
                 R0 = Program.F(o, "r0", 0.5f) * s.Dx / 2, Isolated = Program.F(o, "isolated", 0.35f), CalmLow = Program.F(o, "calmlow", 0.02f), CalmHigh = Program.F(o, "calmhigh", 0.14f),
                 SprayGain = Program.F(o, "spraygain", 1) * share, MistGain = Program.F(o, "mist", 0.05f) * share, EdgeFade = Program.F(o, "edge", 5),
@@ -167,6 +167,15 @@ namespace FluidBox
             gpu.Ctx.Dispatch(x, y, z);
             for (int i = 0; i < t.Length; i++) c.SetShaderResource(i, null);
             for (int i = 0; i < u.Length; i++) c.SetUnorderedAccessView(i, null);
+        }
+
+        /// <summary>How much of the foam map is white: all of it added up, and what is at least half covered (m2).</summary>
+        public (double All, double Half) Foam()
+        {
+            double all = 0, half = 0;
+            float[] map = foamA.Read<float>();
+            for (int i = 0; i < map.Length; i += 2) { all += map[i]; if (map[i] >= 0.5f) half++; }
+            return (all * Texel * Texel, half * Texel * Texel);
         }
 
         static int G(int n, int size) => (n + size - 1) / size;

@@ -20,7 +20,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "FloodVS.hlsl", "FloodPS.hlsl", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "HullRoom.hlsli", "BurstVS.hlsl", "BurstPS.hlsl", "FloodVS.hlsl", "FloodPS.hlsl", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle, for the sea's second step and the underwater volume pass (M6).</summary>

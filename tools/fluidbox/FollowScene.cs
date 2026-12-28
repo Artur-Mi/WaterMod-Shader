@@ -297,6 +297,8 @@ namespace FluidBox
             if (looking)
             {
                 Console.WriteLine($"GPU time per step:\n{timer.Report()}\nper simulated frame:\n{look.Prepare.Report()}\nper picture ({look.Draw.Frames}):\n{look.Draw.Report()}");
+                var (all, half) = look.Foam();
+                Console.WriteLine($"foam on the sea: {all:0} m2 in all, {half:0} m2 at least half white");
                 if (look2 != null) { Console.WriteLine($"the game's way, per simulated frame:\n{look2.Prepare.Report()}\nper picture:\n{look2.Draw.Report()}"); look2.Dispose(); }
                 if (rows.Count > 0) { Views.Grid(rows).Save(Path.Combine(outDir, name + "-look.png")); Console.WriteLine("Wrote out/" + name + "-look.png"); }
                 if (film) Console.WriteLine($"Wrote {filmed} frames to out/film-{name}");

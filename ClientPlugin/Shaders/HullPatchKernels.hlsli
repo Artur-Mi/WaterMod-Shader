@@ -19,7 +19,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     int2 c = id.xy;
     if (any(c >= N.xz)) return;
-    int y = (int)BandY;
+    int y = max((int)BandY, 0);         // no band: from the floor
     [loop] while (y < N.y && Flag[c.x + N.x * (y + N.y * c.y)] > 0) y++;
     int lid = (N.x + 1) * N.y * N.z + c.x + N.x * (y + (N.y + 1) * c.y);     // the face over the top cell
     Top[TIndex(c)] = Open[lid] < 0.5 ? -1 - y : y;

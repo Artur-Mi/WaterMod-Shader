@@ -13,6 +13,7 @@ public struct HullConstants
     public Vector4I SwellCell;
     public Vector4 BoxAxisX, BoxAxisY, BoxAxisZ, PatchParams;
     public Vector4 FoamBoxU, FoamBoxV, FoamAxisU, FoamAxisV, FoamParams;
+    public Vector4 RoomLow, RoomHigh, RoomPlane;
 }
 
 /// <summary>
@@ -53,7 +54,8 @@ public sealed class HullBox
     /// <summary>The whole hull at 0.5 m if it fits, else the bow part of it; bigger cells when that would be too short. fine: smaller ones first.</summary>
     public bool LayOut(float length, float beam, float draft, bool fine = false)
     {
-        haveLast = false;
+        haveLast = InRoom = false;
+        H.RoomLow = H.RoomHigh = H.RoomPlane = Vector4.Zero;
         foreach (float dx in CellSizes)
         {
             if (dx < 0.5f && !fine) continue;
@@ -74,6 +76,107 @@ public sealed class HullBox
         }
         return false;
     }
+
+    // ---- the box around a room that floods (D22)
+
+    private const float Tilt = 0.75f, Bob = 1;          // m: how far the ship may lean and rise before the room's walls leave the box
+    private const float LeastAir = 1.5f, MostAir = 3;   // m of box over the sea
+    private const float Deepest = 3;                    // m of sea over a room's ceiling; under more, it is let in as if there were no more
+
+    /// <summary>The box lies around a room and not around a ship: its water rises and falls with the sea as one piece.</summary>
+    public bool InRoom;
+    private float sunk;
+
+    /// <summary>Around a room with some sea before its hole. False: too large a room.</summary>
+    public bool LayOut(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, bool fine)
+    {
+        haveLast = false;
+        InRoom = true;
+        Lead = default;
+        Shift = 0;
+        sunk = 0;
+        if (!Turn(ship, room, water, world, out Vector3D middle, out double level))
+            return false;
+        Vector3 half = 0.5f * (room.High - room.Low);
+        MatrixD m = world;
+        float Reach(Vector3D axis) => (float)(Math.Abs(Vector3D.Dot(m.Right, axis)) * half.X + Math.Abs(Vector3D.Dot(m.Up, axis)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, axis)) * half.Z);
+        float height = (float)(Vector3D.Distance(middle, water.Center) - level), top = height + Reach(Y), bottom = height - Reach(Y);
+        sunk = Math.Max(-top - Deepest, 0);
+        foreach (float dx in CellSizes)
+        {
+            if (dx < 0.5f && !fine) continue;
+            Dx = dx;
+            Highest = dx;
+            int rest = Cells(Math.Max(-bottom - sunk + Bob, 2), dx);
+            Rest = rest * dx;
+            // The strip where the sea is kept calm and filled up must end before the room's walls: BurstRoom leaves 3 m for it
+            float strip = Math.Max(Strip(dx) * dx - 3, 0);
+            Nx = Cells(2 * (Reach(X) + Tilt + strip), dx);
+            Nz = Cells(2 * (Reach(Z) + Tilt + strip), dx);
+            Ny = rest + Cells(MathHelper.Clamp(top + sunk + Bob, LeastAir, MostAir), dx);
+            H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
+            if ((long)Nx * Ny * Nz <= (dx < 0.5f ? MaxFineCells : MaxCells))
+                return true;
+        }
+        return false;
+    }
+
+    private bool Turn(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, out Vector3D middle, out double level)
+    {
+        middle = Vector3D.Transform((Vector3D)(0.5f * (room.Low + room.High)), world);
+        Y = Vector3D.Normalize(middle - water.Center);
+        level = water.Radius + Vector3D.Dot(Y, water.TideDirection) * water.TideHeight;
+        X = Vector3D.TransformNormal((Vector3D)new Vector3(ship.Ahead), world);
+        X -= Y * Vector3D.Dot(X, Y);
+        if (X.Normalize() < 0.3)
+            return false;
+        Z = Vector3D.Cross(X, Y);
+        return true;
+    }
+
+    /// <summary>Puts it there as the ship lies now. False when that stands on end.</summary>
+    public bool Place(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world)
+    {
+        if (!Turn(ship, room, water, world, out _, out double level))
+            return false;
+        // Level with the room's middle: that is where the box has to be, however it leans
+        Corner = water.Center + Y * (level - sunk - Rest) - (X * Nx + Z * Nz) * (0.5 * Dx);
+        return true;
+    }
+
+    /// <summary>
+    /// For drawing its water: where the room is in the box, how high the sea stands there now, and the level the water calms down to.
+    /// </summary>
+    public void SetRoom(BurstState burst, WaterSnapshot water, in MatrixD world, double waveTimer)
+    {
+        Vector3 lo = new Vector3(float.MaxValue), hi = new Vector3(float.MinValue);
+        for (int i = 0; i < 8; i++)
+        {
+            var corner = new Vector3((i & 1) == 0 ? burst.Room.RoomLow.X : burst.Room.RoomHigh.X, (i & 2) == 0 ? burst.Room.RoomLow.Y : burst.Room.RoomHigh.Y,
+                (i & 4) == 0 ? burst.Room.RoomLow.Z : burst.Room.RoomHigh.Z);
+            Vector3 p = InBox(Vector3D.Transform((Vector3D)corner, world) - Corner);
+            lo = Vector3.Min(lo, p);
+            hi = Vector3.Max(hi, p);
+        }
+        float lift = 0;
+        if (water.HasWaveTimer && water.WaveHeight != 0)
+        {
+            WaveNoiseMirror.Split(Y, water.Radius, waveTimer, water.WaveScale, out var cell, out var frac);
+            lift = (float)(WaveNoiseMirror.NoiseGrad(cell, frac).W * water.WaveHeight * water.WaveHeightMultiplier);
+        }
+        // The box's own metres have no swell in them
+        lo.Y -= lift;
+        hi.Y -= lift;
+        lo = Vector3.Max(lo - Dx, Vector3.Zero);
+        hi = Vector3.Min(hi + Dx, new Vector3(Nx, Ny, Nz) * Dx);
+        float level = InBox(Vector3D.Transform((Vector3D)burst.Level, world) - Corner).Y - lift;
+        H.RoomLow = new Vector4(lo, lift);
+        H.RoomHigh = new Vector4(hi, burst.Calm);
+        H.RoomPlane = new Vector4(level, burst.Number, 1, Ny * Dx);
+    }
+
+    /// <summary>How wide the strip along the open sides is where the water is calmed and filled up (cells).</summary>
+    public static int Strip(float dx) => Math.Max(4, (int)Math.Round(3 / dx));
 
     private static int Cells(float metres, float dx) => (int)Math.Ceiling(metres / dx - 1e-3f);
 
@@ -126,9 +229,11 @@ public sealed class HullBox
         var frac = Vector3.Zero;
         if (waves)
             WaveNoiseMirror.Split(Y, water.Radius, waveTimer, water.WaveScale, out cell, out frac);
-        frac -= (Vector3)((X * Nx + Z * Nz) * (0.5 * Dx * perMetre));
-        H.SwellX = new Vector4((Vector3)(X * perMetre), waves ? water.WaveHeight * water.WaveHeightMultiplier : 0);
-        H.SwellZ = new Vector4((Vector3)(Z * perMetre), (float)(water.WaveSpeed * TicksPerSecond * perMetre));
+        // Around a room the swell is the same all over, as it is in the box's middle: the water in a ship is no slope
+        double apart = InRoom ? 0 : perMetre;
+        frac -= (Vector3)((X * Nx + Z * Nz) * (0.5 * Dx * apart));
+        H.SwellX = new Vector4((Vector3)(X * apart), waves ? water.WaveHeight * water.WaveHeightMultiplier : 0);
+        H.SwellZ = new Vector4((Vector3)(Z * apart), (float)(water.WaveSpeed * TicksPerSecond * perMetre));
         H.SwellFrac = new Vector4(frac, (float)(0.5 / water.Radius));
         H.SwellCell = new Vector4I(cell.X, cell.Y, cell.Z, 0);
 
@@ -312,11 +417,17 @@ public sealed class HullBox
     }
 
     /// <summary>
-    /// Widens rect by the pixels where the sea may show the ship's waves (patch) or its foam: the box and the map as <see cref="SetView"/> knows
+    /// Widens rect by the pixels where the sea may show the ship's waves (patch), its foam or the water in its room: the box and the map as <see cref="SetView"/> knows
     /// them, as high and as deep as swell and bow wave reach.
     /// </summary>
-    public void Cover(ref Vector4 rect, bool patch, bool foam, Vector3D camera, ref Matrix viewProj, Vector2 screen)
+    public void Cover(ref Vector4 rect, bool patch, bool foam, bool room, Vector3D camera, ref Matrix viewProj, Vector2 screen)
     {
+        if (room)
+        {
+            var low = new Vector3(H.RoomLow.X, H.RoomLow.Y, H.RoomLow.Z);
+            Vector3 half = 0.5f * (new Vector3(H.RoomHigh.X, H.RoomHigh.Y, H.RoomHigh.Z) - low), at = low + half;
+            SeaParts.Cover(ref rect, (Vector3)(Corner + X * at.X + Y * (at.Y + H.RoomLow.W) + Z * at.Z - camera), (Vector3)X * half.X, (Vector3)Y * half.Y, (Vector3)Z * half.Z, ref viewProj, screen);
+        }
         Vector3 up = (Vector3)Y * (Math.Abs(H.SwellX.W) + Above + 1);
         if (patch)
         {

@@ -120,6 +120,22 @@ public sealed class HullField
         Lines = Outline(d, upAxis);
     }
 
+    /// <summary>From cells that are solid or not, as they are (<see cref="BurstRoom"/>). x runs fastest, then y; origin: the low corner of the first.</summary>
+    public HullField(Vector3I size, float cell, Vector3 origin, bool[] solid)
+    {
+        Size = size;
+        Cell = cell;
+        Origin = origin;
+        var amount = new int[solid.Length];
+        for (int i = 0; i < amount.Length; i++)
+            amount[i] = solid[i] ? Full : 0;
+        var d = Distances(amount, Full, out Min, out Max);
+        Distance = new short[d.Length];
+        for (int i = 0; i < d.Length; i++)
+            Distance[i] = (short)(MathHelper.Clamp(d[i] / Range, -1f, 1f) * short.MaxValue);
+        Lines = new Vector3[0];
+    }
+
     private int[] Fill(List<Block> blocks, Vector3I lo, int sub, int f)
     {
         var amount = new int[Size.X * Size.Y * Size.Z];

@@ -65,7 +65,7 @@ namespace FluidBox
         // P6, cost cuts (defaults: as before P6, except the exact ones: the fused move, the static hull's faces and
         // the packed pressure, which give the same water).
         public int ParticleBytes = 80;   // 80, or 48 (the APIC matrix in half floats)
-        public int BandCells;            // narrow band: particles only down to this many cells under the calm level (0: full depth)
+        public int BandCells;            // narrow band: particles only down to this many cells under the calm level (0: full depth, -1: too, with the band's kernels)
         public int OpenSortEvery = 1;    // open sides: sort every N steps (the tile windows follow the box between sorts)
         public int Apron;                // tile window margin in x and z (cells), for particles drifting between sorts
         public int CullAbove;            // the sort keeps at most this many particles per cell (0: no cull)
@@ -168,7 +168,7 @@ namespace FluidBox
             var ap = ("APRON", s.Apron.ToString());
             csP2G = gpu.Compile(f, "K_P2G", pf);
             csP2GLoose = gpu.Compile(f, "K_P2G", pf, ("LOOSE", "1"));
-            csNormalize = s.BandCells > 0 ? gpu.Compile(f, "K_NORMALIZE", ("BAND", "1")) : gpu.Compile(f, "K_NORMALIZE");
+            csNormalize = s.BandCells != 0 ? gpu.Compile(f, "K_NORMALIZE", ("BAND", "1")) : gpu.Compile(f, "K_NORMALIZE");
             if (s.SurfaceLevel && !s.PackedPressure) throw new Exception("--surf needs --packedp 1");
             csDivergence = s.SurfaceLevel ? gpu.Compile(f, "K_DIVERGENCE", ("PACKED", "1"), ("SURFQ", "1"))
                 : s.PackedPressure ? gpu.Compile(f, "K_DIVERGENCE", ("PACKED", "1")) : gpu.Compile(f, "K_DIVERGENCE");
@@ -194,7 +194,7 @@ namespace FluidBox
             csTransform = gpu.Compile(f, "K_TRANSFORM", pf);
             csSeed = gpu.Compile(f, "K_SEED", pf);
             csDeepAdvect = gpu.Compile(f, "K_DEEPADVECT");
-            hullCb = gpu.ConstantsBytes((Hull.Field != null ? 64 : Hull.ConstantFloats) * 4);
+            hullCb = gpu.ConstantsBytes(Hull.Field != null ? Marshal.SizeOf(typeof(ClientPlugin.Render.HullConstants)) : Hull.ConstantFloats * 4);
             if (s.White)
             {
                 if ((s.WhitePool & (s.WhitePool - 1)) != 0) throw new Exception("--whitepool must be a power of two");
@@ -242,6 +242,15 @@ namespace FluidBox
         static int Groups(int n) => (n + 255) / 256;
 
         void Run(ComputeShader cs, int groups, GpuBuffer[] srvs, GpuBuffer[] uavs) => gpu.Run(cs, cb, groups, srvs, uavs, hullCb);
+
+        public Buffer SimCb => cb;
+        public Buffer HullCb => hullCb;
+        /// <summary>For a kernel outside a step.</summary>
+        public void SendConstants()
+        {
+            gpu.Ctx.UpdateSubresource(Hull.Constants(), hullCb);
+            SetK();
+        }
 
         void SetK() => gpu.SetConstants(cb, ref k);
 
@@ -307,7 +316,7 @@ namespace FluidBox
             }
             stepCount++;
 
-            if (S.BandCells > 0)
+            if (S.BandCells != 0)
             {
                 // Before Vel is overwritten: the grid's own velocity under the band, carried into this step.
                 Run(csDeepAdvect, Groups(NumFaces), new[] { Vel }, new[] { VelDeep });
@@ -328,7 +337,7 @@ namespace FluidBox
             Run(csMark, Groups(NumCells), new[] { Count, Open }, new[] { Flag });
             t?.Mark("p2g");
 
-            Run(csNormalize, Groups(NumFaces), S.BandCells > 0 ? new[] { Mom, Wt, Open, VelDeep } : new[] { Mom, Wt, Open },
+            Run(csNormalize, Groups(NumFaces), S.BandCells != 0 ? new[] { Mom, Wt, Open, VelDeep } : new[] { Mom, Wt, Open },
                 new[] { Vel, Valid });
             Run(csDivergence, Groups(NumCells), S.SurfaceLevel ? new[] { Vel, Flag, Open, Count } : new[] { Vel, Flag, Open }, new[] { S.PackedPressure ? Coef : Div, P });
             t?.Mark("grid+div");

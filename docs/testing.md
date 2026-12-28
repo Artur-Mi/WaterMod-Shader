@@ -36,8 +36,10 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
 - `flooding` (M8 step 7b) opens the door of `dryroom`'s room under water: the water must come in bit by bit and drain once the door is shut;
-  then a block is broken out and it must fill up to the sea. **Not played yet.** Without the game: `python3 tools/fluid.py field` (the
-  volumes, the rates and the drawn cells), `python3 tools/fluid.py surface --waterline 4` (pictures of a room filling).
+  then a block is broken out and it must fill up to the sea. Played 2026-12-28 with the rising level: passes. Since then the simulation must show
+  the water that comes in (`..._burst`): **not played yet**. Without the game: `python3 tools/fluid.py field` (the
+  volumes, the rates, the drawn cells, the burst's walls and box), `python3 tools/fluid.py surface --waterline 4` (pictures of a room filling) and `--waterline 5` (water bursting
+  into the hold of a big ship, with the volume beside the sum by hand and the cost).
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
   it is found (red), and the frame rate on each: the levels take turns every
   second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.

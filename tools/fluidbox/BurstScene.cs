@@ -1,0 +1,280 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using ClientPlugin.Bridge;
+using ClientPlugin.Render;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using SharpDX.Mathematics.Interop;
+using VRageMath;
+
+namespace FluidBox
+{
+    /// <summary>
+    /// M8 step 7b (D22): water that bursts into the hold of a big ship, as the plugin runs it (HullFluid.cs in a room): the same reading of the
+    /// blocks, box, kernels and rate. SurfaceScene draws its moments with the sea's own shaders (--waterline 5).
+    /// </summary>
+    sealed class BurstScene
+    {
+        const float Block = 2.5f;
+        /// <summary>The sea over the middle of the lowest blocks (m).</summary>
+        public const float Sea = 5.75f;
+
+        public sealed class Moment
+        {
+            public float Time, Calm;
+            public ShaderResourceView Surface, Foam;
+            public DryLevels Levels;
+            public Vector3 Level;
+            public string Say;
+        }
+
+        public readonly List<Moment> Moments = new List<Moment>();
+        /// <summary>The ship's blocks, a few large boxes of them (grid frame, m).</summary>
+        public readonly List<BoundingBox> Solids = new List<BoundingBox>();
+        public DryVolume Volume;
+        public ShaderResourceView Shut;
+        public bool Fine;
+        BurstRoom room;
+
+        /// <summary>17 x 4 x 7 blocks, open above, a bulkhead with a doorway, crates; two blocks of the starboard side are gone.</summary>
+        static bool Steel(Vector3I p, bool holed)
+        {
+            if (p.X < 0 || p.X > 16 || p.Y < 0 || p.Y > 3 || p.Z < 0 || p.Z > 6) return false;
+            if (holed && p.Y == 1 && p.Z == 6 && (p.X == 3 || p.X == 4)) return false;
+            return p.Y == 0 || p.X == 0 || p.X == 16 || p.Z == 0 || p.Z == 6 || p.X == 9 && p.Y < 3 && p.Z != 3 || Crates.Contains(p);
+        }
+        static readonly Vector3I[] Crates = { new Vector3I(6, 1, 1), new Vector3I(7, 1, 2), new Vector3I(2, 1, 1), new Vector3I(12, 1, 4), new Vector3I(13, 1, 2) };
+
+        void Solid(int x0, int x1, int y0, int y1, int z0, int z1) =>
+            Solids.Add(new BoundingBox((new Vector3(x0, y0, z0) - 0.5f) * Block, (new Vector3(x1, y1, z1) + 0.5f) * Block));
+
+        static HullState Ship(HullField field, in MatrixD world) => new HullState(1, 1, field, 0, world, Vector3.Zero, Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+
+        /// <param name="times">s after the hole is made</param>
+        public BurstScene(Gpu gpu, Dictionary<string, string> o, float[] times)
+        {
+            Fine = Program.F(o, "fine", 0) > 0;
+            Solid(0, 16, 0, 0, 0, 6);
+            Solid(0, 0, 1, 3, 0, 6); Solid(16, 16, 1, 3, 0, 6);
+            Solid(1, 15, 1, 3, 0, 0);
+            Solid(1, 2, 1, 3, 6, 6); Solid(5, 15, 1, 3, 6, 6); Solid(3, 4, 2, 3, 6, 6);
+            Solid(9, 9, 1, 2, 1, 2); Solid(9, 9, 1, 2, 4, 5);
+            foreach (var c in Crates) Solid(c.X, c.X, c.Y, c.Y, c.Z, c.Z);
+
+            Vector3 up = Vector3.Up;
+            DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, new Vector3I(16, 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
+            var dry = DryVolume.Build(Read(false), up, Sea);
+            Volume = DryVolume.Build(Read(true), up, Sea, true, dry);
+            var flood = Volume.Flood;
+            room = flood?.Burst ?? throw new Exception("the holed ship has no room for a burst");
+            var its = flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
+
+            // Still, on a flat sea
+            var world = MatrixD.Identity;
+            const double radius = 60000;
+            world.Translation = new Vector3D(0, radius - Sea, 0);
+            var water = new WaterSnapshot(1, Vector3D.Zero, radius, 0, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
+            var ship = Ship(room.Open, world);
+            var box = new HullBox();
+            if (!box.LayOut(ship, room, water, world, Fine)) throw new Exception("too large a room");
+            var s = new FluidSettings
+            {
+                // HullFluid.Allocate, in a room
+                Nx = box.Nx, Ny = box.Ny, Nz = box.Nz, Dx = box.Dx, Dt = 1f / 30, Iterations = 8, Omega = 1.7f, ParticleBytes = 48, BandCells = -1, OpenSortEvery = 4, Apron = 1,
+                HullRoof = true, SurfaceLevel = true, Boundary = 3, RestLevel = box.Rest, SpongeCells = HullBox.Strip(box.Dx), SpongeRate = 4, White = true,
+            };
+            float share = Math.Min((float)Math.Pow(s.Dx / 0.5, 3), 1);
+            s.KTa = 10 * share; s.KWc = 20 * share; s.KDet = 10 * share;
+            var hull = new Hull { Name = "room", Riding = true };
+            hull.Use(box, room.Open);
+            gpu.FieldMode = true;
+            const string f = "HullFluidCS.hlsl";
+            var pf = ("PFMT", "48");
+            ComputeShader fill = gpu.Compile(f, "K_FILL", pf), swell = gpu.Compile(f, "K_SWELL"), splat = gpu.Compile(f, "K_ROOMSPLAT", pf), toField = gpu.Compile(f, "K_ROOMFIELD"),
+                smooth = gpu.Compile(f, "K_ROOMSMOOTH"), blend = gpu.Compile(f, "K_ROOMBLEND"), foamSplat = gpu.Compile(f, "K_FOAMSPLAT"), foam = gpu.Compile(f, "K_FOAM"),
+                drops = gpu.Compile(f, "K_SPRAYLIST", ("SOURCE", "0")), flying = gpu.Compile(f, "K_SPRAYLIST", ("SOURCE", "1"), pf);
+            var shut = new FieldOnGpu(gpu, room.Shut, s.Nx * s.Nz);
+            var open = new FieldOnGpu(gpu, room.Open, s.Nx * s.Nz);
+            Shut = shut.Srv;
+            gpu.Field = open;
+            int pool = (int)(s.Nx * s.Nz * (int)Math.Round(s.RestLevel / s.Dx) * 8 * 1.1f);
+            var fluid = new Fluid(gpu, s, new Particle[pool], hull);
+            gpu.FieldMode = false;
+            var ctx = gpu.Ctx;
+            var sum = gpu.Structured<int>(32 * fluid.NumCells);
+            var foamSum = gpu.Structured<int>(2 * HullBox.FoamN * HullBox.FoamN);
+            var surfaces = Enumerable.Range(0, 4).Select(i => Surface(gpu, s)).ToArray();
+            var foams = Enumerable.Range(0, 2).Select(i => Foam(gpu)).ToArray();
+            int now = 2, foamNow = 0;
+            foreach (var t in surfaces) ctx.ClearUnorderedAccessView(t.uav, new RawVector4(1, 1, 1, 1));
+
+            void Dispatch(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1, int x, int y, int z)
+            {
+                var c = ctx.ComputeShader;
+                c.Set(cs);
+                c.SetConstantBuffer(0, fluid.SimCb); c.SetConstantBuffer(1, fluid.HullCb);
+                c.SetShaderResource(0, t0); c.SetShaderResource(1, t1);
+                c.SetShaderResource(8, open.Swell.Srv); c.SetShaderResource(9, open.Srv); c.SetShaderResource(10, shut.Srv); c.SetSampler(2, open.Linear);
+                c.SetUnorderedAccessView(0, to);
+                ctx.Dispatch(x, y, z);
+                c.SetUnorderedAccessView(0, null);
+                c.SetShaderResource(0, null); c.SetShaderResource(1, null);
+            }
+            void Over(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1 = null) => Dispatch(cs, to, t0, t1, (2 * s.Nx + 3) / 4, (2 * s.Ny + 3) / 4, (2 * s.Nz + 3) / 4);
+
+            BurstState State(float calm) => new BurstState { Ship = ship, Room = room, Number = flood.BurstNumber, Level = its.Surface(up, flood.Cell).Middle, Calm = calm };
+            box.Place(ship, room, water, world);
+            box.Step(ship, water, world, 1234.5);
+            box.SetRoom(State(0), water, world, 1234.5);
+            box.PlaceFoam(0);
+            // The calm sea, with the room still shut
+            fluid.SendConstants();
+            gpu.Field = null;
+            gpu.Run(swell, fluid.SimCb, (s.Nx * s.Nz + 255) / 256, new GpuBuffer[0], new[] { open.Swell }, fluid.HullCb);
+            gpu.Run(swell, fluid.SimCb, (s.Nx * s.Nz + 255) / 256, new GpuBuffer[0], new[] { shut.Swell }, fluid.HullCb);
+            gpu.Field = shut;
+            gpu.Run(fill, fluid.SimCb, (pool + 255) / 256, new GpuBuffer[0], new[] { fluid.Particles, fluid.Counter }, fluid.HullCb);
+            gpu.Field = open;
+            int before = Count(fluid.ReadParticles(), box, s, out int inWall, out _);
+            Console.WriteLine($"  a ship of 42 x 17 m, room {room.RoomLow} to {room.RoomHigh}, box {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m, {pool} particle slots; {before} particles in the room at the start, {inWall} in its walls");
+
+            // What flies in the room, for the spray
+            const int most = 16384;
+            var list = gpu.StructuredStride(36, most, null);
+            var args = new SharpDX.Direct3D11.Buffer(gpu.Device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments, 0));
+            var argsUav = new UnorderedAccessView(gpu.Device, args, new UnorderedAccessViewDescription
+                { Format = Format.R32_UInt, Dimension = UnorderedAccessViewDimension.Buffer, Buffer = new UnorderedAccessViewDescription.BufferResource { ElementCount = 4 } });
+            var argsRead = new SharpDX.Direct3D11.Buffer(gpu.Device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0));
+            var noTop = gpu.Structured<int>(s.Nx * s.Nz);
+            int[] Spray()
+            {
+                var c = ctx.ComputeShader;
+                ctx.ClearUnorderedAccessView(argsUav, new RawInt4(0, 0, 0, 0));
+                var made = new int[2];
+                for (int source = 0; source < 2; source++)
+                {
+                    c.SetUnorderedAccessView(1, argsUav);
+                    c.SetShaderResource(2, source == 1 ? fluid.Count.Srv : null);
+                    Dispatch(source == 0 ? drops : flying, list.Uav, source == 0 ? fluid.Diffuse.Srv : fluid.Particles.Srv, source == 0 ? null : noTop.Srv, ((source == 0 ? s.WhitePool : fluid.NumParticles) + 255) / 256, 1, 1);
+                    c.SetUnorderedAccessView(1, null);
+                    c.SetShaderResource(2, null);
+                    ctx.CopyResource(args, argsRead);
+                    ctx.MapSubresource(argsRead, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None, out var stream);
+                    var n = new int[4]; stream.ReadRange(n, 0, 4); ctx.UnmapSubresource(argsRead, 0);
+                    made[source] = Math.Max(n[0], n[1]);
+                    if (Program.F(o, "say", 0) > 0) Console.WriteLine("    spray arguments " + string.Join(" ", n));
+                }
+                return made;
+            }
+
+            StageTimer stepping = new StageTimer(gpu), drawing = new StageTimer(gpu);
+            int steps = (int)Math.Round(times.Max() * 30);
+            for (int n = 1; n <= steps; n++)
+            {
+                box.PlaceFoam(s.Dt);
+                fluid.Step(stepping);
+                drawing.Begin();
+                sum.Clear();
+                Dispatch(splat, sum.Uav, fluid.Particles.Srv, fluid.Flag.Srv, (fluid.NumParticles + 255) / 256, 1, 1);
+                drawing.Mark("splat");
+                Over(toField, surfaces[0].uav, sum.Srv, fluid.Flag.Srv);
+                drawing.Mark("field");
+                Over(smooth, surfaces[1].uav, surfaces[0].srv);
+                Over(smooth, surfaces[5 - now].uav, surfaces[1].srv);
+                now = 5 - now;
+                drawing.Mark("smooth");
+                foamSum.Clear();
+                Dispatch(foamSplat, foamSum.Uav, fluid.Diffuse.Srv, null, (s.WhitePool + 255) / 256, 1, 1);
+                Dispatch(foam, foams[1 - foamNow].uav, foamSum.Srv, foams[foamNow].srv, HullBox.FoamN / 8, HullBox.FoamN / 8, 1);
+                foamNow = 1 - foamNow;
+                drawing.Mark("foam");
+                drawing.End();
+                flood.Run(s.Dt, Sea);
+
+                foreach (float at in times.Where(x => (int)Math.Round(x * 30) == n))
+                {
+                    var parts = fluid.ReadParticles();
+                    int there = Count(parts, box, s, out inWall, out float fastest);
+                    float cell = s.Dx * s.Dx * s.Dx / 8;
+                    var m = new Moment { Time = at, Level = its.Surface(up, flood.Cell).Middle };
+                    flood.Show(up, out m.Levels);
+                    float calm = Program.F(o, "calm", 0);
+                    box.H.PatchParams = new Vector4(1, 0, s.Dt, 0);
+                    box.SetRoom(State(calm), water, world, 1234.5);
+                    fluid.SendConstants();
+                    var kept = Surface(gpu, s);
+                    Over(blend, kept.uav, surfaces[5 - now].srv, surfaces[now].srv);
+                    box.SetRoom(State(0), water, world, 1234.5);
+                    m.Surface = kept.srv;
+                    m.Calm = calm;
+                    var keptFoam = Foam(gpu);
+                    ctx.CopyResource(foams[foamNow].texture, keptFoam.texture);
+                    m.Foam = keptFoam.srv;
+                    var spray = Spray();
+                    m.Say = $"after {at} s: {there * cell:0} m3 in the room, by hand {its.Water:0} of {its.Total:0}; {parts.Count(p => p.PadP > 0)} particles in all, {inWall} in a wall, fastest {fastest:0.0} m/s; {fluid.WCounter.Read<int>()[0]} drops, foam and bubbles made; spray list {spray[0]}, with loose water {spray[1]}";
+                    Console.WriteLine("  " + m.Say);
+                    Moments.Add(m);
+                }
+            }
+            Console.WriteLine("  each step: " + Short(stepping));
+            Console.WriteLine("  its surface: " + Short(drawing));
+            gpu.Field = null;
+        }
+
+        static string Short(StageTimer t) => string.Join(", ", t.Order.Select(x => $"{x} {t.TotalMs[x] / t.Frames:0.00}")) + $": {t.Order.Sum(x => t.TotalMs[x]) / t.Frames:0.00} ms";
+
+        /// <summary>Particles in the room, those more than a quarter of a metre deep in steel.</summary>
+        int Count(Particle[] parts, HullBox box, FluidSettings s, out int inWall, out float fastest)
+        {
+            int n = 0;
+            inWall = 0; fastest = 0;
+            foreach (var p in parts)
+            {
+                if (p.PadP <= 0) continue;
+                // The box lies along the ship, which is not turned
+                var at = (Vector3)(box.Corner + box.X * (p.X * s.Dx) + box.Y * (p.Y * s.Dx) + box.Z * (p.Z * s.Dx) - new Vector3D(0, 60000 - Sea, 0));
+                if (room.Open.At(at) < -0.25f) inWall++;
+                if (Vector3.Min(at, room.RoomLow) == room.RoomLow && Vector3.Max(at, room.RoomHigh) == room.RoomHigh) n++;
+                fastest = Math.Max(fastest, (float)Math.Sqrt(p.Vx * p.Vx + p.Vy * p.Vy + p.Vz * p.Vz));
+            }
+            return n;
+        }
+
+        /// <summary>What the sea's shaders are told of it, the ship lying at world.</summary>
+        public HullConstants Constants(Moment m, WaterSnapshot water, in MatrixD world, Vector3D camera)
+        {
+            var box = new HullBox();
+            var ship = Ship(room.Open, world);
+            if (!box.LayOut(ship, room, water, world, Fine) || !box.Place(ship, room, water, world)) throw new Exception("no box");
+            box.Step(ship, water, world, water.WaveTimer);
+            box.PlaceFoam(0);
+            box.SetRoom(new BurstState { Ship = ship, Room = room, Number = Volume.Flood.BurstNumber, Level = m.Level, Calm = m.Calm }, water, world, water.WaveTimer);
+            box.SetView(camera);
+            box.H.FoamParams.X = 1;
+            box.H.PatchParams = new Vector4(1, 0, 1 / 30f, 0);
+            return box.H;
+        }
+
+        static (Texture3D texture, ShaderResourceView srv, UnorderedAccessView uav) Surface(Gpu gpu, FluidSettings s)
+        {
+            var t = new Texture3D(gpu.Device, new Texture3DDescription
+            {
+                Width = 2 * s.Nx, Height = 2 * s.Ny, Depth = 2 * s.Nz, MipLevels = 1, Format = Format.R16_Float, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess,
+            });
+            return (t, new ShaderResourceView(gpu.Device, t), new UnorderedAccessView(gpu.Device, t));
+        }
+
+        static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Foam(Gpu gpu)
+        {
+            var t = new Texture2D(gpu.Device, new Texture2DDescription
+            {
+                Width = HullBox.FoamN, Height = HullBox.FoamN, MipLevels = 1, ArraySize = 1, Format = Format.R16G16_Float, SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess,
+            });
+            var uav = new UnorderedAccessView(gpu.Device, t);
+            gpu.Ctx.ClearUnorderedAccessView(uav, new RawVector4(0, 0, 0, 0));
+            return (t, new ShaderResourceView(gpu.Device, t), uav);
+        }
+    }
+}

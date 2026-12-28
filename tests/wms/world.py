@@ -175,11 +175,11 @@ class Behind(threading.Thread):
 
 
 def start():
-    """The game through Pulsar. Returns a client once the main menu is there."""
+    """The game through Pulsar, without its question about an update of its own, which would wait for a click. Returns a client once the main menu is there."""
     launcher = PULSAR / ("Interim.exe" if os.name == "nt" else "Interim.bin")
     if not launcher.exists():
         raise GameError(f"no Pulsar at {launcher}: set PULSAR_DIR")
-    subprocess.Popen([str(launcher), "-sources"], cwd=PULSAR, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen([str(launcher), "-sources", "-noUpdate"], cwd=PULSAR, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     end = time.time() + 400
     while time.time() < end:
         time.sleep(3)

@@ -98,7 +98,8 @@ HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "
                 "K_MARKTAIL PFMT=48", "K_DEEPADVECT", "K_P2G_TILE PFMT=48 APRON=1", "K_P2G PFMT=48 LOOSE", "K_FLUIDMARK ROOF",
                 "K_NORMALIZE BAND", "K_DIVERGENCE PACKED SURFQ", "K_SORP PARITY=0", "K_SORP PARITY=1", "K_GRADIENT SURFQ", "K_EXTRAP",
                 "K_G2P PFMT=48", "K_SEED PFMT=48", "K_WHITEPHI", "K_WHITENORMAL", "K_DIFFUSE", "K_WHITEEMIT", "K_SWELL",
-                "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM", "K_SPRAYLIST SOURCE=0", "K_SPRAYLIST SOURCE=1"]
+                "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM", "K_SPRAYLIST SOURCE=0", "K_SPRAYLIST SOURCE=1",
+                "K_ROOMSPLAT PFMT=48", "K_ROOMFIELD", "K_ROOMSMOOTH", "K_ROOMBLEND"]
 
 
 # SeaParts (Render/SeaParts.cs), in the order of ShaderSet.MacrosOf: plain, a ship's water, lamps, both, all with the debug views
@@ -116,6 +117,8 @@ def permutations():
     yield "HullSprayPS.hlsl", "ps_5_0", []
     yield "FloodVS.hlsl", "vs_5_0", []                                                   # FloodSurfaces
     yield "FloodPS.hlsl", "ps_5_0", []
+    yield "BurstVS.hlsl", "vs_5_0", []                                                   # BurstSurface
+    yield "BurstPS.hlsl", "ps_5_0", []
     yield "SeaPlacePS.hlsl", "ps_5_0", []                                                # ShaderSet.Place
     yield "SeaPlacePS.hlsl", "ps_5_0", [("DRY_ROOMS", None)]
     for shadow in SHADOW_VARIANTS:
