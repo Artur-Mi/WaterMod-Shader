@@ -22,6 +22,10 @@ struct MirrorLevel
 // How far a mirrored ray may lie behind what it hits (m).
 float MirrorSlack(float depth) { return 0.12 + 0.012 * depth; }
 
+// Can a ray meet what the wide look shows, before it is 1 / w deep? Not what lies twice as far. (What lies before it may be a rail near the
+// eye, with something behind it.)
+bool MirrorNear(float2 thing, float w) { return thing.x > 0.002 && thing.y > thing.x * 0.5 * w; }
+
 // The mirror image a pixel sees. P: its place, metres from the camera; V: to the camera; n: the wave's normal, turned as SeaFacing does;
 // nx, ny: how that changes to the next pixel; up; variance: of the slopes a pixel cannot show. rgb: the thing's light times a; a: its share.
 float4 SeaMirror(float3 P, float3 V, float3 n, float3 nx, float3 ny, float3 up, float variance, MirrorLevel level)
@@ -57,11 +61,11 @@ float4 SeaMirror(float3 P, float3 V, float3 n, float3 nx, float3 ny, float3 up, 
         hi = end * (grown - 1) / whole;
         lod = max(log2(texels * (hi - lo)), 0);
         thing = MirrorThings.SampleLevel(MIRROR_SAMPLER, (a + way * (0.5 * (lo + hi))) * level.Cover, lod);
-        [branch] if (thing.x > 0.002)
+        [branch] if (MirrorNear(thing, w0 + min(w1 * lo, w1 * hi)))
             break;
         lo = hi;
     }
-    [branch] if (thing.x <= 0.002)
+    [branch] if (i == level.Looks)
         return 0;
 
     // The waves inside the pixel, and those too small to be drawn, turn the ray: they smear the image to an ellipse on the screen, in texels
@@ -84,7 +88,7 @@ float4 SeaMirror(float3 P, float3 V, float3 n, float3 nx, float3 ny, float3 up, 
     float at = 0, best = 0.02, slope = abs(w1) < 1e-7 ? 1e-7 : w1;
     [loop] for (; i < level.Looks; i++)
     {
-        [branch] if (thing.x > 0.002)
+        [branch] if (MirrorNear(thing, w0 + min(w1 * lo, w1 * hi)))
         {
             float gap = hi - lo, from = lo - 0.5 * gap, to = hi + 0.5 * gap, want = (thing.y / thing.x - w0) / slope, s = clamp(want, from, to);
             [unroll] for (uint k = 1; k <= 3; k++)

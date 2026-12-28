@@ -90,7 +90,7 @@ until foam behind the box has faded, 7), `--foamgain`, `--spraygain`, `--mist`, 
 `--r0`, `--calmlow --calmhigh` (m: smaller differences from the calm sea are not shown), `--edge` (m, the box's fade), `--sunx --suny --sunz`.
 
 `mirror`: what the sea mirrors of a boat and of trees (the plugin's `SeaMirrorCS.hlsl` and `SeaMirror.hlsli`) beside the exact image, in seven
-views, with how much of it is there, its grain, and its GPU time with something to mirror and without. `--level low|medium|high` (medium) as the
+views, with how much of it is there, its grain, and its GPU time with something to mirror and with only an island on the horizon. `--level low|medium|high` (medium) as the
 plugin has them, or `--looks`, `--taps`, `--block` (2 or 4 pixels to a texel) and `--reach` (m); `--view N`, `--tag NAME`; into
 `out/mirror-NAME.png`.
 

@@ -325,6 +325,7 @@ def _bow_wave(mcp, scene, folder):
             cost = timed()
             now["fps_with" if on else "fps_without"] = cost["fps"]
             if on:
+                now.update(_each_level(mcp))
                 now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"])
                 shots = [mcp.picture()]
                 mcp.run(SET, timeout=20, pairs="HullWater=false")
@@ -461,22 +462,61 @@ def _mirrors(mcp, scene, folder, views):
             mcp.run(SET, timeout=20, pairs="DebugView=None;Reflections=Medium")
 
 
+LEVELS = """
+// Every level of the mirror for a second, one after the other: frames, seconds, and the sea's GPU time summed over how many frames
+var frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
+foreach (var how in $order$.Split(','))
+{
+    Configure("Reflections=" + how); for (int i = 0; i < 12; i++) yield return null;
+    long first = (long)frame.GetValue(null); var clock = System.Diagnostics.Stopwatch.StartNew();
+    int count = (int)Static("Render.GpuTimer", "count"), frames = 0; double sum = (double)Static("Render.GpuTimer", "sum"), ms = 0;
+    for (int i = 0; i < 60; i++)
+    {
+        yield return null; int c = (int)Static("Render.GpuTimer", "count"); double s = (double)Static("Render.GpuTimer", "sum");
+        if (c >= count && s >= sum) { frames += c - count; ms += s - sum; }      // or the timer began a new window
+        count = c; sum = s;
+    }
+    Console.Write(string.Join(" ", how, (long)frame.GetValue(null) - first, clock.Elapsed.TotalSeconds.ToString("0.0000", Inv), N(ms), frames) + "|");
+}
+"""
+
+
+def _each_level(mcp):
+    """The frame rate and the sea's GPU time in the view as it is, on each level of the mirror. The frame rate is free. By itself it
+    wanders more in a minute than the levels are apart, so they take turns every second, in changing order, and each is compared with
+    Off in the same round: how much longer a frame and the sea take (ms), and how sure that is (standard error)."""
+    orders = ("Medium,Off,Low,High", "Off,High,Medium,Low", "Low,Medium,High,Off", "High,Low,Off,Medium")
+    rounds = []
+    for order in orders * 3:                                 # a minute
+        rows = [x.split() for x in mcp.run(LEVELS, timeout=60, order=order).strip("|").split("|")]
+        rounds.append({x[0]: (1000 * float(x[2]) / int(x[1]), float(x[3]) / max(int(x[4]), 1)) for x in rows})
+    mcp.run(SET, timeout=20, pairs="Reflections=Medium")
+    mean = lambda values: sum(values) / len(values)
+    now = {}
+    for how in ("Off", "Low", "Medium", "High"):
+        now["fps_" + how.lower()] = round(1000 / mean([r[how][0] for r in rounds]), 1)
+        if how != "Off":
+            for what, i in (("frame", 0), ("sea", 1)):
+                more = [r[how][i] - r["Off"][i] for r in rounds]
+                error = (sum((x - mean(more)) ** 2 for x in more) / (len(more) - 1) / len(more)) ** 0.5
+                now[f"{what}_ms_{how.lower()}"] = f"+{mean(more):.2f} ±{error:.2f}"
+    return now
+
+
 def _shore_mirror(mcp, scene, folder):
     """(faults, numbers): ground and trees in the sea's mirror, and the frame rate on each level."""
-    now, pictures = {}, {}
     _mirrors(mcp, scene, folder, (("trees", scene.eye, scene.target), ("land", (0, 3, 70), (0, 1, -20)), ("along", (-45, 3, 14), (40, 1, 0))))
     mcp.run(AIM, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
     mcp.run(FPS, fps=1000)
     try:
-        for how in ("Medium", "Off", "Low", "High") * 2:     # twice, as numbers of one view differ by themselves
-            mcp.run(SET, timeout=20, pairs="Reflections=" + how)
-            mcp.run(WAIT, timeout=90, ticks=700)
-            cost = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
-            now.setdefault("fps_" + how.lower(), []).append(float(cost["fps"]))
-            now.setdefault("sea_ms_" + how.lower(), []).append(float(cost["sea"]))
-            pictures[how] = mcp.picture()
+        now = _each_level(mcp)
     finally:
         mcp.run(FPS, fps=60)
+    pictures = {}
+    for how in ("Off", "Medium"):
+        mcp.run(SET, timeout=20, pairs="Reflections=" + how)
+        mcp.run(WAIT, timeout=60, ticks=30)
+        pictures[how] = mcp.picture()
     now["mirror_differs"] = round(_difference(pictures["Medium"], pictures["Off"]), 2)
     return [], now
 
@@ -537,9 +577,7 @@ def _open_boat(mcp, scene, folder):
             mcp.run(SET, timeout=20, pairs="DryRooms=" + on)
             mcp.run(WAIT, timeout=90, ticks=700)
             now["fps_dry" if on == "true" else "fps_plain"] = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))["fps"]
-        mcp.run(SET, timeout=20, pairs="Reflections=Off")    # as fps_plain, without the mirror
-        mcp.run(WAIT, timeout=90, ticks=700)
-        now["fps_plain_no_mirror"] = dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))["fps"]
+        now.update(_each_level(mcp))                         # as fps_plain
     finally:
         mcp.run(FPS, fps=60)
     return faults, now

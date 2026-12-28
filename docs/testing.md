@@ -36,8 +36,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
-  it is found (red), and the frame rate on each. `openboat` takes two such views of the boat. Played 2026-12-28, before
-  the mirror got its small copy and its level Medium.
+  it is found (red), and the frame rate on each: the levels take turns every
+  second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.
 - `waterline` looks along the sea with the eyes at its level while the waves pass: no black pixels. Played
   2026-12-27: failed, fixed, passes.
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view

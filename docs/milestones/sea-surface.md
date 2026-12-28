@@ -186,7 +186,7 @@ boat. All passed. `openboat` and `reflections` take each view with the mirror, w
 
 ### The mirror in a small copy (2026-12-28)
 
-The user: "Smooth and faster", "but dont forget theres quality levels". Built, checked offline; **not yet played in the game**.
+The user: "Smooth and faster", "but dont forget theres quality levels". Built, checked offline, [played](#the-small-copy-played-2026-12-28) the same day.
 
 ![Offline: before, the three levels, and the exact mirror image](img/sea-mirror-small-copy.jpg)
 
@@ -224,16 +224,46 @@ Custom (`Config.Loaded`).
 | Image there, trees | 45 % | 98 % | 101 % | 99 % | 100 % |
 | Grain, trees | 12.7 | 9.7 | 9.6 | 9.7 | 6.4 |
 | Grain, beside the boat | 3.7 | 2.5 | 2.6 | 2.8 | 2.0 |
-| GPU, beside the boat | 1.04 ms | 0.34 | 0.40 | 0.48 | |
-| GPU, trees | 1.11 to 1.14 ms | 0.36 | 0.44 | 0.53 | |
-| GPU, nothing to mirror | 0.47 to 0.81 ms | 0.16 to 0.20 | 0.21 to 0.25 | 0.27 to 0.33 | |
+| GPU, beside the boat | 1.04 ms | 0.34 | 0.41 | 0.49 | |
+| GPU, trees | 1.11 to 1.14 ms | 0.33 | 0.40 | 0.50 | |
+| GPU, only an island on the horizon | not measured | 0.17 to 0.20 | 0.22 to 0.26 | 0.28 to 0.34 | |
 
-So at High it takes about 40 % of what it took. If that holds in the game, 4 to 7 fps become 2 to 3; the offline times were too low for the
-game before, so only a run there will tell. On Medium, which had no mirror, it costs about 1 fps in place of none.
+So offline the High preset's mirror takes about 40 % of what it took. The game says less than that, see below.
 
 **The exact image was changed too.** Rays that small waves turn down into the water were sent flat over it, and slipped through between a low
 shore and the leaves. Now another ray is drawn for each: it met the next wave, which sends it up. "Before" above is measured against the same
 new image; the table further up is not.
+
+#### The small copy, played (2026-12-28)
+
+Scenes `reflections` (a beach with trees), `openboat`, `bowwave` and `openboat` with the user's boat, all pass, with pictures on every level.
+How it looks is the user's to say.
+
+![In the game: before, and now](img/sea-mirror-small-copy-game.jpg)
+
+*The beach scene does not stand at quite the same place each time: before and after are not the same trees.*
+
+- **The dots and the hard patches are gone** on all levels, under trees and beside boats. At the same view of the user's boat the specks along
+  the hull are smooth now.
+- **Trees far off look fainter than before.** On rough water about half of what their place mirrors is the sky over them; the exact image offline
+  says the same.
+- **It cost more than offline said.** Even over open sea it took 1.8 ms at Medium: an island on the horizon, spread over the smallest copies, sent
+  every ray of the sea searching for it. The offline sea had an empty horizon, now it has an island. Two changes in the shaders: the copy leaves
+  out what is so far that its image is less than a pixel high, and a ray does not search for what lies twice as far as it goes.
+- The numbers of one view wander by 5 fps within a minute. The scenes now let the levels take turns every second and compare each with Off.
+
+| fps in the game, 1440 × 900, GTX 1050 Ti | Off | Low | Medium | High | Medium costs | Before (Low of then) |
+|---|---|---|---|---|---|---|
+| Beach with trees | 41.9 | 39.7 | 39.2 | 38.6 | 2.7 fps, 1.6 ± 0.3 ms | about 4 fps, 2.4 ms |
+| The user's boat, under way | 35.9 | 34.9 | 34.1 | 33.9 | 1.8 fps, 1.5 ± 0.2 ms | 4.5 fps, 3.9 ms |
+| Open sea, an island far off | 68.4 | 63.9 | 63.9 | 61.8 | 4.5 fps, 1.0 ± 0.1 ms | not measured |
+| ... without the two changes | 61.6 | 56.1 | 55.6 | 54.7 | 6 fps, 1.8 ± 0.1 ms | |
+| Open test boat, without the two changes | 39.0 | 37.9 | 37.1 | 36.8 | 1.9 fps, 1.3 ± 0.5 ms | 6.7 fps, 4.2 ms |
+| Bow wave, without the two changes | 44.3 | 41.1 | 42.1 | 41.1 | 2.2 fps, 1.2 ± 0.3 ms | not measured |
+
+The column before was read once or twice, not in turns, so it is rough. The two changes were loaded into the running game; it has not been
+started with them yet. **Low saves little against Medium:** what is left is mostly the same for all levels (making the copy 0.2 to 0.35 ms,
+going into the mirror's code at all about 0.4 ms).
 
 **Still not right:** a boat 90 m off has 41 % of its image; a low shore's dark edge reaches a little further over the water than it should; what is
 not on the screen cannot be mirrored.

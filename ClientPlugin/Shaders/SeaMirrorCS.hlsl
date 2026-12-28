@@ -46,13 +46,16 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         if (abs(dot(n, more)) < 0.1 * length(more))
             shows = saturate(0.5 - 10 * dot(n, normalize(q[0] + 2 * MapUp.w * MapUp.xyz)));
     }
+    // The mirror reaches 400 m: from the camera's height, the sea before things farther than this shows them less than a pixel high. An
+    // island on the horizon, spread over the smallest copies, would send every ray of the open sea searching for it
+    float reach = 400, most2 = max(4 * reach * reach, MapUp.w * reach * RayRight.w / length(RayDown.xyz));
     float2 things = 0;
     [unroll] for (uint k = 0; k < 4; k++)
     {
         uint2 p = id.xy * size + (size == 2 ? uint2(k & 1, k >> 1) : uint2(Column[k], k));
         // The sea falls away with the distance; what lies under it is not mirrored
         float up = dot(q[k], MapUp.xyz), far2 = dot(q[k], q[k]);
-        if (depth[k] <= 0 || MapUp.w + up + (far2 - up * up) * MapFrom.y < MapFrom.x || far2 < MapFrom.z * MapFrom.z)
+        if (depth[k] <= 0 || MapUp.w + up + (far2 - up * up) * MapFrom.y < MapFrom.x || far2 < MapFrom.z * MapFrom.z || far2 > most2)
             continue;
         things += float2(1, 1 / depth[k]);
         light += min(ScreenColor.Load(int3(p, 0)).rgb, 1000);

@@ -154,6 +154,7 @@ namespace FluidBox
                         cs.SetUnorderedAccessView(0, null); cs.SetShaderResource(0, null); cs.SetShaderResource(1, null); cs.SetShaderResource(2, null);
                         return samples == 0 ? null : pixels.Read<uint>();     // reading back lets the GPU slow down between two timings
                     }
+                    var boxes = (Vector4[])b.Clone();
                     uint[] mine = Draw(0, 1, reach);
                     var hull = copy.Read<Vector4>();     // before the boat is taken away
                     uint[] one = Draw(1, 1, reach), want = Draw(1, 16, reach);
@@ -161,7 +162,15 @@ namespace FluidBox
                     uint[] none = Draw(1, 8, reach), bare = Draw(0, 1, reach);
                     foreach (var what in say == null ? new[] { "", " nothing" } : new string[0])
                     {
-                        b[0].Y = what == "" ? -v.height : -1e5f;
+                        b[0].Y = -v.height;
+                        if (what != "")
+                        {
+                            // Nothing to mirror, but an island 4 km off: a game's horizon is never empty
+                            double c = Math.Cos(b[0].W), s = Math.Sin(b[0].W), x = ahead.X * (4000 - v.away), z = ahead.Z * (4000 - v.away);
+                            Array.Clear(b, 2, 2 * Boxes);
+                            b[2] = new Vector4((float)(c * x + s * z), 0, (float)(-s * x + c * z), 0);
+                            b[2 + Boxes] = new Vector4(500, 200, 500, 0);
+                        }
                         Draw(0, 1, reach);               // the scene's copy, not timed
                         for (int i = -30; i < Times; i++)       // the first ones untimed, until the GPU runs at its full speed
                         {
@@ -169,6 +178,7 @@ namespace FluidBox
                             looksNow = looks; name = v.name + what + " with" + (i < 0 ? " cold" : ""); Draw(0, 0, reach);
                         }
                     }
+                    boxes.CopyTo(b, 0);
                     b[0].Y = -v.height;
                     costs.Add(v.name);
                     looksNow = looks;
@@ -212,7 +222,7 @@ namespace FluidBox
                 }
                 if (say != null) return;
                 // The game's picture is 2.5 times as large
-                Console.WriteLine("  cost of the mirror (in the game about 2.5 times that): with it there, with nothing to mirror");
+                Console.WriteLine("  cost of the mirror (in the game about 2.5 times that): with it there, with only an island on the horizon");
                 Console.WriteLine($"  the small copy, part of it       {timer.TotalMs["copy"] / Times / 2 / costs.Count:0.000} ms");
                 foreach (var view in costs)
                 {
