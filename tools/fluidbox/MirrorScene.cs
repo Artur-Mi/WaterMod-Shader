@@ -96,7 +96,9 @@ namespace FluidBox
                         cs.SetUnorderedAccessView(0, null); cs.SetShaderResource(0, null); cs.SetShaderResource(1, null);
                         return pixels.Read<uint>();
                     }
-                    uint[] mine = Draw(0, 1, reach), one = Draw(1, 1, reach), want = Draw(1, 16, reach);
+                    uint[] mine = Draw(0, 1, reach);
+                    var hull = copy.Read<Vector4>();     // before the boat is taken away
+                    uint[] one = Draw(1, 1, reach), want = Draw(1, 16, reach);
                     b[0].Y = -1e5f;                      // the same sea with no boat
                     uint[] none = Draw(1, 8, reach), bare = Draw(0, 1, reach);
                     b[0].Y = -v.height;
@@ -105,7 +107,6 @@ namespace FluidBox
                     steps = ask;
 
                     // Only the sea that should show the boat: where the picture with many rays differs from the sea without it, below the hull itself
-                    var hull = copy.Read<Vector4>();
                     int wrong = 0;
                     double off = 0, plain = 0, grain = 0, grainWant = 0, grainSea = 0, strength = 0, against = 0; int count = 0;
                     for (int y = 1; y < H - 1; y++)
