@@ -40,7 +40,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.
 - `waterline` looks along the sea with the eyes at its level while the waves pass: no black pixels. Played
   2026-12-27: failed, fixed, passes. Since 2026-12-28 it also takes eight pictures from 4 to 13 cm under the surface: no dark strip at
-  eye level (`just_under`, at least 0.8). That part is not played yet; on pictures of the fault it gives 0.52 and 0.6.
+  eye level (`just_under`, at least 0.8; pictures of the fault give 0.52 and 0.6). Played the same day: passes. The first six pictures are from
+  over or under the water, as the sea stands at that moment.
 - `dryroom` (M8 step 4) builds a watertight room with a window across the waterline and looks at it with the debug view
   `Underwater`: nothing marked inside, the window marked only below the line, everything marked once the door is open.
   Played 2026-12-27: dry inside, see the milestone's log for the one check that had to be corrected.

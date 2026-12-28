@@ -323,7 +323,7 @@ GTX 1050 Ti, 1440 × 900, preset High; fps by level of the mirror, before and no
 
 #### The eye at the surface (2026-12-28)
 
-Built and measured offline, **not played**. `python3 tools/fluid.py surface --waterline 1` shows both faults with the shaders before, in eight views; `--waterline 2` looks
+Built and measured offline, then played (below). `python3 tools/fluid.py surface --waterline 1` shows both faults with the shaders before, in eight views; `--waterline 2` looks
 out of the window of a dry room.
 
 - **The dark strip.** The volume pass took light away over the whole way to the next wave, but gave the water's own light only until the ray would have left a flat sea,
@@ -337,6 +337,22 @@ out of the window of a dry room.
 - **The band at the top of a window under water** had a second cause: what the surface mirrors from below is a lot of water, but it was dimmed by the shade at the point of the surface,
   here that of the room. It now gets the light of the water beside it. **So the underside of the sea is brighter in the shade of any ship,** not only at windows.
 - **Cost:** the eight views at the waterline together 38.8 → 29.7 ms, those at the window 22.6 → 21.6. The seven ordinary views are the same to the pixel and cost the same.
+
+**Played the same day:** scenes `noon`, `below`, `waterline` and `dryroom`, all pass, no error in the log. GTX 1050 Ti, 1440 × 900, preset High with the mirror on Low.
+
+- **No strip and no edge** in the eight new pictures from 4 to 13 cm under (`just_under` 0.92 to 1.01; 0.6 in the picture of the fault), nor in twelve more from 30 cm over to 5 cm under.
+- `waterline`'s own six pictures were under water this time: the sea stood higher. The twelve above make up for it.
+
+| fps | with the plugin | off |
+|---|---|---|
+| Open sea, 6 m up | 84.1 (84.2 before) | 94.6 |
+| The eye 30 cm over the water | 80.1 | 110.6 |
+| The eye at the surface, waves going over it | 80.6 | 108.7 |
+| Under water, 6 m down | 91.9 (96.2 before) | 124.6 (130.5 before) |
+| The window of the dry room | 73.4 | 106.2 |
+
+- Under water the whole game ran slower than in the run before, without the plugin too: it takes 2.9 ms of a frame, 2.7 then.
+- Found: a white line at the horizon, and what the window costs, see [known issues](../known-issues.md#open-todos).
 
 ## Still open
 

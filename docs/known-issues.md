@@ -24,10 +24,14 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 
 ## Open TODOs
 
-- **The sea's new surface:** played four times on 2026-12-27. Through a window the strip of sea above the waterline is still darker than
-  the water below it (0.69 of it; perhaps gone with the next entry); in the open air it is not ([sea-surface.md](milestones/sea-surface.md#still-open)).
-- **The eye just under the surface:** the dark strip at eye level and the straight edge above it (seen in the game on 2026-12-28) are fixed offline the same day and
-  **not yet played** ([sea-surface.md](milestones/sea-surface.md#the-eye-at-the-surface-2026-12-28)). The scene `waterline` now looks from there too.
+- **The sea's new surface:** played four times on 2026-12-27. Through a window the strip of sea above the waterline was darker than
+  the water below it (0.69 of it); since 2026-12-28 it is as bright, only bluer; in the open air it never was darker ([sea-surface.md](milestones/sea-surface.md#still-open)).
+- **The eye just under the surface:** the dark strip at eye level and the straight edge above it (seen in the game on 2026-12-28) are fixed and
+  did not show again in the scene `waterline` the same day ([sea-surface.md](milestones/sea-surface.md#the-eye-at-the-surface-2026-12-28)).
+- **A white line in the middle row of the picture,** one pixel high and up to 200 long, now and then, with the eye 2 to 10 cm over the water and looking level. Older than the
+  fix above: it is in a picture of the game from before it. `python3 tools/fluid.py surface --waterline 1 --view 3` shows it too (row 450), so it needs no game to find.
+- **The window of a dry room costs more than the sea in it:** 106 fps with the plugin off, 73 with it on, 4 ms, of which the sea's own drawing is 1.5. The ship's water is not it
+  (71 with it, 73 without). Not looked into yet.
 - **Clouds are not mirrored:** the game keeps them out of its sky maps.
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full
