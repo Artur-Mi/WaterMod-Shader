@@ -60,9 +60,9 @@ Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown
 
 WATER_TIME = """
 // How much time the hull's water goes through in 5 s of the game: 1 is right, less makes a thin band of foam out of a bow wave
-double water = 0; int last = (int)Static("Render.HullFluid", "step"); var from = MySession.Static.GameplayFrameCounter;
+double water = 0; int first = (int)Static("Render.HullFluid", "step"), last = (int)Static("Render.HullFluid", "step"); var from = MySession.Static.GameplayFrameCounter;
 while (MySession.Static.GameplayFrameCounter - from < 300) { yield return null; int now = (int)Static("Render.HullFluid", "step"); water += (now - last) * (double)(float)Get(Static("Render.HullFluid", "k"), "Dt"); last = now; }
-Console.Write("water_time=" + N(water * 60 / (MySession.Static.GameplayFrameCounter - from)));
+Console.Write("water_time=" + N(water * 60 / (MySession.Static.GameplayFrameCounter - from)) + "|steps_a_second=" + N((last - first) * 60.0 / (MySession.Static.GameplayFrameCounter - from)));
 """
 
 AIM = """

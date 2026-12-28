@@ -70,27 +70,31 @@ namespace FluidBox
         static void Pace()
         {
             var rnd = new Random(1);
-            foreach (double fps in new[] { 120.0, 60, 41.7, 30.9, 25 })
+            foreach (double top in new[] { 3.0, 8.65, 14 })
+            foreach (double fps in new[] { 120.0, 60, 41.7, 30.9, 25, 20 })
             {
                 var time = new HullBox.StepTime();
+                time.SetSpeed(top, 0.5);
                 time.Reset();
+                int steps = 0;
                 double halves = 0, game = 0, water = 0;
                 bool second = false;
                 for (int frame = 0; frame < 60 * fps; frame++)
                 {
                     double seconds = (0.8 + 0.4 * rnd.NextDouble()) / fps;
+                    time.SetSpeed(top * (1 + 0.3 * Math.Sin(frame / fps)), 0.5);     // speeds up and slows down
                     time.Add(seconds);
                     bool count = frame > 10 * fps;
                     if (count) game += seconds;
-                    halves = Math.Min(halves + seconds * 2 / HullBox.StepTime.Usual, 2);
+                    halves = Math.Min(halves + seconds * 2 / time.Usual, 2);
                     for (; halves >= 1; halves--, second = !second)
                     {
                         if (second) continue;
                         time.Next();
-                        if (count) water += time.Now;
+                        if (count) { water += time.Now; steps++; }
                     }
                 }
-                Say($"the water's time against the game's at {fps} fps", Math.Abs(water / game - 1), 0.02, "");
+                Say($"the water's time against the game's at {fps} fps, {top} m/s, {steps / game:0} steps a second", Math.Abs(water / game - 1), 0.02, "");
             }
         }
 

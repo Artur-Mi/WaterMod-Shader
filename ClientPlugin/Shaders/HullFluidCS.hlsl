@@ -1717,7 +1717,7 @@ static const float Fresh = 1 - exp(-Dt / 0.2);          // averaged over 0.2 s i
 #endif
 
 #if defined(K_PBLEND)
-// Once per frame: the patch between the last two steps, so that 30 steps a second do not show as jumps.
+// Once per frame: the patch between the last two steps, so that 20 to 30 steps a second do not show as jumps.
 Texture2D<float4> Before : register(t0);
 Texture2D<float4> Now : register(t1);
 RWTexture2D<float4> Out : register(u0);

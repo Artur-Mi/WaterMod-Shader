@@ -17,7 +17,7 @@ using VRageRender;
 namespace ClientPlugin.Render;
 
 /// <summary>
-/// M8: the water around one hull, a 3D fluid simulation on the GPU (Shaders/HullFluidCS.hlsl) at 30 steps a second. A
+/// M8: the water around one hull, a 3D fluid simulation on the GPU (Shaders/HullFluidCS.hlsl) at 20 to 30 steps a second. A
 /// step is cut into two halves that go to different frames, so that no frame pays for all of it
 /// (docs/milestones/m8-hull-water.md).
 ///
@@ -38,8 +38,7 @@ public static class HullFluid
     private const int SwellSlot = 8, FieldSlot = 9, LinearSlot = 2;  // t8, t9, s2 (HullField.hlsli)
     private const int PatchSlot = 5;                    // t5 (HullPatch.hlsli)
     private const int FoamSlot = 6;                     // t6 (HullFoam.hlsli)
-    private const double StepSeconds = HullBox.StepTime.Usual;
-    private const int Sweeps = 10, SweepsInFirstHalf = 6, SortEvery = 4;
+    private const int Sweeps = 8, SweepsInFirstHalf = 6, SortEvery = 4;
     private const int WhitePool = 1 << 18;
 
     public enum Kernel
@@ -146,7 +145,7 @@ public static class HullFluid
         loosePerStep = 8 * (ny * (nx + nz) + nx * nz / 2);
         k = new SimConstants
         {
-            Nx = nx, Ny = ny, Nz = nz, NumParticles = pool, OffV = offV, OffW = offW, NumFaces = faces, Dx = dx, Dt = (float)StepSeconds,
+            Nx = nx, Ny = ny, Nz = nz, NumParticles = pool, OffV = offV, OffW = offW, NumFaces = faces, Dx = dx, Dt = (float)stepTime.Now,
             Gravity = 9.81f, Omega = 1.7f, PPC = 8, RestY = rest / dx, NumKeys = keys, NumTiles = tiles, TilesX = tx, TilesY = ty, TilesZ = tz,
             Boundary = 3, SpongeCells = sponge, SpongeRate = 4, BandY = rest / dx - bandCells, AccMove = new Vector4(1, 0, 0, 0), NumDiffuse = WhitePool,
             WhiteK = new Vector4(10, 20, 10, 0.1f), WhiteTauA = new Vector4(10, 30, 0.2f, 1), WhiteTauB = new Vector4(5, 30, 0.5f, 5),
@@ -588,6 +587,9 @@ public static class HullFluid
         strength = MathHelper.Clamp(strength + (float)seconds * (moving ? 1 : -0.25f), 0, 1);
         return moving || strength > 0;
     }
+    /// <summary>How fast the hull goes through the water at the end that swings most when it turns (m/s).</summary>
+    private static double SpeedInBox() => ship.Velocity.Length() + Math.Abs(Vector3D.Dot(ship.Spin, box.Y)) * 0.5 * box.Nx * box.Dx;
+
     private static bool moving;
     private static float strength;
     private static long lastFrame, restingSince;
@@ -697,7 +699,7 @@ public static class HullFluid
         Release();
         UseField(field);
         CheckConstantSizes();
-        Allocate(box.Nx, box.Ny, box.Nz, box.Dx, box.Rest, Math.Max(4, (int)Math.Round(3 / box.Dx)));
+        Allocate(box.Nx, box.Ny, box.Nz, box.Dx, box.Rest, Math.Max(4, (int)Math.Round(2.5f / box.Dx)));
         starting = true;
         halves = 0;
         lastStamp = 0;
@@ -758,6 +760,7 @@ public static class HullFluid
                 box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
             if (real)
                 seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
+            stepTime.SetSpeed(real ? SpeedInBox() : ProbeSpeed, box.Dx);
             stepTime.Add(seconds);
             if (starting)
             {
@@ -770,7 +773,7 @@ public static class HullFluid
                 starting = false;
             }
             // Two halves at most are owed, never a pile of steps: a slow frame rate makes fewer and longer ones (StepTime).
-            halves = Math.Min(halves + seconds * 2 / StepSeconds, 2);
+            halves = Math.Min(halves + seconds * 2 / stepTime.Usual, 2);
             for (; halves >= 1; halves--)
             {
                 bool second = secondHalfPending;

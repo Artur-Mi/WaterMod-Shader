@@ -25,7 +25,7 @@ public struct HullConstants
 /// </summary>
 public sealed class HullBox
 {
-    private const float Ahead = 10, Behind = 25, Beside = 12, Above = 4, LeastDepth = 6, MostDepth = 12;    // m
+    private const float Ahead = 10, Behind = 16, Beside = 12, Above = 4, LeastDepth = 6, MostDepth = 12;    // m
     private const float UsefulLength = 55;      // m: a box this long shows a bow and some wake; shorter ones get bigger cells
     private const int MaxCells = 140000;        // D8
     private const double TicksPerSecond = 60;   // of game time: the simulation's steps are counted in game time
@@ -142,23 +142,30 @@ public sealed class HullBox
     }
 
     /// <summary>
-    /// How much time a step of the simulation stands for (D3). Fewer than 30 steps a second run when the game is slow, and the ship goes its
+    /// How much time a step of the simulation stands for (D3). The ship may go 0.8 of a cell in it: further, and water flies loose where it
+    /// should not. So a slow ship needs fewer steps, and they are what costs. Fewer still run when the game is slow, and the ship goes its
     /// whole way all the same: steps of a fixed 1/30 s then push the water slower than the hull comes at it, and the bow
     /// wave shrinks to a thin band. Averaged over some 20 steps: frames see the ship move by whole ticks.
     /// </summary>
     public struct StepTime
     {
-        public const double Usual = 1.0 / 30, Least = 1.0 / 36, Most = 1.0 / 20;    // s; looked at offline from 1/30 to 1/20
-        private double since;
+        public const double Shortest = 1.0 / 30, Longest = 1.0 / 20;    // s, of a usual step; looked at offline from 1/30 to 1/20
+        private const double Least = 1.0 / 36, Most = 1.0 / 16, CellsInAStep = 0.8;
+        private double since, late;
+        /// <summary>What a step should take at the ship's speed (s): how often they are due. Set by <see cref="SetSpeed"/>.</summary>
+        public double Usual;
         /// <summary>Of a step now (s).</summary>
         public double Now;
-        public void Reset() { since = 0; Now = Usual; }
+        public void Reset() { since = 0; late = 1; Now = Usual; }
+        /// <summary>speed: of the hull through the water, where it is fastest (m/s); dx: a cell (m). Before anything else.</summary>
+        public void SetSpeed(double speed, double dx) => Usual = MathHelper.Clamp(CellsInAStep * dx / Math.Max(speed, 0.01), Shortest, Longest);
         /// <summary>Game time that went by. A long gap is no measure of the pace.</summary>
         public void Add(double seconds) => since = seconds > 0.5 ? Now : since + seconds;
         /// <summary>A step starts.</summary>
         public void Next()
         {
-            Now = MathHelper.Clamp(Now + (Math.Min(since, 0.15) - Now) * 0.05, Least, Most);
+            late += (Math.Min(since, 0.15) / Usual - late) * 0.05;
+            Now = MathHelper.Clamp(Usual * late, Least, Most);
             since = 0;
         }
     }

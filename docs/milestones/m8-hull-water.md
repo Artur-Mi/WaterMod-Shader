@@ -70,7 +70,7 @@ What this says:
   sides first: turning piles the bow wave into its edge (prototype, P6).
 - The same scene cost 2.45–2.65 ms per step on 2026-12-14 on the older setup and costs about 4 now. Why is not known (the
   desktop's share, or the translation layer). The game's own number is therefore the only one that counts: step 1.
-- The cost is per second, not per frame: 30 steps a second whatever the frame rate. At 40 frames per second a frame pays
+- The cost is per second, not per frame: 30 steps a second whatever the frame rate (20 to 30 since 2026-12-28, D3). At 40 frames per second a frame pays
   1.5 times as much. It does not grow with the screen's resolution.
 - GPU memory, from the buffer sizes of section 4: about 75 MB. The game itself used 2.2 GB of the card's 4 GB.
 - The kernels take about 13.5 s to compile the first time (31 kernels of the prototype, empty cache); later starts read
@@ -147,12 +147,13 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 - **D2. One source for the kernels.** `Fluid.hlsl` moves to `ClientPlugin/Shaders/HullFluidCS.hlsl`, and the prototype
   compiles that file. A copy would drift, and the prototype's tests (still water, the scenes) keep guarding what the game
   runs.
-- **D3. A step is cut into two halves, one per frame.** The first ends after 4 of the 10 pressure sweeps: by the offline
-  stage times both halves are then about 2.1 ms. At 60 frames per second and more a frame runs one half at most; below that
+- **D3. A step is cut into two halves, one per frame.** The first ends after 6 of the 8 pressure sweeps (first built: 4 of 10): by the offline
+  stage times both halves are then about 1.6 to 1.9 ms. At 60 frames per second and more a frame runs one half at most; below that
   some frames run both, and never more: steps are left out then, some below 60 frames per second already (9 % at 41.7, a quarter
   at 30.9). So a step stands for the time that really went by since the last one, averaged (`HullBox.StepTime`, 1/36 to
-  1/20 s): the ship goes its whole way whatever the frame rate, and steps of a fixed 1/30 s made a thin band of foam out of the
-  bow wave (2026-12-27).
+  1/16 s): the ship goes its whole way whatever the frame rate, and steps of a fixed 1/30 s made a thin band of foam out of the
+  bow wave (2026-12-27). *Changed 2026-12-28:* how many steps are due goes by the ship's speed, 20 to 30 a second, so that it moves 0.8 of a
+  cell in one (0.5 m cells: 20 up to 8 m/s, 25 at 10, 30 from 12 on), with turning counted at the hull's ends. Further than that, water flies loose.
 - **D4. No readback.** Nothing goes from the GPU to the CPU except the timer's queries.
 - **D5. It is drawn as part of the sea, not as an object of its own.** Per step a small kernel turns the particles into a
   height and slope patch over the box; `WaterVS` adds the height to the swell and `WaterPS` the slope to the normal, both
@@ -597,3 +598,20 @@ from inside and through the window from outside; two rooms with a door between; 
   none at all. A small ship's deck is one 0.5 m block, 0.25 m deep at most, and a panel is never inside: there drops were only fainter.
   It now asks how near the hull comes to the line straight down. `field` had the same mistake, as it copied the rule; it now goes by the
   blocks, and has a fifth boat with a thin deck. There the old rule got 43 wrong and on the others 8 to 10, the new one none.
+- 2026-12-28, **cheaper water** (the user's choice: "more fps", keep the look). Built, checked offline, **not played yet**. Three runs of each
+  were compared where one was not enough: runs differ by chance.
+  - Steps by speed (D3). Loose water at 10 m/s: 530 bits at 30 steps, 640 at 25, 1 900 at 22, 3 200 at 20. Foam is the same at all of them.
+  - 16 m of box behind the ship, not 25: the bow and the sides do not change, the foam trail goes on in its map. **Lost:** the low waves
+    of the wake end 9 m sooner.
+  - Particles 2.5 m deep, not 3 (0.5 m cells only). 2 m would take a quarter of the foam.
+  - 8 pressure sweeps, not 10: no difference found.
+  - Tried and left: 10 m beside the ship (a blunt boat's foam spreads a tenth less), 3 m of air (half the foam).
+  - Checked: the test boat, the slim launch, the blunt skiff, a turn of 0.25 rad/s, the frigate at 0.75 m (4 % less foam, within chance).
+    `field` has the water's time from 20 to 120 fps at three speeds that go up and down.
+
+    | Offline | Before | After | GPU time a second |
+    |---|---|---|---|
+    | Test boat, 10 m/s | 4.7 ms × 30 | 3.6 ms × 25 | 142 to 90 ms, 36 % less |
+    | Launch, 8.65 m/s | 3.9 ms × 30 | 3.0 ms × 21.6 | 117 to 65 ms, 44 % less |
+
+    Worked out from this for the game, not measured: 2 to 3 fps more under way. The sea's own shader and the spray's quads are not in it.
