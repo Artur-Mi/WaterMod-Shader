@@ -304,7 +304,7 @@ public static class HullFluid
         list = sprayList;
         args = sprayArgs;
         planetId = ship?.PlanetId ?? 0;
-        return PatchShown && sprayThere && viewReady;
+        return PatchShown && sprayThere && viewReady && Config.Current.HullSpray;
     }
 
     /// <summary>The trail goes on fading between two maps and after the ship has stopped. False: nothing left of it.</summary>

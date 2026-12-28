@@ -73,6 +73,7 @@ public class Config : INotifyPropertyChanged
     private bool dryRooms = true;
     private bool seaWaves = true;
     private bool hullWater = false;
+    private bool hullSpray = true;
     private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
     private float darkDepth = 250f;
@@ -217,20 +218,6 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref useModUnderwaterFog, value);
     }
 
-    [Checkbox(description: "No water inside airtight rooms, nor inside open boats until their rail goes under")]
-    public bool DryRooms
-    {
-        get => dryRooms;
-        set => SetField(ref dryRooms, value);
-    }
-
-    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull. With foam and spray of its own, in place of the Water Mod's wake at that ship. In the works; costs a strong GPU's worth")]
-    public bool HullWater
-    {
-        get => hullWater;
-        set => SetField(ref hullWater, value);
-    }
-
     [Checkbox(description: "Use the colour below as the deep sea colour instead of the planet's colour from the Water Mod")]
     public bool OverrideColor
     {
@@ -243,6 +230,28 @@ public class Config : INotifyPropertyChanged
     {
         get => seaColor;
         set => SetField(ref seaColor, value);
+    }
+
+    [Separator("Dynamic water")]
+    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. In the works; costs a strong GPU's worth while a ship moves")]
+    public bool HullWater
+    {
+        get => hullWater;
+        set => SetField(ref hullWater, value);
+    }
+
+    [Checkbox(description: "Drops and spray thrown up by the simulated water. Needs Hull water. Off is a little cheaper.")]
+    public bool HullSpray
+    {
+        get => hullSpray;
+        set => SetField(ref hullSpray, value);
+    }
+
+    [Checkbox(description: "No water inside airtight rooms, nor inside open boats until their rail goes under")]
+    public bool DryRooms
+    {
+        get => dryRooms;
+        set => SetField(ref dryRooms, value);
     }
 
     [Separator("Lights")]

@@ -263,6 +263,9 @@ Files:
 | `DryRooms` (step 4) | checkbox | on | on on all | "No water inside airtight rooms and open boats." |
 | `Flooding` (step 7b) | checkbox | on | on on all; simulated only with `HullWater`, else the level | "Rooms fill with water when their hull breaks, instead of at once. Only what you see: the ship's weight is up to the Water Mod." |
 | `HullWater` (step 5) | checkbox | off until the user has accepted cost and look | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
+| `HullSpray` (step 7) | checkbox | on | not driven | "Drops and spray thrown up by the simulated water. Needs Hull water." |
+
+Since 2026-12-28 they stand in a section of their own in the dialog, "Dynamic water" (the user's wish), but for the probe.
 
 ### 7. Steps
 
