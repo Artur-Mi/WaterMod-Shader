@@ -598,7 +598,7 @@ from inside and through the window from outside; two rooms with a door between; 
   none at all. A small ship's deck is one 0.5 m block, 0.25 m deep at most, and a panel is never inside: there drops were only fainter.
   It now asks how near the hull comes to the line straight down. `field` had the same mistake, as it copied the rule; it now goes by the
   blocks, and has a fifth boat with a thin deck. There the old rule got 43 wrong and on the others 8 to 10, the new one none.
-- 2026-12-28, **cheaper water** (the user's choice: "more fps", keep the look). Built, checked offline, **not played yet**. Three runs of each
+- 2026-12-28, **cheaper water** (the user's choice: "more fps", keep the look). Built, checked offline, played the same day (below). Three runs of each
   were compared where one was not enough: runs differ by chance.
   - Steps by speed (D3). Loose water at 10 m/s: 530 bits at 30 steps, 640 at 25, 1 900 at 22, 3 200 at 20. Foam is the same at all of them.
   - 16 m of box behind the ship, not 25: the bow and the sides do not change, the foam trail goes on in its map. **Lost:** the low waves
@@ -614,4 +614,15 @@ from inside and through the window from outside; two rooms with a door between; 
     | Test boat, 10 m/s | 4.7 ms × 30 | 3.6 ms × 25 | 142 to 90 ms, 36 % less |
     | Launch, 8.65 m/s | 3.9 ms × 30 | 3.0 ms × 21.6 | 117 to 65 ms, 44 % less |
 
-    Worked out from this for the game, not measured: 2 to 3 fps more under way. The sea's own shader and the spray's quads are not in it.
+    Worked out from this for the game: 2 to 3 fps more under way. The sea's own shader and the spray's quads are not in it.
+  - **Played** (`bowwave`, `openboat`, `openboat` with the user's boat; all passed; `water_time` 1.011). In the pictures the foam trail
+    and the deck are as before on all three. `bowwave`'s step takes 4.65 ms and runs 27 times a second (before: 5.86 ms, 30 times).
+
+    | In the game, fps | Before | After |
+    |---|---|---|
+    | `bowwave`, with the ship's water | 39.2 | 41.3 |
+    | `bowwave`, without | 51.9 | 50.4 |
+    | `openboat`, dry holds on / off | 39.4 / 38.8 | 38.2 / 38.6 |
+    | The user's boat, dry holds on / off | 32.7 / 35.3 | 35.9 / 34.6 |
+
+    One run each, and runs differ by 1 to 3 fps: about 2 fps gained on `bowwave`, about 1 on the user's boat, none seen on `openboat`.
