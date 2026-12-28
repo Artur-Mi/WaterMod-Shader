@@ -270,7 +270,7 @@ not on the screen cannot be mirrored.
 
 ### The sea itself, cheaper (2026-12-28)
 
-**Built and measured offline, not yet played.** The user asked for more fps with the same look. `python3 tools/fluid.py surface` draws the
+**Built, measured offline, and played** ([below](#cheaper-played-2026-12-28)). The user asked for more fps with the same look. `python3 tools/fluid.py surface` draws the
 plugin's own shaders over a made-up shore and times them; the versions take turns. GTX 1050 Ti, 1440 × 900, preset High, without mirror and lamps:
 
 | ms | Open sea, 12 m up | Open sea, 2.5 m up | Beach | Beach in a hill's shade | Shallows from 60 m | Beside a boat | Boat under way | All |
@@ -294,8 +294,22 @@ What it was, the largest first:
 
 The pictures: apart from the lines on the seabed off by 0.1 to 0.3 of 255 on average; a boat's bow wave has other single glints.
 
-**Only the game can tell:** the fps, the rectangles around a real ship and real lamps (offline their arithmetic is checked, and that the shaders agree to the
-bit where they meet), several seas in one view, dry rooms.
+#### Cheaper, played (2026-12-28)
+
+Scenes `noon`, `shore`, `reflections`, `dryroom` and `openboat` with the user's boat: all pass, no warning in the log, all shaders from the shipped files.
+GTX 1050 Ti, 1440 × 900, preset High; fps by level of the mirror, before and now at the same view:
+
+| fps | Off | Low | Medium | High |
+|---|---|---|---|---|
+| Open sea, an island far off | 68.4 → 88.7 | 63.9 → 84.2 | 63.9 → 83.7 | 61.8 → 82.7 |
+| The user's boat, under way | 35.9 → 47.2 | 34.9 → 46.0 | 34.1 → 45.0 | 33.9 → 44.9 |
+
+- The sea's own GPU time: `noon` 7.5 → 2.9 ms, the user's boat 7.4 → 3.3, the window of the dry room 2.2 → 1.0.
+- **The beach is no fair pair:** 39 → 61 fps at Medium, but the scene stood where fewer trees fill the picture.
+- The look: open sea, dry room and window as before; the boat's foam and trail whole, no straight edge at a rectangle's border in six views.
+- `window_ssr` and `window_shadow` in `dryroom` are debug views: the dark or grey strip in them is the open sea above the line, painted on purpose.
+
+**Not played:** lamps on the water at night, the view from below, several seas in one view.
 
 ## Still open
 

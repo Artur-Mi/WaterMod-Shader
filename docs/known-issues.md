@@ -45,8 +45,8 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
 Built, but the user has not reported on these yet. Check them, then log the result in the milestone and remove the
 line here.
 
-- **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): only drawn offline so far. In the game: the fps; no straight
-  edge in a ship's foam or a lamp's light; dry rooms and windows; the water seen from below; a second planet's sea in view.
+- **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat and a dry room. Still to see: no straight
+  edge in a lamp's light at night; the water seen from below; a second planet's sea in view.
 - **M1:** the 30-minute soak with no exceptions.
 - **M2:** smooth wave motion at low frame rates; waves freezing on pause; a small grid floating on the drawn surface.
 - **M3:** cliff and ship shadows on open water; the sunset reflecting; crest foam darkening in shadow.

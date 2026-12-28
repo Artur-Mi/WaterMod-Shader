@@ -52,7 +52,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   `WMS_SEA=3.3,4.45` says how high the sea stands in that grid (m), `WMS_SPEED` how fast it goes (negative: the other end ahead).
   Played 2026-12-27 with both: passes.
 - **State (2026-12-27): all nine scenes played** on native Linux (GTX 1050 Ti, 1440 × 900, preset High): eight pass.
-  The drawn waves are within 0.054 mm of the mod's. `noon` fails: the sea costs 7.4–7.8 ms and 6 are allowed; that limit
+  The drawn waves are within 0.054 mm of the mod's. `noon` failed: the sea cost 7.4–7.8 ms and 6 are allowed (it passes since 2026-12-28, with 2.9 ms); that limit
   was a guess made before the first run, so it is for the user to say what the sea may cost. The others cost 2.6 ms
   (`high`) to 8.2 ms (`boat`), and `shore` 7.7–8.9 ms from its final places. With the shipped shaders the sea is there
   2.4 s after the scene begins, also on a start with new shaders (`sea_after_s`; 56 s and more before they shipped).

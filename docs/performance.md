@@ -67,7 +67,7 @@ These times move with the GPU's clock: in that run the sea's own pass got faster
 the GPU more to do. Compare numbers only at the same load, or record the clock.
 
 **The table by preset is from before 2026-12-28.** Since then the sea's pass has got dearer (FFT waves, light, mirror) and then, on 2026-12-28, much cheaper:
-offline 45.7 to 15.7 ms over seven views at High without mirror, not yet measured in the game ([sea-surface.md](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)).
+at High 7.5 to 2.9 ms on the open sea in the game, 64 to 84 fps, and 34 to 45 fps with a boat under way ([sea-surface.md](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)).
 
 ## Where the time goes, and what could cut it
 
