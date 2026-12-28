@@ -66,7 +66,7 @@ the key: it runs any code on this machine.**
 `python3 tests/run.py` does all of it, side by side. On their own:
 
 1. `python tools/compile_shaders.py` from the repository root. It flattens includes like `ShaderSet` and compiles all
-   69 permutations with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
+   permutations (139) with `d3dcompiler_47`; every line must say OK. It also writes the shaders that ship
    ([architecture](architecture.md#shaders-and-permutations)); a scene in the game fails when they do not fit. What has not changed since it last compiled is not
    compiled again (`build/shaders/compiled.txt`; delete it to compile all). It finds the game's `Content/Shaders` from `<Bin64>`
    in `Directory.Build.props.user` or from Steam, or takes the folder as an argument. On Linux it uses the game's own
@@ -81,6 +81,9 @@ For maths that can be tested away from the game, a throwaway harness in the scra
 - M2: the HLSL wave noise's C# mirror against a copy of the mod's `FastNoiseLite.cs`, radii 6–120 km, `WaveScale`
   0.5–10, timer 0 to 3.3e7: max error ≈ 2e-6 noise units.
 - M5: the integer-arithmetic gradient against the original 64-entry table, all 64 entries, bit-identical.
+- The sea's shaders as a whole, timed and drawn beside an older copy of them: `python3 tools/fluid.py surface`
+  ([fluidbox README](../tools/fluidbox/README.md)). How the screen is cut for them: `python3 tools/fluid.py field`, "screen cut" and "a ship's water on
+  the screen".
 - M7: the ray–cone clip against brute-force sampling (20 000 rays), the falloff integral against numerical
   integration (2 000 cases), the piecewise glow against brute force (160 scenes).
 

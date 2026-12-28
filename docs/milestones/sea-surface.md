@@ -268,6 +268,35 @@ going into the mirror's code at all about 0.4 ms).
 **Still not right:** a boat 90 m off has 41 % of its image; a low shore's dark edge reaches a little further over the water than it should; what is
 not on the screen cannot be mirrored.
 
+### The sea itself, cheaper (2026-12-28)
+
+**Built and measured offline, not yet played.** The user asked for more fps with the same look. `python3 tools/fluid.py surface` draws the
+plugin's own shaders over a made-up shore and times them; the versions take turns. GTX 1050 Ti, 1440 × 900, preset High, without mirror and lamps:
+
+| ms | Open sea, 12 m up | Open sea, 2.5 m up | Beach | Beach in a hill's shade | Shallows from 60 m | Beside a boat | Boat under way | All |
+|---|---|---|---|---|---|---|---|---|
+| Before | 6.3 | 4.5 | 6.1 | 8.6 | 8.1 | 5.2 | 6.9 | 45.7 |
+| Now | 1.8 | 1.6 | 1.9 | 2.9 | 2.6 | 1.9 | 3.0 | 15.7 (34 %) |
+
+"Boat under way" is with the ship's code on the whole screen; in the game only the rectangle around its waves and foam has it. With a lamp's
+code the sea takes about a quarter more, with both half as much again, each only in its own rectangle.
+
+What it was, the largest first:
+
+1. **Two steps instead of one** (38 % off). Far off the mesh's triangles are thinner than a pixel, and the card works on squares of 2 × 2 pixels for each
+   triangle: many pixels were lit two to four times. Now the mesh only says where the sea is, and each pixel is lit once. The swell's slope comes with
+   it from the vertices, no longer worked out again for each pixel.
+2. **No code for what is not there** (another 12 % of the first figure). The card gives a shader with much code fewer pixels at a time. Ship's water, lamps and debug
+   views are only in the shaders of the rectangles that need them.
+3. **The light on the seabed** from a small texture that repeats. It is the one thing that does not look the same to the pixel: the bright lines lie elsewhere.
+4. **Shadows**: the first 4 or 5 points of the filter, and the rest only where those disagree; one look each for the light that reaches a pixel
+   through the water in shade, in the map already found.
+
+The pictures: apart from the lines on the seabed off by 0.1 to 0.3 of 255 on average; a boat's bow wave has other single glints.
+
+**Only the game can tell:** the fps, the rectangles around a real ship and real lamps (offline their arithmetic is checked, and that the shaders agree to the
+bit where they meet), several seas in one view, dry rooms.
+
 ## Still open
 
 - The band in the window: fixed, seen in the scene `dryroom` (2026-12-27): 0.96 at the line, 0.68 before, 1 is no strip. The user has yet to judge it. The pane is not the cause. The view without it

@@ -267,6 +267,25 @@ public sealed class HullBox
         H.FoamAxisV = new Vector4((Vector3)(foamV / FoamTexel), (float)(Vector3D.Dot(from, foamV) / FoamTexel));
     }
 
+    /// <summary>
+    /// Widens rect by the pixels where the sea may show the ship's waves (patch) or its foam: the box and the map as <see cref="SetView"/> knows
+    /// them, as high and as deep as swell and bow wave reach.
+    /// </summary>
+    public void Cover(ref Vector4 rect, bool patch, bool foam, Vector3D camera, ref Matrix viewProj, Vector2 screen)
+    {
+        Vector3 up = (Vector3)Y * (Math.Abs(H.SwellX.W) + Above + 1);
+        if (patch)
+        {
+            Vector3 x = (Vector3)X * (0.5f * Nx * Dx), z = (Vector3)Z * (0.5f * Nz * Dx);
+            SeaParts.Cover(ref rect, (Vector3)(Corner + Y * Rest - camera) + x + z, x, up, z, ref viewProj, screen);
+        }
+        if (foam)
+        {
+            Vector3 u = (Vector3)foamU * (0.5f * FoamN * FoamTexel), v = (Vector3)foamV * (0.5f * FoamN * FoamTexel);
+            SeaParts.Cover(ref rect, (Vector3)(foamCorner - camera) + u + v, u, up, v, ref viewProj, screen);
+        }
+    }
+
     private Vector3 InBox(Vector3D v) => new Vector3((float)Vector3D.Dot(v, X), (float)Vector3D.Dot(v, Y), (float)Vector3D.Dot(v, Z));
 
     /// <summary>The test boat: 20 x 7.5 x 5 m in 2.5 m blocks, the lowest block row ahead a slope (the prototype's boat). sub: cells per block.

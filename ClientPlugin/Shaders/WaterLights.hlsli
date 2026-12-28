@@ -56,6 +56,16 @@ float3 WaterExtinction()
     return (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
 }
 
+// NO_LAMPS: for the part of the screen that no lamp's Rect touches (WaterPS.hlsl).
+uint LightCount()
+{
+#ifdef NO_LAMPS
+    return 0;
+#else
+    return (uint)LightParams.x;
+#endif
+}
+
 bool LightTouchesPixel(uint i, float2 pixel)
 {
     float4 r = Lights[i].Rect;
@@ -144,7 +154,7 @@ float3 LocalLightsSurface(SurfaceInterface s, float2 pixel, bool fromBelow)
     if (fromBelow)
         s.f0 = 1; // the game's fresnel() is then 1; FresnelWaterToAir is applied per light below
     float3 acc = 0;
-    uint count = (uint)LightParams.x;
+    uint count = LightCount();
     [loop] for (uint i = 0; i < count; i++)
     {
         if (!LightTouchesPixel(i, pixel))
@@ -177,7 +187,7 @@ float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float variance, float3 foam
 {
     float3 acc = 0;
     foam = 0;
-    uint count = (uint)LightParams.x;
+    uint count = LightCount();
     [loop] for (uint i = 0; i < count; i++)
     {
         if (!LightTouchesPixel(i, pixel))
@@ -208,7 +218,7 @@ float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float variance, float3 foam
 float3 LocalLightsThroughWindow(float3 x, float3 T, float spec, float2 pixel)
 {
     float3 acc = 0;
-    uint count = (uint)LightParams.x;
+    uint count = LightCount();
     [loop] for (uint i = 0; i < count; i++)
     {
         if (!LightTouchesPixel(i, pixel))
@@ -327,7 +337,7 @@ float SpotShadowTapAt(uint i, int slot, float3 x)
 float3 LocalLightsInScatter(float3 o, float3 d, float len, float2 pixel)
 {
     float strength = LightParams.y;
-    uint count = (uint)LightParams.x;
+    uint count = LightCount();
     if (strength <= 0 || count == 0)
         return 0;
     float3 ext = WaterExtinction();
@@ -417,7 +427,7 @@ float3 LocalLightLoss(float3 x, float3 n, float2 pixel, float3 fallback)
     float3 ext = WaterExtinction();
     float3 acc = 0;
     float weight = 0;
-    uint count = (uint)LightParams.x;
+    uint count = LightCount();
     [loop] for (uint i = 0; i < count; i++)
     {
         if (!LightTouchesPixel(i, pixel))

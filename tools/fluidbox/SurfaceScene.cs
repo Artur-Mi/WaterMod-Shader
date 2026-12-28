@@ -1,0 +1,540 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using ClientPlugin.Render;
+using SharpDX.D3DCompiler;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+
+namespace FluidBox
+{
+    /// <summary>
+    /// The plugin's real sea shaders (WaterVS.hlsl, WaterPS.hlsl with the game's headers) over a made-up shore, island and boat, without the
+    /// game: what they cost, part by part, and whether two versions of them give the same picture.
+    ///   FluidBox.exe surface [--of "label|folder|DEFINE+DEFINE=1|cells=8|mesh=4,..."] [--view N] [--shadows 0..3] [--frames N] [--tag NAME] [--pictures 0] [--debug N, a view of WaterDebugView]
+    /// Folder: with the shaders, empty for ClientPlugin/Shaders. The first one is what the others are compared with.
+    /// </summary>
+    static class SurfaceScene
+    {
+        const int W = 1440, H = 900, Cascades = 6, ShadowSize = 2048;
+        const float Near = 0.05f;
+        const double Radius = 59289;
+
+        sealed class View
+        {
+            public string Name;
+            public double Height, Pitch, Heading, Sun = 50, SunHeading = 140;
+            public float Swell = 1, Shore = 1e6f, Steep = 0.12f, Hill = 0;
+            public bool Boat, Wake;
+        }
+
+        static readonly View[] Views =
+        {
+            new View { Name = "open sea, 12 m up", Height = 12, Pitch = -9, Heading = 20 },
+            new View { Name = "open sea, 2.5 m up", Height = 2.5, Pitch = -5, Heading = 20 },
+            new View { Name = "a beach, 3 m up", Height = 3, Pitch = -8, Heading = 50, Shore = 45, Hill = 25 },
+            new View { Name = "a beach in the hill's shade", Height = 5, Pitch = -10, Heading = 50, Shore = 45, Hill = 40, Sun = 22, SunHeading = 80 },
+            new View { Name = "shallows from 60 m up", Height = 60, Pitch = -35, Heading = 60, Shore = 90, Steep = 0.05f },
+            new View { Name = "beside a boat, 5 m up", Height = 5, Pitch = -14, Heading = 20, Boat = true, SunHeading = 40 },
+            new View { Name = "a boat under way, 7 m up", Height = 7, Pitch = -18, Heading = 20, Boat = true, Wake = true, SunHeading = 40 },
+        };
+
+        // Label, folder of its shaders, defines, mesh
+        sealed class Version
+        {
+            public string Label;
+            public PixelShader Ps, Place;       // Place: of a version that draws in two steps (SeaPlacePS.hlsl)
+            public VertexShader Vs;
+            public Dictionary<string, Buffer> Buffers = new Dictionary<string, Buffer>();
+            public Reflected Reflection, VsReflection;
+            public int Cells = OceanQuadtree.GridCells;
+            public double Mesh = 4;
+        }
+
+        /// <summary>Constants of a compiled shader by name, so that the test need not know where the game or the plugin keeps them.</summary>
+        sealed class Reflected
+        {
+            public readonly Dictionary<string, byte[]> Data = new Dictionary<string, byte[]>();
+            /// <summary>Of its textures and samplers, and of its constant buffers: the game has one of each called CSM.</summary>
+            public readonly Dictionary<string, int> Slot = new Dictionary<string, int>(), BufferSlot = new Dictionary<string, int>();
+            readonly ShaderReflection r;
+            public string Size => $"{r.Description.InstructionCount} instructions, {r.Description.TempRegisterCount} registers";
+
+            public Reflected(byte[] code)
+            {
+                r = new ShaderReflection(code);
+                for (int i = 0; i < r.Description.BoundResources; i++)
+                {
+                    var b = r.GetResourceBindingDescription(i);
+                    if (b.Type != ShaderInputType.ConstantBuffer) { Slot[b.Name] = b.BindPoint; continue; }
+                    BufferSlot[b.Name] = b.BindPoint;
+                    Data[b.Name] = new byte[r.GetConstantBuffer(b.Name).Description.Size];
+                }
+            }
+
+            /// <summary>path: Buffer.Variable or Buffer.Variable.Member.Member. Nothing happens when the shader does not have it.</summary>
+            public void Set(string path, params float[] v)
+            {
+                var p = path.Split('.');
+                if (!Data.TryGetValue(p[0], out var to)) return;
+                var variable = r.GetConstantBuffer(p[0]).GetVariable(p[1]);
+                int at;
+                try { at = variable.Description.StartOffset; } catch (SharpDX.SharpDXException) { return; }
+                var type = variable.GetVariableType();
+                for (int i = 2; i < p.Length; i++) { type = type.GetMemberType(p[i]); at += type.Description.Offset; }
+                System.Buffer.BlockCopy(v, 0, to, at, Math.Min(4 * v.Length, to.Length - at));
+            }
+
+            public void Set(string path, Vector4 v) => Set(path, v.X, v.Y, v.Z, v.W);
+            public void Set(string path, Vector3 v) => Set(path, v.X, v.Y, v.Z);
+            public void Set(string path, Vector4[] v) => Set(path, v.SelectMany(x => new[] { x.X, x.Y, x.Z, x.W }).ToArray());
+            /// <summary>As the game writes them: transposed, for mul(row vector, matrix).</summary>
+            public void Set(string path, Matrix m) => Set(path, m.M11, m.M21, m.M31, m.M41, m.M12, m.M22, m.M32, m.M42, m.M13, m.M23, m.M33, m.M43, m.M14, m.M24, m.M34, m.M44);
+        }
+
+        static float Bits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
+        static Vector4 Cell(Vector3D p, double units, out Vector4 frac, float w)
+        {
+            p *= units;
+            var c = new Vector3D(Math.Floor(p.X), Math.Floor(p.Y), Math.Floor(p.Z));
+            frac = new Vector4((Vector3)(p - c), w);
+            return new Vector4(Bits((int)c.X), Bits((int)c.Y), Bits((int)c.Z), (float)units);
+        }
+
+        static Texture2D Target(Gpu gpu, int w, int h, Format format, BindFlags flags, int levels = 1, int slices = 1, ResourceOptionFlags options = ResourceOptionFlags.None) =>
+            new Texture2D(gpu.Device, new Texture2DDescription
+            {
+                Width = w, Height = h, ArraySize = slices, MipLevels = levels, Format = format, SampleDescription = new SampleDescription(1, 0), BindFlags = flags, OptionFlags = options,
+            });
+
+        static ShaderResourceView Cube(Gpu gpu, int size, Func<Random, Vector4> color)
+        {
+            var random = new Random(5);
+            using (var t = Target(gpu, size, size, Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.RenderTarget, 0, 6, ResourceOptionFlags.TextureCube | ResourceOptionFlags.GenerateMipMaps))
+            {
+                var px = new ushort[size * size * 4];
+                for (int f = 0; f < 6; f++)
+                {
+                    for (int i = 0; i < size * size; i++)
+                    {
+                        var c = color(random);
+                        px[4 * i] = Half(c.X); px[4 * i + 1] = Half(c.Y); px[4 * i + 2] = Half(c.Z); px[4 * i + 3] = Half(1);
+                    }
+                    gpu.Ctx.UpdateSubresource(px, t, f * t.Description.MipLevels, size * 8);
+                }
+                var v = new ShaderResourceView(gpu.Device, t);
+                gpu.Ctx.GenerateMips(v);
+                return v;
+            }
+        }
+
+        static ushort Half(float v) => (ushort)(new VRageMath.PackedVector.HalfVector4(v, 0, 0, 0).PackedValue & 0xffff);
+
+        static void Fill(Gpu gpu, Buffer to, byte[] data)
+        {
+            var box = gpu.Ctx.MapSubresource(to, 0, MapMode.WriteDiscard, SharpDX.Direct3D11.MapFlags.None);
+            Marshal.Copy(data, 0, box.DataPointer, data.Length);
+            gpu.Ctx.UnmapSubresource(to, 0);
+        }
+
+        static Buffer Constants(Gpu gpu, int size) => new Buffer(gpu.Device, (size + 15) & ~15, ResourceUsage.Dynamic, BindFlags.ConstantBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0);
+
+        static byte[] Bytes(Vector4[] v)
+        {
+            var b = new byte[16 * v.Length];
+            var pin = GCHandle.Alloc(v, GCHandleType.Pinned);
+            try { Marshal.Copy(pin.AddrOfPinnedObject(), b, 0, b.Length); } finally { pin.Free(); }
+            return b;
+        }
+
+        static readonly (string, string)[][] ShadowMacros =
+        {
+            new[] { ("NO_SHADOWS", "") }, new[] { ("ENABLE_PCF", ""), ("PoissonSamplesNum", "8") },
+            new[] { ("ENABLE_PCF", ""), ("PoissonSamplesNum", "12"), ("HIGHER_CASCADE_PREFERENCE", ""), ("ENABLE_CASCADE_BLEND", "") },
+            new[] { ("ENABLE_PCF", ""), ("PoissonSamplesNum", "16"), ("HIGHER_CASCADE_PREFERENCE", ""), ("ENABLE_DISTORTION", ""), ("ENABLE_CASCADE_BLEND", "") },
+        };
+
+        public static void Run(Gpu gpu, Dictionary<string, string> opt, string outDir, string plugin, string gameShaders)
+        {
+            int only = (int)Program.F(opt, "view", -1), frames = (int)Program.F(opt, "frames", 60), shadows = (int)Program.F(opt, "shadows", 2);
+            bool pictures = Program.F(opt, "pictures", 1) > 0;
+            var ctx = gpu.Ctx;
+            var versions = new List<Version>();
+            var wanted = (opt.TryGetValue("of", out var of) ? of : "now").Split(',');
+            var compiled = new (byte[] vs, byte[] ps, byte[] place)[wanted.Length];
+            System.Threading.Tasks.Parallel.For(0, wanted.Length, i =>
+            {
+                var p = wanted[i].Split('|');
+                string folder = p.Length > 1 && p[1] != "" ? p[1] : plugin;
+                var macros = ShadowMacros[shadows].Concat(new[] { ("WATER_REFRACTION", "") }).ToList();
+                if (p.Length > 2 && p[2] != "") macros.AddRange(p[2].Split('+').Select(x => x.Contains("=") ? (x.Split('=')[0], x.Split('=')[1]) : (x, "1")));
+                compiled[i] = (gpu.Bytecode(ShaderText.Flatten(Path.Combine(folder, "WaterVS.hlsl"), gameShaders), "__vertex_shader", "vs_5_0", ShaderFlags.None, macros.ToArray()),
+                    gpu.Bytecode(ShaderText.Flatten(Path.Combine(folder, "WaterPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None, macros.ToArray()),
+                    File.Exists(Path.Combine(folder, "SeaPlacePS.hlsl")) ? gpu.Bytecode(ShaderText.Flatten(Path.Combine(folder, "SeaPlacePS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None) : null);
+            });
+            for (int i = 0; i < wanted.Length; i++)
+            {
+                var p = wanted[i].Split('|');
+                var v = new Version { Label = p[0], Vs = new VertexShader(gpu.Device, compiled[i].vs), Ps = new PixelShader(gpu.Device, compiled[i].ps), Reflection = new Reflected(compiled[i].ps), VsReflection = new Reflected(compiled[i].vs) };
+                if (compiled[i].place != null) v.Place = new PixelShader(gpu.Device, compiled[i].place);
+                foreach (var o in p.Skip(3))
+                    if (o.StartsWith("cells=")) v.Cells = int.Parse(o.Substring(6));
+                    else if (o.StartsWith("mesh=")) v.Mesh = double.Parse(o.Substring(5));
+                foreach (var (prefix, r) in new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection) })
+                    foreach (var b in r.Data) v.Buffers[prefix + b.Key] = Constants(gpu, b.Value.Length);
+                versions.Add(v);
+            }
+
+            const string own = "SurfaceTest.hlsl";
+            var corner = gpu.CompileVertex(own, "TEST_VS");
+            PixelShader scenePs = gpu.CompilePixel(own, "TEST_SCENE"), shadowPs = gpu.CompilePixel(own, "TEST_SHADOW"), showPs = gpu.CompilePixel(own, "TEST_SHOW"), airPs = gpu.CompilePixel(own, "TEST_AIR");
+            var test = Constants(gpu, 16 * 25);
+            const Format hdr = Format.R11G11B10_Float;
+            var depthView = new ShaderResourceViewDescription { Format = Format.R32_Float_X8X24_Typeless, Dimension = ShaderResourceViewDimension.Texture2D, Texture2D = { MipLevels = 1 } };
+            var depthTarget = new DepthStencilViewDescription { Format = Format.D32_Float_S8X24_UInt, Dimension = DepthStencilViewDimension.Texture2D };
+            using (var color = Target(gpu, W, H, hdr, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var colorCopy = Target(gpu, W, H, hdr, BindFlags.RenderTarget | BindFlags.ShaderResource))
+            using (var depth = Target(gpu, W, H, Format.R32G8X24_Typeless, BindFlags.DepthStencil | BindFlags.ShaderResource)) using (var depthCopy = Target(gpu, W, H, Format.R32G8X24_Typeless, BindFlags.DepthStencil | BindFlags.ShaderResource))
+            using (var seaDepth = Target(gpu, W, H, Format.R32_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var seaSwell = Target(gpu, W, H, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource))
+            using (var seaDepthIn = new ShaderResourceView(gpu.Device, seaDepth)) using (var seaSwellIn = new ShaderResourceView(gpu.Device, seaSwell))
+            using (var seaDepthOut = new RenderTargetView(gpu.Device, seaDepth)) using (var seaSwellOut = new RenderTargetView(gpu.Device, seaSwell))
+            using (var notSky = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.Zero, DepthComparison = Comparison.Less }))
+            using (var screen = Target(gpu, W, H, Format.B8G8R8A8_UNorm, BindFlags.RenderTarget))
+            using (var read = new Texture2D(gpu.Device, new Texture2DDescription { Width = W, Height = H, ArraySize = 1, MipLevels = 1, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }))
+            using (var maps = Target(gpu, ShadowSize, ShadowSize, Format.R32_Typeless, BindFlags.DepthStencil | BindFlags.ShaderResource, 1, Cascades))
+            using (var air = Target(gpu, 128, 128, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource, 0, 1, ResourceOptionFlags.GenerateMipMaps))
+            using (var airIn = new ShaderResourceView(gpu.Device, air)) using (var airOut = new RenderTargetView(gpu.Device, air))
+            using (var colorIn = new ShaderResourceView(gpu.Device, color)) using (var colorOut = new RenderTargetView(gpu.Device, color)) using (var copyIn = new ShaderResourceView(gpu.Device, colorCopy))
+            using (var depthOut = new DepthStencilView(gpu.Device, depth, depthTarget)) using (var depthCopyIn = new ShaderResourceView(gpu.Device, depthCopy, depthView))
+            using (var screenOut = new RenderTargetView(gpu.Device, screen))
+            using (var mapsIn = new ShaderResourceView(gpu.Device, maps, new ShaderResourceViewDescription { Format = Format.R32_Float, Dimension = ShaderResourceViewDimension.Texture2DArray, Texture2DArray = { MipLevels = 1, ArraySize = Cascades } }))
+            using (var box = Cube(gpu, 1024, r => { float s = r.Next(400) == 0 ? 1 : 0.004f; return new Vector4(s, s, s * 1.1f, 1); }))
+            using (var probe = Cube(gpu, 256, r => new Vector4(0.4f, 0.5f, 0.7f, 1)))
+            using (var brdf = Target(gpu, 64, 64, Format.R16G16_Float, BindFlags.ShaderResource)) using (var brdfIn = new ShaderResourceView(gpu.Device, brdf))
+            using (var foamMap = Target(gpu, 512, 512, Format.R16G16_Float, BindFlags.ShaderResource)) using (var foamIn = new ShaderResourceView(gpu.Device, foamMap))
+            using (var patchMap = Target(gpu, 192, 128, Format.R16G16B16A16_Float, BindFlags.ShaderResource)) using (var patchIn = new ShaderResourceView(gpu.Device, patchMap))
+            using (var noiseMap = new Texture3D(gpu.Device, new Texture3DDescription { Width = CausticNoise.Size, Height = CausticNoise.Size, Depth = CausticNoise.Size, MipLevels = 1, Format = Format.R16_SNorm, BindFlags = BindFlags.ShaderResource }))
+            using (var noiseIn = new ShaderResourceView(gpu.Device, noiseMap))
+            using (var write = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Greater }))
+            using (var always = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Always }))
+            using (var bothSides = new RasterizerState(gpu.Device, new RasterizerStateDescription { FillMode = FillMode.Solid, CullMode = CullMode.None }))
+            using (var sea = new SeaOnGpu(gpu)) using (var timer = new StageTimer(gpu))
+            using (var count = new Query(gpu.Device, new QueryDescription { Type = QueryType.PipelineStatistics })) using (var seen = new Query(gpu.Device, new QueryDescription { Type = QueryType.Occlusion }))
+            {
+                SamplerState Sampler(Filter f, TextureAddressMode a, Comparison c) => new SamplerState(gpu.Device, new SamplerStateDescription
+                    { Filter = f, AddressU = a, AddressV = a, AddressW = a, ComparisonFunction = c, MaximumAnisotropy = 1, MaximumLod = float.MaxValue });
+                var samplers = new Dictionary<string, SamplerState>
+                {
+                    ["DefaultSampler"] = Sampler(Filter.MinMagMipLinear, TextureAddressMode.Clamp, Comparison.Never), ["PointSampler"] = Sampler(Filter.MinMagMipPoint, TextureAddressMode.Clamp, Comparison.Never),
+                    ["LinearSampler"] = Sampler(Filter.MinMagMipLinear, TextureAddressMode.Clamp, Comparison.Never), ["TextureSampler"] = Sampler(Filter.MinMagMipLinear, TextureAddressMode.Wrap, Comparison.Never),
+                    ["ShadowmapSampler"] = Sampler(Filter.ComparisonMinMagMipLinear, TextureAddressMode.Clamp, Comparison.LessEqual),
+                };
+                var lut = new ushort[64 * 64 * 2];
+                for (int i = 0; i < 64 * 64; i++) { lut[2 * i] = Half(1 - i % 64 / 90f); lut[2 * i + 1] = Half(0.05f); }
+                ctx.UpdateSubresource(lut, brdf, 0, 64 * 4);
+                sea.Update(100);
+                ctx.UpdateSubresource(CausticNoise.Build(), noiseMap, 0, CausticNoise.Size * 2, CausticNoise.Size * CausticNoise.Size * 2);
+
+                // A ship's water: waves off both sides and foam behind it, in the same places as the plugin's maps
+                var foam = new ushort[512 * 512 * 2];
+                for (int y = 0; y < 512; y++)
+                for (int x = 0; x < 512; x++)
+                {
+                    float side = Math.Abs(x - 256) * 0.25f, along = (y - 256) * 0.25f + 10, a = along > 0 ? Math.Max(0, 1 - Math.Abs(side - 1 - along * 0.18f) / 2.5f) * (float)Math.Exp(-along / 60) : 0;
+                    foam[2 * (y * 512 + x)] = Half(a); foam[2 * (y * 512 + x) + 1] = Half(a * 0.7f);
+                }
+                ctx.UpdateSubresource(foam, foamMap, 0, 512 * 4);
+                var wake = new ushort[192 * 128 * 4];
+                for (int y = 0; y < 128; y++)
+                for (int x = 0; x < 192; x++)
+                {
+                    double r = Math.Sqrt((x - 96) * (x - 96) + (y - 64) * (y - 64)) * 0.25, fade = Math.Max(0, 1 - r / 15);
+                    wake[4 * (y * 192 + x)] = Half((float)(0.3 * fade * Math.Sin(r * 2))); wake[4 * (y * 192 + x) + 1] = Half((float)(0.4 * fade * Math.Cos(r * 2) * (x - 96) * 0.25 / Math.Max(r, 0.3)));
+                    wake[4 * (y * 192 + x) + 2] = Half((float)(0.4 * fade * Math.Cos(r * 2) * (y - 64) * 0.25 / Math.Max(r, 0.3)));
+                }
+                ctx.UpdateSubresource(wake, patchMap, 0, 192 * 8);
+
+                var indexBuffers = new Dictionary<int, Buffer>();
+                foreach (var v in versions)
+                {
+                    if (indexBuffers.ContainsKey(v.Cells)) continue;
+                    var indices = new List<ushort>();
+                    int row = v.Cells + 1;
+                    for (int y = 0; y < v.Cells; y++)
+                    for (int x = 0; x < v.Cells; x++)
+                    {
+                        ushort a = (ushort)(y * row + x), b = (ushort)(a + 1), c = (ushort)(a + row), d = (ushort)(c + 1);
+                        indices.AddRange(new[] { a, b, c, c, b, d });
+                    }
+                    indexBuffers[v.Cells] = Buffer.Create(gpu.Device, BindFlags.IndexBuffer, indices.ToArray());
+                }
+
+                void Screen(PixelShader ps, RenderTargetView to, DepthStencilView z, int w, int h, ShaderResourceView input = null)
+                {
+                    ctx.InputAssembler.InputLayout = null;
+                    ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                    ctx.VertexShader.Set(corner); ctx.PixelShader.Set(ps);
+                    ctx.PixelShader.SetConstantBuffer(0, test);
+                    ctx.Rasterizer.State = bothSides;
+                    ctx.Rasterizer.SetViewport(0, 0, w, h);
+                    ctx.OutputMerger.SetDepthStencilState(always);
+                    if (to == null) ctx.OutputMerger.SetTargets(z); else ctx.OutputMerger.SetTargets(z, to);
+                    ctx.PixelShader.SetShaderResource(0, input);
+                    ctx.Draw(3, 0);
+                    ctx.PixelShader.SetShaderResource(0, null);
+                    ctx.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null);
+                }
+
+                Console.WriteLine($"  {W} x {H}, shadow filter {shadows}, {frames} frames each. ms of the sea's own drawing" + (versions.Count > 1 ? ", the others against \"" + versions[0].Label + "\"" : ""));
+                foreach (var v in versions) Console.WriteLine($"  {v.Label}: {v.Reflection.Size}");
+                var rows = new List<Image>();
+                var total = new double[versions.Count];
+                for (int n = 0; n < Views.Length; n++)
+                {
+                    if (only >= 0 && n != only) continue;
+                    var view = Views[n];
+                    // The place: somewhere between the planet's poles, with its own level axes
+                    Vector3 up = Vector3.Normalize(new Vector3(0.25f, 0.85f, -0.46f)), east = Vector3.Normalize(Vector3.Cross(new Vector3(0, 0, 1), up)), north = Vector3.Cross(up, east);
+                    Vector3 World(double heading, double pitch)
+                    {
+                        double a = heading * Math.PI / 180, b = pitch * Math.PI / 180;
+                        return Vector3.Normalize(east * (float)(Math.Sin(a) * Math.Cos(b)) + north * (float)(Math.Cos(a) * Math.Cos(b)) + up * (float)Math.Sin(b));
+                    }
+                    Vector3 ahead = World(view.Heading, view.Pitch), side = Vector3.Normalize(Vector3.Cross(ahead, up)), over = Vector3.Cross(side, ahead), toSun = World(view.SunHeading, view.Sun);
+                    float tall = (float)Math.Tan(35 * Math.PI / 180), wide = tall * W / H;
+                    Vector3D place = (Vector3D)up; place.Normalize();
+                    Vector3D camera = place * (Radius + view.Height);
+
+                    // The picture before the sea
+                    var k = new Vector4[25];
+                    k[3] = new Vector4(east, (float)view.Height); k[4] = new Vector4(up, (float)(0.5 / Radius)); k[5] = new Vector4(north, 0);
+                    k[6] = new Vector4(view.Shore, view.Steep, view.Hill, 1); k[7] = new Vector4(toSun, 0.35f);
+                    var boxes = new List<(Vector3 lo, Vector3 hi)>();
+                    if (view.Boat)
+                        boxes.AddRange(new[] { (new Vector3(1, -1, 4), new Vector3(6, 1.6f, 26)), (new Vector3(1.6f, 1.6f, 9), new Vector3(5.4f, 4.2f, 14)), (new Vector3(3.3f, 1.6f, 15), new Vector3(3.6f, 9, 15.3f)) });
+                    else
+                        boxes.AddRange(new[] { (new Vector3(20, -2, 50), new Vector3(26, 3, 75)), (new Vector3(22, 3, 55), new Vector3(25, 6, 62)) });
+                    for (int i = 0; i < boxes.Count; i++) { k[9 + i] = new Vector4(boxes[i].lo, 0); k[17 + i] = new Vector4(boxes[i].hi, 0); }
+                    k[9].W = boxes.Count;
+                    k[0] = new Vector4(side, wide); k[1] = new Vector4(over, tall); k[2] = new Vector4(ahead, Near);
+                    Fill(gpu, test, Bytes(k));
+                    Screen(airPs, airOut, null, 128, 128);
+                    ctx.GenerateMips(airIn);
+                    Screen(scenePs, colorOut, depthOut, W, H);
+                    ctx.CopyResource(color, colorCopy); ctx.CopyResource(depth, depthCopy);
+
+                    // The sun's shadow maps
+                    var cascade = new Matrix[8];
+                    var scales = new float[32];
+                    var splits = new float[] { 0, 6, 18, 50, 140, 400, 1e20f, 1e20f };
+                    Vector3 sunSide = Vector3.Normalize(Vector3.Cross(toSun, up)), sunUp = Vector3.Cross(sunSide, -toSun);
+                    for (int c = 0; c < Cascades; c++)
+                    {
+                        float r = c < 5 ? splits[c + 1] * 0.75f + 2 : 900, length = 2 * r + 800;
+                        Vector3 middle = ahead * (r * 0.8f), from = middle + toSun * (length / 2);
+                        k[0] = new Vector4(sunSide, r); k[1] = new Vector4(sunUp, r); k[2] = new Vector4(-toSun, 0); k[8] = new Vector4(from, length);
+                        Fill(gpu, test, Bytes(k));
+                        using (var slice = new DepthStencilView(gpu.Device, maps, new DepthStencilViewDescription { Format = Format.D32_Float, Dimension = DepthStencilViewDimension.Texture2DArray, Texture2DArray = { FirstArraySlice = c, ArraySize = 1 } }))
+                            Screen(shadowPs, null, slice, ShadowSize, ShadowSize);
+                        float s = 0.5f / r;
+                        cascade[c] = new Matrix(sunSide.X * s, -sunUp.X * s, -toSun.X / length, 0, sunSide.Y * s, -sunUp.Y * s, -toSun.Y / length, 0, sunSide.Z * s, -sunUp.Z * s, -toSun.Z / length, 0,
+                            0.5f - Vector3.Dot(middle, sunSide) * s, 0.5f + Vector3.Dot(middle, sunUp) * s, Vector3.Dot(from, toSun) / length, 1);
+                        float scale = (6.5f / r + c * 0.3f) * (c < 4 ? 3 : c < 5 ? 2 : 1);
+                        for (int i = 0; i < 4; i++) scales[4 * c + i] = scale;
+                    }
+                    k[8] = Vector4.Zero;
+
+                    // What the game and the plugin tell the shaders
+                    var look = new Matrix(side.X, over.X, -ahead.X, 0, side.Y, over.Y, -ahead.Y, 0, side.Z, over.Z, -ahead.Z, 0, 0, 0, 0, 1);
+                    var lens = new Matrix(1 / wide, 0, 0, 0, 0, 1 / tall, 0, 0, 0, 0, 0, -1, 0, 0, Near, 0);
+                    Matrix viewProj = look * lens;
+                    var placement = new SeaPlacement();
+                    placement.Move(camera);
+                    const double timerNow = 1234.5, waveScale = 3, t = 100;
+                    double noise = waveScale * WaveNoiseMirror.Frequency;
+                    float state = MathHelper.Clamp(0.3f + 0.7f * view.Swell, 0.3f, 2f), root = (float)Math.Sqrt(state);
+                    var chop = new Vector4[8];
+                    for (int i = 0; i < 8; i++) chop[i] = new Vector4(Vector3.Normalize(new Vector3((float)Math.Sin(i * 2.4), (float)Math.Cos(i * 1.7), (float)Math.Sin(i * 3.1 + 1))) * (float)(2 * Math.PI / (2.3 * Math.Pow(1.46, i))), i);
+                    var ripple = new Vector4[2]; var rippleAt = new Vector4[2]; var caustic = new Vector4[2]; var causticAt = new Vector4[2]; var shore = new Vector4[3]; var shoreAt = new Vector4[3];
+                    for (int i = 0; i < 2; i++)
+                    {
+                        double f = i == 0 ? 0.8 : 0.3;
+                        var drift = camera - (i == 0 ? new Vector3D(0.7, 0.25, -0.35) : new Vector3D(-0.3, 0.55, 0.4)) * t;
+                        ripple[i] = Cell(drift, f, out rippleAt[i], (i == 0 ? 0.025f : 0.06f) * root);
+                        caustic[i] = Cell(drift, f * (i == 0 ? 1.6 : 2.3), out causticAt[i], 0);
+                    }
+                    for (int i = 0; i < 3; i++) shore[i] = Cell(camera, i == 0 ? 3.0 : i == 1 ? 0.3 : 7.0, out shoreAt[i], i == 0 ? 7 : 0);
+                    WaveNoiseMirror.Split(place, Radius, timerNow, waveScale, out var cell, out var offset);
+                    Vector3 blue = new Vector3(0.05f, 0.16f, 0.25f), sigma = new Vector3(0.04f) + (Vector3.One - blue / 0.25f) * 0.26f;
+
+                    foreach (var v in versions)
+                    {
+                        foreach (var r in new[] { v.Reflection, v.VsReflection })
+                        {
+                            const string e = "Frame.frame_.Environment.", l = "Frame.frame_.Light.", g = "WaterGlobals.";
+                            r.Set(e + "view_matrix", look); r.Set(e + "projection_matrix", lens); r.Set(e + "projection_matrix_for_skybox", lens); r.Set(e + "view_projection_matrix", viewProj);
+                            r.Set(e + "inv_view_matrix", Matrix.Transpose(look)); r.Set(e + "background_orientation", Matrix.Identity);
+                            r.Set("Frame.frame_.Screen.resolution", W, H);
+                            r.Set(l + "directionalLightColor", 4, 3.7f, 3.3f); r.Set(l + "directionalLightDiffuseFactor", 1); r.Set(l + "directionalLightVec", -toSun);
+                            r.Set(l + "directionalLightGlossFactor", 1); r.Set(l + "ambientDiffuseFactor", 1); r.Set(l + "ambientSpecularFactor", 1); r.Set(l + "directionalLightSpecularFactor", 1);
+                            r.Set(l + "skyboxBrightness", 1); r.Set(l + "AmbientFarDistance", 1000); r.Set(l + "SkipIBLevels", 0); r.Set(l + "shadowFadeout", 0.05f); r.Set(l + "directionalLightSpecularColor", 1, 1, 1);
+                            r.Set("Frame.frame_.Fog.color", 0.5f, 0.6f, 0.8f); r.Set("Frame.frame_.Fog.density", 0.0002f); r.Set("Frame.frame_.Fog.mult", 0.3f);
+                            var all = new List<float>();
+                            foreach (var m in cascade) all.AddRange(new[] { m.M11, m.M21, m.M31, m.M41, m.M12, m.M22, m.M32, m.M42, m.M13, m.M23, m.M33, m.M43, m.M14, m.M24, m.M34, m.M44 });
+                            r.Set("CSM.csm_.CascadeMatrix", all.ToArray()); r.Set("CSM.csm_.CascadeMatrixExtruded", all.ToArray());
+                            r.Set("CSM.csm_.SplitDist", splits); r.Set("CSM.csm_.CascadeScale", scales);
+                            r.Set("CSM.csm_.ResolutionInv", 1f / ShadowSize); r.Set("CSM.csm_.ZBias", 0.01f); r.Set("CSM.csm_.CascadeCount", Bits(Cascades)); r.Set("CSM.csm_.ValidCascades", Bits(-1));
+                            r.Set(g + "ViewProj", viewProj); r.Set(g + "PlanetCenterRadius", new Vector4((Vector3)(-camera), (float)Radius)); r.Set(g + "TideDirHeight", new Vector4(0, 1, 0, 0));
+                            r.Set(g + "GridParams", v.Cells, 1f / v.Cells, (float)v.Mesh, 0); r.Set(g + "SunDirAmbient", new Vector4(toSun, 0.04f)); r.Set(g + "SeaColor", new Vector4(blue, 1)); r.Set(g + "SunColor", 1.2f, 1.1f, 1);
+                            r.Set(g + "WaveParams", view.Swell, (float)(Radius * noise), (float)noise, 1); r.Set(g + "DetailParams", 1, 1, Program.F(opt, "debug", 0), state); r.Set(g + "ShadingParams", 0.3f * 0.6f, 1.5e-3f, 0.75f, (float)t);
+                            r.Set(g + "WaterParams", 0.5f, 0.6f, 0.45f, 1); r.Set(g + "Absorption", new Vector4(sigma, 0.06f)); r.Set(g + "ScatterColor", new Vector4(blue * 0.3f, 0)); r.Set(g + "QualityParams", 0, 0, 1, 1);
+                            r.Set(g + "CameraCell", Bits(cell.X), Bits(cell.Y), Bits(cell.Z), (float)view.Height); r.Set(g + "CameraFrac", new Vector4(offset, Near)); r.Set(g + "UnderwaterParams", 1, 0, 0, 1); r.Set(g + "UnderwaterColor", new Vector4(blue * 0.9f, 0.02f));
+                            r.Set(g + "ChopK", chop); r.Set(g + "ChopSlope", 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root);
+                            r.Set(g + "RippleCell", ripple); r.Set(g + "RippleFrac", rippleAt); r.Set(g + "CausticCell", caustic); r.Set(g + "CausticFrac", causticAt); r.Set(g + "ShoreCell", shore); r.Set(g + "ShoreFrac", shoreAt);
+                            r.Set(g + "SeaRows", placement.Rows); r.Set(g + "SeaTile", (float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], 1);
+                            r.Set(g + "SeaRough", SeaSpectrum.Variance[0], SeaSpectrum.Variance[1], SeaSpectrum.Variance[2], SeaSpectrum.Unresolved);
+                            // What the plugin works out for whole frames (0.8 as in the shader's foam)
+                            r.Set(g + "SkyParams", 0, 0, 0.6f, 0); r.Set(g + "AirUp", new Vector4(up, 1)); r.Set(g + "MirrorPlace", 1, 1, 1, 1);
+                            // The ship's water: its box 48 x 32 m, half a metre a cell, over the boat
+                            Vector3 low = east * (3.5f - 16) + north * (15 - 24f) - up * (float)view.Height;
+                            r.Set("HullField.PatchParams", 1, view.Wake ? 1 : 0, 0.05f, 0); r.Set("HullField.BoxSize", 96, 0.5f, 64, 0);
+                            r.Set("HullField.BoxAxisX", new Vector4(north, -Vector3.Dot(north, low))); r.Set("HullField.BoxAxisY", new Vector4(up, (float)view.Height)); r.Set("HullField.BoxAxisZ", new Vector4(east, -Vector3.Dot(east, low)));
+                            r.Set("HullField.FoamAxisU", new Vector4(east * 4, 256 - 3.5f * 4)); r.Set("HullField.FoamAxisV", new Vector4(-north * 4, 256 + 10 * 4)); r.Set("HullField.FoamParams", view.Wake ? 1 : 0, 0, 0, 0);
+                        }
+                        OceanQuadtree.RangeFactor = v.Mesh;
+                        var tree = new OceanQuadtree();
+                        tree.Select(-camera, Radius, Vector3D.Up, 0, view.Swell, timerNow, waveScale, ref viewProj);
+                        for (int i = 0; i < tree.Count; i++) tree.Instances[i * OceanQuadtree.Stride + 2].W *= OceanQuadtree.GridCells / (float)v.Cells;
+                        var bytes = Bytes(tree.Instances);
+                        Array.Copy(bytes, v.VsReflection.Data["WaterInstances"], Math.Min(tree.Count, 512) * OceanQuadtree.Stride * 16);
+                        foreach (var (prefix, r) in new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection) })
+                            foreach (var b in r.Data) Fill(gpu, v.Buffers[prefix + b.Key], b.Value);
+                        v.Reflection.Slot["patches"] = tree.Count;
+                    }
+
+                    var inputs = new Dictionary<string, ShaderResourceView>
+                    {
+                        ["AmbientBRDFTex"] = brdfIn, ["SkyboxTex"] = box, ["SkyboxIBLFarTex"] = probe, ["SkyboxIBLCloseTex"] = probe, ["CSM"] = mapsIn, ["SeaSlopes"] = sea.Srv, ["SeaAirMap"] = airIn,
+                        ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = copyIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn,
+                    };
+                    void Draw(Version v)
+                    {
+                        ctx.InputAssembler.InputLayout = null;
+                        ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                        ctx.InputAssembler.SetIndexBuffer(indexBuffers[v.Cells], Format.R16_UInt, 0);
+                        ctx.VertexShader.Set(v.Vs); ctx.PixelShader.Set(v.Place ?? v.Ps);
+                        ctx.Rasterizer.State = bothSides;
+                        ctx.Rasterizer.SetViewport(0, 0, W, H);
+                        ctx.OutputMerger.SetDepthStencilState(write);
+                        if (v.Place == null) ctx.OutputMerger.SetTargets(depthOut, colorOut);
+                        else
+                        {
+                            ctx.ClearRenderTargetView(seaDepthOut, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
+                            ctx.OutputMerger.SetTargets(depthOut, seaDepthOut, seaSwellOut);
+                        }
+                        foreach (var b in v.Reflection.Data.Keys) ctx.PixelShader.SetConstantBuffer(v.Reflection.BufferSlot[b], v.Buffers["ps " + b]);
+                        foreach (var b in v.VsReflection.Data.Keys) ctx.VertexShader.SetConstantBuffer(v.VsReflection.BufferSlot[b], v.Buffers["vs " + b]);
+                        foreach (var i in inputs) if (v.Reflection.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, i.Value);
+                        if (v.VsReflection.Slot.TryGetValue("HullPatchMap", out int patchSlot)) ctx.VertexShader.SetShaderResource(patchSlot, patchIn);
+                        foreach (var s in samplers) if (v.Reflection.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
+                        ctx.DrawIndexedInstanced(v.Cells * v.Cells * 6, Math.Min(v.Reflection.Slot["patches"], 512), 0, 0, 0);
+                        if (v.Place == null) return;
+                        // The sky's pixels are left out before they start; everything else asks the first step's map
+                        ctx.OutputMerger.SetTargets(depthOut, colorOut);
+                        ctx.PixelShader.SetShaderResource(v.Reflection.Slot["SeaDepth"], seaDepthIn);
+                        ctx.PixelShader.SetShaderResource(v.Reflection.Slot["SeaSwell"], seaSwellIn);
+                        ctx.OutputMerger.SetDepthStencilState(notSky);
+                        ctx.VertexShader.Set(corner); ctx.PixelShader.Set(v.Ps);
+                        ctx.Draw(3, 0);
+                        ctx.PixelShader.SetShaderResource(v.Reflection.Slot["SeaDepth"], null);
+                        ctx.PixelShader.SetShaderResource(v.Reflection.Slot["SeaSwell"], null);
+                    }
+                    void Clean() { ctx.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null); ctx.CopyResource(colorCopy, color); ctx.CopyResource(depthCopy, depth); }
+
+                    // Taking turns, the first ones untimed, until the GPU runs at its full speed
+                    timer.Reset();
+                    var warm = System.Diagnostics.Stopwatch.StartNew();
+                    for (int f = -1; f < frames; f++)
+                    {
+                        if (f == 0 && warm.ElapsedMilliseconds < 800) f = -1;
+                        if (f == 0) timer.Reset();
+                        for (int i = 0; i < versions.Count; i++)
+                        {
+                            Clean();
+                            timer.Begin();
+                            Draw(versions[i]);
+                            timer.Mark(i.ToString());
+                            timer.End();
+                        }
+                    }
+                    var results = new List<uint[]>();
+                    var text = new List<string>();
+                    double first = 0;
+                    for (int i = 0; i < versions.Count; i++)
+                    {
+                        Clean();
+                        ctx.Begin(count); ctx.Begin(seen);
+                        Draw(versions[i]);
+                        ctx.End(seen); ctx.End(count);
+                        QueryDataPipelineStatistics stats; ulong pixelsSeen;
+                        while (!ctx.GetData(count, AsynchronousFlags.None, out stats)) { }
+                        while (!ctx.GetData(seen, AsynchronousFlags.None, out pixelsSeen)) { }
+                        double ms = timer.TotalMs[i.ToString()] * versions.Count / timer.Frames;      // each turn counts as a frame there
+                        total[i] += ms;
+                        if (i == 0) first = ms;
+                        string line = $"  {(i == 0 ? view.Name : ""),-28} {versions[i].Label,-26} {ms,6:0.00} ms" + (i == 0 ? "         " : $"  {ms - first,+6:+0.00;-0.00}");
+                        line += $"   {stats.PSInvocationCount / 1e6:0.00} M shaded, {pixelsSeen / 1e6:0.00} M drawn, {versions[i].Reflection.Slot["patches"]} patches";
+                        if (pictures)
+                        {
+                            Fill(gpu, test, Bytes(k));
+                            Screen(showPs, screenOut, null, W, H, colorIn);
+                            ctx.CopyResource(screen, read);
+                            var data = ctx.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                            var px = new uint[W * H];
+                            for (int y = 0; y < H; y++) SharpDX.Utilities.Read(data.DataPointer + y * data.RowPitch, px, y * W, W);
+                            ctx.UnmapSubresource(read, 0);
+                            for (int p = 0; p < px.Length; p++) px[p] |= 0xff000000;
+                            results.Add(px);
+                            if (i > 0) line += "   " + Compare(results[0], px);
+                        }
+                        Console.WriteLine(line);
+                    }
+                    if (!pictures) continue;
+                    var picture = new Image(W * Math.Min(versions.Count, 3), H);
+                    for (int i = 0; i < Math.Min(versions.Count, 3); i++)
+                    {
+                        for (int y = 0; y < H; y++) Array.Copy(results[i], y * W, picture.Px, y * picture.W + i * W, W);
+                        picture.Labels.Add((i * W, 0, versions[i].Label + ": " + view.Name));
+                    }
+                    rows.Add(picture);
+                }
+                Console.WriteLine("  all views: " + string.Join(", ", versions.Select((v, i) => $"{v.Label} {total[i]:0.00} ms")));
+                if (pictures)
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        string file = Path.Combine(outDir, "surface" + (opt.TryGetValue("tag", out var tag) ? "-" + tag : "") + "-" + (only >= 0 ? only : i) + ".png");
+                        rows[i].Save(file);
+                        Console.WriteLine(file);
+                    }
+            }
+        }
+
+        /// <summary>How far two pictures are apart, in steps of 255.</summary>
+        static string Compare(uint[] a, uint[] b)
+        {
+            double sum = 0; int worst = 0, more = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int d = 0;
+                for (int s = 0; s < 24; s += 8) d = Math.Max(d, Math.Abs((int)(a[i] >> s & 255) - (int)(b[i] >> s & 255)));
+                sum += d; worst = Math.Max(worst, d);
+                if (d > 8) more++;
+            }
+            return $"off by {sum / a.Length:0.000}, at most {worst}, {more} px by more than 8";
+        }
+    }
+}

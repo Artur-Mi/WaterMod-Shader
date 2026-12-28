@@ -102,8 +102,58 @@ Texture2D<float4> MirrorLight : register(t13);
 #include "SeaMirror.hlsli"
 #endif
 
-float SunShadow(float3 worldPosition, uint2 pixel)
+#ifndef NO_SHADOWS
+// Which of the game's filter points to look at first: the outer ones and one in the middle. On open water they nearly always agree, all lit
+// or all dark, and then so do the others: only a shadow's edge needs them all.
+#if PoissonSamplesNum == 8
+static const uint FirstTaps = 4, TapOrder[8] = { 6, 7, 4, 3, 0, 1, 2, 5 };
+#elif PoissonSamplesNum == 12
+static const uint FirstTaps = 5, TapOrder[12] = { 7, 8, 9, 10, 0, 1, 2, 3, 4, 5, 6, 11 };
+#else
+static const uint FirstTaps = 5, TapOrder[16] = { 11, 12, 13, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14 };
+#endif
+
+float ShadowPoint(float3 at, int cascade, uint i, float2 size, uint2 turn)
 {
+    float2 offset = PoissonSamplesArray[i];
+#ifdef ENABLE_DISTORTION
+    float2 t = RandomRotation[turn.y * 4 + turn.x];
+    offset = float2(dot(offset, float2(t.x, -t.y)), dot(offset, t.yx));
+#endif
+    return CSM.SampleCmpLevelZero(ShadowmapSampler, float3(at.xy + offset * size, cascade), at.z);
+}
+
+// The game's filter (SampleShadowCascade): the same points in another order, and no more of them than it takes
+float ShadowFilter(float3 at, int cascade, uint2 turn)
+{
+    float2 size = max(csm_.CascadeScale[cascade].xy, 1) * csm_.ResolutionInv;
+    float sum = 0;
+    [unroll] for (uint i = 0; i < FirstTaps; i++)
+        sum += ShadowPoint(at, cascade, TapOrder[i], size, turn);
+    [branch] if (sum > 0 && sum < FirstTaps)
+    {
+        [unroll] for (uint k = FirstTaps; k < PoissonSamplesNum; k++)
+            sum += ShadowPoint(at, cascade, TapOrder[k], size, turn);
+        sum = pow(sum / PoissonSamplesNum, 4) * FirstTaps;
+    }
+    return sum / FirstTaps;
+}
+
+// The same with the first half of the points, as the game does where two of its maps meet
+float ShadowFilterHalf(float3 at, int cascade, uint2 turn)
+{
+    float2 size = max(csm_.CascadeScale[cascade].xy, 1) * csm_.ResolutionInv;
+    float sum = 0;
+    [unroll] for (uint i = 0; i < PoissonSamplesNum / 2; i++)
+        sum += ShadowPoint(at, cascade, i, size, turn);
+    return pow(sum / (PoissonSamplesNum / 2), 4);
+}
+#endif
+
+// map: the first of the shadow maps that reaches here, for SunShadowBeside
+float SunShadow(float3 worldPosition, uint2 pixel, out int map)
+{
+    map = 0;
 #ifdef NO_SHADOWS
     return 1;
 #else
@@ -120,6 +170,7 @@ float SunShadow(float3 worldPosition, uint2 pixel)
         cascadeIndex++;
         shadowmapPosition = WorldToShadowmap(worldPosition, csm_.CascadeMatrix[cascadeIndex]);
     }
+    map = cascadeIndex;
     if (cascadeIndex >= csm_.CascadeCount)
         return 1;
 #ifdef HIGHER_CASCADE_PREFERENCE
@@ -128,23 +179,46 @@ float SunShadow(float3 worldPosition, uint2 pixel)
     cascadeIndex = cascade;
 #endif
     // The game writes this into a unorm texture, which clamps it; the cascade blend can return up to 2.
-    float shadow = saturate(SampleShadow(distance, shadowmapPosition, worldPosition, cascadeIndex, pixel % 4));
+    float shadow;
+    uint2 turn = pixel % 4;
+#ifdef ENABLE_CASCADE_BLEND
+    float3 at = shadowmapPosition;
+    float edge = min(min(min(at.x, at.y), min(1 - at.x, 1 - at.y)), (1 - at.z) * 6250 * pow(0.2, cascadeIndex)) / CASCADE_BLEND_THRESHOLD;
+    [branch] if (edge < 1 && cascadeIndex < csm_.CascadeCount - 1)
+        shadow = 2 * lerp(ShadowFilterHalf(WorldToShadowmap(worldPosition, csm_.CascadeMatrix[cascadeIndex + 1]), cascadeIndex + 1, turn),
+            ShadowFilterHalf(at, cascadeIndex, turn), edge);
+    else
+#endif
+        shadow = ShadowFilter(shadowmapPosition, cascadeIndex, turn);
+    shadow = saturate(shadow);
     return 1 - (1 - shadow) * (1 - frame_.Light.shadowFadeout);
 #endif
 }
 
-// The same with a single look into the map: for light that reaches a place scattered through water, where no edge shows.
-float SunShadowTap(float3 worldPosition)
+float SunShadow(float3 worldPosition, uint2 pixel)
+{
+    int map;
+    return SunShadow(worldPosition, pixel, map);
+}
+
+// The same some metres from a place that SunShadow found, with a single look: for light that reaches a place scattered through water, and for
+// the light on the seabed, where no edge shows. In the same map, or the first larger one that reaches there.
+// How this is written matters: adding the step in the map's own space, which looks cheaper, made the whole shader 10 % slower on a GTX 1050 Ti
+// (python tools/fluid.py surface), also where none of it runs.
+float SunShadowBeside(float3 worldPosition, int map)
 {
 #ifdef NO_SHADOWS
     return 1;
 #else
-    float3 at;
-    int cascade = CalculateCascadeIndexFromSplitAndSkipInvalid(length(worldPosition), worldPosition, at);
-    if (cascade >= csm_.CascadeCount)
-        return 1;
-    float lit = CSM.SampleCmpLevelZero(ShadowmapSampler, float3(at.xy, cascade), at.z);
-    return 1 - (1 - lit) * (1 - frame_.Light.shadowFadeout);
+    worldPosition *= 1 - csm_.ZBias;
+    float3 at = WorldToShadowmap(worldPosition, csm_.CascadeMatrix[map]);
+    [loop] while (map < csm_.CascadeCount && any(at != saturate(at)))
+    {
+        map++;
+        at = WorldToShadowmap(worldPosition, csm_.CascadeMatrix[min(map, MAX_SHADOW_CASCADES - 1)]);
+    }
+    float lit = CSM.SampleCmpLevelZero(ShadowmapSampler, float3(at.xy, map), at.z);
+    return map >= csm_.CascadeCount ? 1 : 1 - (1 - lit) * (1 - frame_.Light.shadowFadeout);
 #endif
 }
 
@@ -177,14 +251,19 @@ float ChopSlopeAmp(uint i)
     return ChopSlope[i / 4][i % 4];
 }
 
-// Procedural caustics: two drifting ripple-noise layers; light focuses where both pass through zero.
+// Noise that repeats every CAUSTIC_CELLS cells (Render/CausticNoise.cs)
+#define CAUSTIC_CELLS 16
+Texture3D<float> CausticNoise : register(t14);
+
+// Caustics: two drifting layers of noise; light focuses where both pass through zero.
 float CausticPattern(float3 q)
 {
     float c = 1;
     [unroll]
     for (uint r = 0; r < RIPPLE_LAYERS; r++)
     {
-        float n = WaveNoiseGrad(asint(CausticCell[r].xyz), CausticFrac[r].xyz + q * CausticCell[r].w).w;
+        float3 at = (asint(CausticCell[r].xyz) & (CAUSTIC_CELLS - 1)) + CausticFrac[r].xyz + q * CausticCell[r].w;
+        float n = CausticNoise.SampleLevel(SEA_SAMPLER, at / CAUSTIC_CELLS + 0.5 / 128, 0);
         c *= saturate(1 - abs(n) * 3.5);
     }
     return c * c * 4;
@@ -315,28 +394,42 @@ float3 MirroredSky(float3 R, float gloss, float farFactor)
 static const float OutOfWater = 1 / (WATER_IOR * WATER_IOR);
 #endif
 
-float4 WaterSurfacePS(WaterVertexOut input)
+// The sea leaves out the code of what a part of the screen has none of (SeaParts in Render/ShaderSet.cs): the card runs a shader the slower
+// the more it could do, also what it skips. NO_SHIP: a ship's waves and foam. NO_LAMPS: WaterLights.hlsli. NO_DEBUG: the debug views.
+
+// The first step of the sea (SeaPlacePS.hlsl): how far ahead it is, 0: not here; the swell there
+#ifndef WATER_VOLUME
+Texture2D<float> SeaDepth : register(t4);
+Texture2D<float4> SeaSwell : register(t22);
+
+// At a crest, or where the sea ends, the next pixel shows another place: that says nothing about how this one changes.
+float3 ToNext(float3 change, bool same) { return same ? change : 0; }
+
+float4 WaterSurfacePS(float4 position)
 {
-    float3 P = input.ViewPos;
+    float depth = SeaDepth.Load(int3(position.xy, 0));      // linear view depth, as compute_depth()
+    float4 swell = SeaSwell.Load(int3(position.xy, 0));
+    if (depth <= 0)
+        discard;
+    float3 ray = view_to_world(compute_screen_ray(position.xy / frame_.Screen.resolution)), P = ray * depth;
     float dist = length(P);
     float3 V = -P / max(dist, 1e-4);
-#ifdef DRY_ROOMS
-    // M8 step 4: no sea inside a watertight room.
-    if (DryAt(P))
-        discard;
-#endif
-    float3 up = normalize(input.Normal);
+    float3 up = normalize(P - PlanetCenterRadius.xyz);
 
+#ifdef NO_DEBUG
+    static const uint debugView = DEBUG_NONE;
+#else
     uint debugView = (uint)DetailParams.z;
-    uint2 pixel = (uint2)input.Position.xy;
-    float2 pixelF = input.Position.xy;
+#endif
+    uint2 pixel = (uint2)position.xy;
+    float2 pixelF = position.xy;
     float3 localDebug = 0;
     // Seen from above or below, per pixel (M6): whether this pixel's near-plane point is under the water. With the
     // camera at the waterline the screen splits cleanly; a passing crest wets only part of it. The CPU says when
     // the whole frame is on one side, which skips the test.
     bool above = UnderwaterParams.x > 0.5;
     [branch] if (abs(UnderwaterParams.x) < 0.5)
-        above = DepthBelowSurfaceNearCamera(view_to_world(compute_screen_ray(input.Position.xy / frame_.Screen.resolution)) * CameraFrac.w) <= 0;
+        above = DepthBelowSurfaceNearCamera(ray * CameraFrac.w) <= 0;
 #ifdef DRY_ROOMS
     // Seen out of a dry room, the side is decided where the view leaves it, at the window: there the waterline shows.
     [branch] if (DryHead.y > 0)
@@ -347,9 +440,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
             above = DepthBelowSurfaceNearCamera(-V * leave) <= 0;
     }
 #endif
-    float depth = -world_to_view(P).z; // linear view depth, as compute_depth()
+#ifndef NO_DEBUG
     [branch] if (debugView == DEBUG_HULL_WATER)
         return float4(HullWaterView(P), 1);
+#endif
 
     // Thickness: water along the view ray, from the surface to the scene behind it.
     float thickness = 1e4;
@@ -362,13 +456,25 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float vertical0 = max(dot(P - bed0, up), 0);
 #endif
 
-    // Metres covered by one pixel, for filtering the detail waves.
-    float3 dPdx = ddx(P), dPdy = ddy(P);
-    float footprint = max(length(dPdx), length(dPdy));
-
     // Swell (physics surface): exact analytic gradient.
-    float4 swell = SwellNoise(input.NoiseCell, input.NoiseOffset);
     float3 grad = swell.xyz * (WaveParams.z * WaveParams.x);
+#ifdef NO_SHIP
+    float3 hullGrad = 0;
+#else
+    float4 hullWater = HullPatchAt(P);
+    float3 hullGrad = BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z;
+#endif
+
+    // Metres covered by one pixel, for filtering the detail waves: the next pixels' rays on the plane that lies on the sea here.
+    float3 plane = up - (grad - dot(grad, up) * up) - hullGrad;
+    float2 pixelSize = 2 / (float2(frame_.Environment.projection_matrix._11, frame_.Environment.projection_matrix._22) * frame_.Screen.resolution);
+    float3 rayX = view_to_world(float3(pixelSize.x, 0, 0)), rayY = view_to_world(float3(0, -pixelSize.y, 0));
+    float toPlane = dot(ray, plane), flat = 0.001 * length(ray);
+    toPlane = toPlane < 0 ? min(toPlane, -flat) : max(toPlane, flat);
+    float3 dPdx = (rayX - ray * (dot(rayX, plane) / toPlane)) * depth, dPdy = (rayY - ray * (dot(rayY, plane) / toPlane)) * depth;
+    float footprint = max(length(dPdx), length(dPdy));
+    float3 offX = ddx(P) - dPdx, offY = ddy(P) - dPdy;
+    bool sameX = dot(offX, offX) < 4 * dot(dPdx, dPdx), sameY = dot(offY, offY) < 4 * dot(dPdy, dPdy);
     float crest = swell.w * WaveParams.x;
 
     float strength = DetailParams.x;
@@ -407,20 +513,22 @@ float4 WaterSurfacePS(WaterVertexOut input)
         lostVariance += 0.5 * s * s * (1 - filt * filt);
     }
 
+#ifndef NO_SHIP
     // M8 step 5: the water a ship pushes. Its shape is known in half a cell; from afar it turns into roughness.
-    float4 hullWater = HullPatchAt(P);
     [branch] if (any(hullWater.yz != 0))
     {
         float filt = exp(-4 * footprint * footprint);
-        grad += (BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z) * filt;
+        grad += hullGrad * filt;
         lostVariance += 0.5 * dot(hullWater.yz, hullWater.yz) * (1 - filt * filt);
     }
+#endif
 
     // Slope for the refraction shift: swell, chop (the longest FFT tile) and a ship's waves only, never calmed. The ripples change it from pixel to
     // pixel and tore submerged objects into fragments; the calming switches off at the outline of anything just
     // under the surface and made the shift jump there (M5 fix). The shift still fades at the shore through depth.
     float3 refractGrad = grad - dot(grad, up) * up;
 
+#ifndef NO_SHIP
     // M8 step 6: the foam a ship leaves behind, and the churned water under it.
     float2 hullFoam = 0, foamAt = 0, foamRough = 0;     // foam, bubbles; metres in the world; slope
     [branch] if (above && FoamParams.x > 0)
@@ -453,6 +561,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
             }
         }
     }
+#endif
 
 #ifdef WATER_REFRACTION
     // Refraction (M5 rework): one uniform shift for the whole surface, from the smooth slope (swell + chop) and the
@@ -463,7 +572,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
     // on what is behind the water (calming, soft edge, absorption path, caustics) is taken from this sample, so
     // none of it outlines an object at its unshifted place.
     float2 res = frame_.Screen.resolution;
-    float2 uv0 = input.Position.xy / res;
+    float2 uv0 = position.xy / res;
     float2 shift = 0;
     bool reject = true;
     float sceneDepth = sceneDepth0;               // linear view depth of what this pixel shows through the water
@@ -541,7 +650,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
 
     // Gloss: base roughness + unresolved detail + how much the normal changes across the pixel.
     // Not the FFT waves': what a pixel cannot show of those is known (sea.Lost).
-    float3 dnx = ddx(fft ? refractGrad * calm : n), dny = ddy(fft ? refractGrad * calm : n);
+    float3 shape = fft ? refractGrad * calm : n, dnx = ToNext(ddx(shape), sameX), dny = ToNext(ddy(shape), sameY);
     float pixelVariance = 0.5 * (dot(dnx, dnx) + dot(dny, dny));
     float variance = ShadingParams.y + lostVariance + pixelVariance;
     float gloss = GlossFromVariance(variance);
@@ -553,7 +662,8 @@ float4 WaterSurfacePS(WaterVertexOut input)
         n = normalize(n + V * max(0.02 - dot(n, V), 0));
 
     float ambientFarFactor = GetAmbientFarFactor(depth);
-    float shadow = SunShadow(P, pixel);
+    int shadowMap;
+    float shadow = SunShadow(P, pixel, shadowMap);
 
     // Water body: a dark dielectric with the mod's sea colour as albedo.
     SurfaceInterface surface = (SurfaceInterface)0;
@@ -571,7 +681,6 @@ float4 WaterSurfacePS(WaterVertexOut input)
     surface.N = n;
     surface.V = V;
     surface.depth = depth;
-    surface.native_depth = input.Position.z;
 
     // M7: local light on foam, for both foams; filled with the highlights (one spot-shadow lookup per light for both).
     // Stays 0 seen from below, where there is no foam.
@@ -584,7 +693,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
     // Ships, cliffs and shores in the mirror (PLAN 5.8, M5), rgb already times a. Out here, as the change of the normal to the next pixel
     // needs all four pixels of a square. Looking steeply down almost nothing is mirrored: no need to look.
     float mirrors = SeaMirrors(dot(n, V), variance);
-    float3 facing = SeaFacing(n, V, variance), facingX = ddx_fine(facing), facingY = ddy_fine(facing);
+    float3 facing = SeaFacing(n, V, variance), facingX = ToNext(ddx_fine(facing), sameX), facingY = ToNext(ddy_fine(facing), sameY);
     float4 mirrored = 0;
     [branch] if (above && QualityParams.x > 0 && mirrors > 0.025)
     {
@@ -606,14 +715,14 @@ float4 WaterSurfacePS(WaterVertexOut input)
         {
             float3 into = normalize(behind - P - V * 1e-4);
             float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);
-            float lit = 0.5 * (SunShadow(P + into * min(0.29 * seen, 0.25 * pathBehind), pixel) + SunShadow(P + into * min(1.39 * seen, 0.75 * pathBehind), pixel));
+            float lit = 0.5 * (SunShadowBeside(P + into * min(0.29 * seen, 0.25 * pathBehind), shadowMap) + SunShadowBeside(P + into * min(1.39 * seen, 0.75 * pathBehind), shadowMap));
             // Light also comes sideways, out of the lit water around: right beside a hull the way down stays in its shade, and
             // the strip along the waterline was nearly black. Three points a mean way of the light from here.
             [branch] if (lit < 0.95 && dist < 300)
             {
                 float3 away = normalize(up * dot(toSun, up) - toSun + V * 1e-3), side = cross(away, up);
                 float r = min(seen, 8);
-                float around = (SunShadowTap(P + away * r) + SunShadowTap(P + (side * 0.866 - away * 0.5) * r) + SunShadowTap(P - (side * 0.866 + away * 0.5) * r)) / 3;
+                float around = (SunShadowBeside(P + away * r, shadowMap) + SunShadowBeside(P + (side * 0.866 - away * 0.5) * r, shadowMap) + SunShadowBeside(P - (side * 0.866 + away * 0.5) * r, shadowMap)) / 3;
                 lit = 1 - (1 - lit) * (1 - 0.6 * around);
             }
             waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((1 - shadow) * 0.8 * lit * sunUp / M_PI);
@@ -642,7 +751,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
             // Shadowed only by the seabed's own shadow lookup: its sun ray is what reaches the bed. The shadow
             // at the viewed surface point is on a different ray and drew a second, offset silhouette (M5 fix).
             [branch] if (caustic > 0.01)
-                caustic *= SunShadow(bed, pixel);
+                caustic *= SunShadowBeside(bed, shadowMap);
             refracted *= 1 + caustic * 1.5;
         }
 
@@ -844,6 +953,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         shaded = lerp(shaded, foamLit, foam);
     }
 
+#ifndef NO_SHIP
     [branch] if (any(hullFoam > 0.002) && debugView != DEBUG_LIGHTING)
     {
         float cover = HullFoamCover(foamAt, hullFoam.x, footprint) * saturate(DetailParams.y);
@@ -867,6 +977,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         shaded = lerp(shaded, white, cover);
         foam = max(foam, cover);
     }
+#endif
 
     if (debugView == DEBUG_LOCAL_LIGHTS)
         return float4(localDebug, 1);
@@ -885,6 +996,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
 
     return float4(lerp(sceneBehind, Fog(shaded, depth), edgeWeight), 1);
 }
+#endif
 
 #ifdef WATER_VOLUME
 #include <GBuffer/GBuffer.hlsli>
@@ -1100,8 +1212,8 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     return float4(Fog(c, depth) * cover, cover);
 }
 #else
-float4 __pixel_shader(WaterVertexOut input) : SV_Target0
+float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
 {
-    return WaterSurfacePS(input);
+    return WaterSurfacePS(position);
 }
 #endif

@@ -16,6 +16,7 @@ namespace FluidBox
     ///   dotnet run --project tools/fluidbox -c Release -- still [options]
     ///   dotnet run --project tools/fluidbox -c Release -- hump [options]
     ///   dotnet run --project tools/fluidbox -c Release -- sweep
+    /// The plugin's own sea, timed: python3 tools/fluid.py surface (README.md)
     /// Options: --solver sor|jacobi  --iters N  --omega W  --dx M  --seconds S  --densityfix K  --p2g tile|atomic
     ///          --sortevery N  --shuffle 1
     /// </summary>
@@ -49,6 +50,7 @@ namespace FluidBox
                         case "field": return FieldCheck.Run(gpu);
                         case "sea": SeaScene.Run(gpu, opt, outDir); break;
                         case "mirror": MirrorScene.Run(gpu, opt, outDir); break;
+                        case "surface": SurfaceScene.Run(gpu, opt, outDir, Path.Combine(projectDir, "..", "..", "ClientPlugin", "Shaders"), opt["game"]); break;
                         case "ptest": PressureTest(gpu, opt); break;
                         default: Console.WriteLine("unknown command " + cmd); return 1;
                     }

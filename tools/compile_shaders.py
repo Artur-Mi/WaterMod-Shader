@@ -101,6 +101,10 @@ HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "
                 "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM", "K_SPRAYLIST SOURCE=0", "K_SPRAYLIST SOURCE=1"]
 
 
+# SeaParts (Render/SeaParts.cs), in the order of ShaderSet.MacrosOf: plain, a ship's water, lamps, both, all with the debug views
+SEA_PARTS = [["NO_DEBUG", "NO_SHIP", "NO_LAMPS"], ["NO_DEBUG", "NO_LAMPS"], ["NO_DEBUG", "NO_SHIP"], ["NO_DEBUG"], []]
+
+
 def entry_of(profile):
     return {"vs": "__vertex_shader", "ps": "__pixel_shader", "cs": "__compute_shader"}[profile[:2]]
 
@@ -110,6 +114,8 @@ def permutations():
     yield "UnderwaterVS.hlsl", "vs_5_0", []
     yield "HullSprayVS.hlsl", "vs_5_0", []
     yield "HullSprayPS.hlsl", "ps_5_0", []
+    yield "SeaPlacePS.hlsl", "ps_5_0", []                                                # ShaderSet.Place
+    yield "SeaPlacePS.hlsl", "ps_5_0", [("DRY_ROOMS", None)]
     for shadow in SHADOW_VARIANTS:
         yield "WaterPS.hlsl", "ps_5_0", list(shadow) + [("WATER_SPRAY", None)]           # ShaderSet.SpraySet
     for shader_set in range(3):  # 0 opaque, 1 WATER_REFRACTION, 2 WATER_VOLUME (ShaderSet.VolumeSet)
@@ -119,8 +125,10 @@ def permutations():
                 macros.append(("WATER_REFRACTION", None))
             if shader_set == 2:
                 macros.append(("WATER_VOLUME", None))
-            yield "WaterPS.hlsl", "ps_5_0", macros
-            yield "WaterPS.hlsl", "ps_5_0", macros + [("DRY_ROOMS", None)]     # the second half of ShaderSet.pixelShaders (M8 step 4)
+            for parts in SEA_PARTS if shader_set < 2 else [[]]:
+                named = macros + [(p, None) for p in parts]
+                yield "WaterPS.hlsl", "ps_5_0", named
+                yield "WaterPS.hlsl", "ps_5_0", named + [("DRY_ROOMS", None)]  # the second half of ShaderSet.pixelShaders (M8 step 4)
     for kernel in ("K_ROWS", "K_COLUMNS"):          # SeaWaves.Macros
         yield "SeaWavesCS.hlsl", "cs_5_0", [(kernel, "1")]
     yield "SeaAirCS.hlsl", "cs_5_0", []

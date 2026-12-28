@@ -275,6 +275,18 @@ public static class WaterLights
         Array.Resize(ref candidateMask, size);
     }
 
+    /// <summary>All the pixels that a light of this frame can reach.</summary>
+    public static Vector4 OnScreen()
+    {
+        Vector4 all = SeaParts.None;
+        for (int i = 0; i < Count; i++)
+        {
+            Vector4 r = gpu[i].Rect;
+            all = new Vector4(Math.Min(all.X, r.X), Math.Min(all.Y, r.Y), Math.Max(all.Z, r.Z), Math.Max(all.W, r.W));
+        }
+        return all;
+    }
+
     /// <summary>Pixels the sphere (camera-relative centre p, radius r) can cover; false when it is off screen.</summary>
     private static bool ComputeRect(Vector3 p, float r, ref Matrix m, Vector2 res, out Vector4 rect)
     {

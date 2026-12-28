@@ -650,6 +650,15 @@ public static class HullFluid
         viewBound = true;
     }
 
+    /// <summary>Where on the screen a ship's waves and foam are in this frame (pixels), after <see cref="BindView"/>.</summary>
+    public static Vector4 OnScreen(Vector3D camera, ref Matrix viewProj, Vector2 screen)
+    {
+        Vector4 rect = SeaParts.None;
+        if (viewBound)
+            box.Cover(ref rect, patchShown, foamShown, camera, ref viewProj, screen);
+        return rect;
+    }
+
     public static void UnbindView(MyRenderContext rc)
     {
         if (!viewBound)

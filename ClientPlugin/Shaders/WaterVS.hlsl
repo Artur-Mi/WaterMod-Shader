@@ -49,8 +49,8 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
 
     // Noise point relative to the anchor's lattice cell: small floats near the camera.
     float3 noiseOffset = cellOffset + (dir - anchorDir) * WaveParams.y;
-    float swell = SwellNoise(cell, noiseOffset).w * WaveParams.x;
-    float height = swell + dot(dir, TideDirHeight.xyz) * TideDirHeight.w;
+    float4 swell = SwellNoise(cell, noiseOffset);
+    float height = swell.w * WaveParams.x + dot(dir, TideDirHeight.xyz) * TideDirHeight.w;
 
     // Offsets from the anchor (the camera's direction) keep the numbers small near the camera; one anchor for all
     // patches gives a shared vertex the same bits in each (M7 fix).
@@ -61,9 +61,7 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
 
     WaterVertexOut o;
     o.Position = mul(float4(pos, 1), ViewProj);
-    o.Normal = dir;
     o.ViewPos = pos;
-    o.NoiseOffset = noiseOffset;
-    o.NoiseCell = cell;
+    o.Swell = swell;
     return o;
 }

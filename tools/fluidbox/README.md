@@ -94,6 +94,13 @@ views, with how much of it is there, its grain, and its GPU time with something 
 plugin has them, or `--looks`, `--taps`, `--block` (2 or 4 pixels to a texel) and `--reach` (m); `--view N`, `--tag NAME`; into
 `out/mirror-NAME.png`.
 
+`surface`: the plugin's own sea (`WaterVS`, `SeaPlacePS`, `WaterPS` with the game's headers) over a made-up shore, hill, island and boat, with shadow maps, FFT
+waves, sky and a ship's water, at 1440 × 900 in seven views. For making the sea's shaders cheaper: it times versions of them in turns and
+says how far their pictures are apart. `--of "label|folder|MACRO+MACRO,label|..."`: the versions, the first is what the others are compared with; no folder: `ClientPlugin/Shaders`; a
+folder of an older copy without `SeaPlacePS.hlsl` is drawn in one step. `--view N`, `--shadows 0..3` (2, as the preset High), `--frames N`, `--pictures 0`,
+`--tag NAME`; into `out/surface-NAME-VIEW.png`. The mirror and lamps are not in it. A new version compiles for some 20 s. **Time it with the game closed**, and measure each change: the
+compiler is touchy, and code that never runs can cost 10 %. Plain sea: `NO_DEBUG+NO_SHIP+NO_LAMPS`.
+
 M8 step 2, the game's way of drawing: `--draw game` draws from a height patch, a 0.25 m foam map and spray quads
 (`GameLook.cs`), `--draw both` the same moments both ways, the reference first. `--spraydiv` draws the spray at a part of the
 picture's size: pictures are drawn at twice their size, so 2 gives the cost of half-size spray at 1080p and 4 its look.

@@ -66,6 +66,9 @@ depend on the resolution. Measure with `HullWaterProbe` or `tests/run.py game hu
 These times move with the GPU's clock: in that run the sea's own pass got faster (6.7 to 4.9 ms) when the simulation gave
 the GPU more to do. Compare numbers only at the same load, or record the clock.
 
+**The table by preset is from before 2026-12-28.** Since then the sea's pass has got dearer (FFT waves, light, mirror) and then, on 2026-12-28, much cheaper:
+offline 45.7 to 15.7 ms over seven views at High without mirror, not yet measured in the game ([sea-surface.md](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)).
+
 ## Where the time goes, and what could cut it
 
 From M5: two full-screen copies every frame (LBuffer and depth, ~0.3–0.4 ms on the 1050 Ti); the full-resolution
@@ -74,8 +77,7 @@ refraction-set pixel shader on every water pixel; SSR and caustics ~0.4 ms each.
 - copy only the sea's screen rectangle when SSR is off;
 - ~~SSR at half resolution in its own pass~~: built 2026-12-28 as a small copy to look into, not a pass of its own; in the game
   1.0 to 1.6 ms at the High preset, 2.4 to 4 before ([sea-surface.md](milestones/sea-surface.md#the-mirror-in-a-small-copy-2026-12-28));
-- a depth-only water pre-pass so the shading pass can read the main depth instead of a copy;
-- a cheaper caustic pattern.
+- ~~a depth-only water pre-pass~~, ~~a cheaper caustic pattern~~: built 2026-12-28.
 
 From M7: the glow in the water is the expensive part (~0.9–1.6 ms above, ~2.6 ms under water). Fewer pieces and
 shadow taps per ray would cut it at the price of coarser shadow shafts. The half-resolution glow was tried and rejected

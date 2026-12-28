@@ -67,11 +67,14 @@ def build_fluidbox():
 
 if __name__ == "__main__":
     # python tools/env.py follow --speed 10 ...: builds the prototype when its sources are newer, and runs it
-    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/DryShape.cs", "Bridge/DryVolume.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/ShaderText.cs", "Render/SeaSpectrum.cs", "Render/SpraySprite.cs", "Render/WaveNoiseMirror.cs")]      # compiled in
+    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/DryShape.cs", "Bridge/DryVolume.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/ShaderText.cs", "Render/SeaSpectrum.cs", "Render/SpraySprite.cs", "Render/WaveNoiseMirror.cs", "Render/OceanQuadtree.cs", "Render/CausticNoise.cs", "Render/SeaParts.cs")]      # compiled in
     newest = max(p.stat().st_mtime for p in [*(ROOT / "tools/fluidbox").glob("*.cs"), *plugin])
     if not FLUIDBOX.exists() or FLUIDBOX.stat().st_mtime < newest:
         build_fluidbox()
-    command, environment = windows_command(FLUIDBOX, *(sys.argv[1:] or ["info"]))
+    arguments = sys.argv[1:] or ["info"]
+    if arguments[0] == "surface":       # the plugin's own shader with the game's headers
+        arguments += ["--game", os.path.normpath(os.path.join(bin64(), "..", "Content", "Shaders"))]
+    command, environment = windows_command(FLUIDBOX, *arguments)
     run = subprocess.Popen(command, env=environment, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     for line in run.stdout:
         if "ntsync" not in line and "OpenXR" not in line:

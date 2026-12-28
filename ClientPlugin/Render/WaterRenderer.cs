@@ -17,7 +17,8 @@ namespace ClientPlugin.Render;
 /// Render-thread side of the water pass (PLAN 5.5, M1). Called from the prefix on
 /// MyAtmosphereRenderer.RenderGBuffer, on the context the transparent stage is recorded on.
 /// Draws the handled planets' sea into LBuffer with depth test and write, before the
-/// atmosphere reads depth. Never throws: the first error switches it off for the session.
+/// atmosphere reads depth: first where it is, then its light, once for each pixel (<see cref="DrawSea"/>).
+/// Never throws: the first error switches it off for the session.
 /// </summary>
 public static class WaterRenderer
 {
@@ -96,8 +97,15 @@ public static class WaterRenderer
     private const int SceneColorSlot = 20;
     private const int SceneDepthSlot = 21;
     private const int MainDepthSlot = 22;
+    private const int SeaDepthSlot = 4;         // the sea's first step, for its second: only while that draws
+    private const int SeaSwellSlot = 22;
     private static IBorrowedRtvTexture sceneColorCopy;
     private static IBorrowedDepthStencilTexture sceneDepthCopy;
+    private static IBorrowedRtvTexture seaDepth, seaSwell;
+    private static readonly SharpDX.Direct3D11.RenderTargetView[] placeTargets = new SharpDX.Direct3D11.RenderTargetView[2];
+    private static IDepthStencilState shadeDepth;
+    private static readonly SeaParts parts = new SeaParts();
+    private static int surfaceVariant;
     private static bool loggedCopySize;
 
     private static readonly OceanQuadtree quadtree = new OceanQuadtree();
@@ -283,8 +291,8 @@ public static class WaterRenderer
         {
             // Asked for separately, so that both start to compile
             bool surfaceReady = ShaderSet.Ready(ShaderSet.Variant(settings.Refraction || dryPlanet >= 0, settings.Preset), true);
-            bool volumeReady = ShaderSet.Ready(volumeSet, true);
-            dryFrame = surfaceReady && volumeReady;
+            bool volumeReady = ShaderSet.Ready(volumeSet, true), placeReady = ShaderSet.Ready(ShaderSet.Place, true);
+            dryFrame = surfaceReady && volumeReady && placeReady;
         }
         if (dryFrame)
             volumePlanet = dryPlanet;
@@ -329,7 +337,7 @@ public static class WaterRenderer
                 }
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
-                DrawInstances(rc);
+                DrawSea(rc, cameraPos, ref viewProj);
             }
             if (!begun)
                 HullFluid.Skip();
@@ -435,7 +443,6 @@ public static class WaterRenderer
     /// <summary>The permutation this frame draws with: a dry one is only taken when it is there, a plain one may have a stand-in.</summary>
     private static int Drawable(int variant) => dryFrame ? variant : ShaderSet.Resolve(variant);
 
-    private static MyPixelShaders.Id PixelShader(int variant) => ShaderSet.Pixel(variant, dryFrame);
     private static IBlendState volumeBlend;
 
     /// <summary>
@@ -529,7 +536,7 @@ public static class WaterRenderer
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
-        rc.PixelShader.Set(PixelShader(volumeVariant));
+        rc.PixelShader.Set(ShaderSet.Pixel(volumeVariant, dryFrame));
         if (dryFrame)
             DryWater.Bind(rc);
         HullFluid.BindView(rc, volumeCamera);
@@ -656,15 +663,12 @@ public static class WaterRenderer
             SeaMirrorMap.Update(rc, frameSettings.Reflections, sceneColorCopy, sceneDepthCopy, up, st.HeightAboveTide, (float)st.Amplitude, (float)sea.Radius);
         }
 
-        rc.SetScreenViewport();
-        rc.SetRtv(MyGBuffer.Main.DepthStencil.Dsv, MyGBuffer.Main.LBuffer);
-        rc.SetDepthStencilState(MyDepthStencilStateManager.DepthTestWrite);
+        surfaceVariant = variant;
+        ShaderSet.Prepare(variant, dryFrame);
         rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
         rc.SetBlendState(null);
         rc.SetInputLayout(null);
         rc.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        rc.VertexShader.Set(ShaderSet.VertexShader);
-        rc.PixelShader.Set(PixelShader(variant));
         if (dryFrame)
             DryWater.Bind(rc);
 
@@ -678,6 +682,64 @@ public static class WaterRenderer
         WaterLights.Bind(rc, false);
     }
 
+    /// <summary>
+    /// The sea of one planet, in two steps (docs/decisions.md). First the mesh: where the sea is on the screen, into the main depth and two maps. Then a
+    /// triangle over the screen lights each of those pixels once, piece by piece with the shader that has what the piece needs. After
+    /// <see cref="Begin"/> and <see cref="WriteGlobals"/>.
+    /// </summary>
+    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, ref Matrix viewProj)
+    {
+        var gbuffer = MyGBuffer.Main;
+        var size = gbuffer.LBuffer.Size;
+        if (seaDepth == null)
+        {
+            seaDepth = MyManagers.RwTexturesPool.BorrowRtv("WaterSeaDepth", size.X, size.Y, SharpDX.DXGI.Format.R32_Float);
+            seaSwell = MyManagers.RwTexturesPool.BorrowRtv("WaterSeaSwell", size.X, size.Y, SharpDX.DXGI.Format.R16G16B16A16_Float);
+        }
+        if (shadeDepth == null)
+        {
+            // Passes where something was drawn: the triangle lies at depth 0, where the sky is
+            var desc = default(SharpDX.Direct3D11.DepthStencilStateDescription);
+            desc.IsDepthEnabled = true;
+            desc.DepthWriteMask = SharpDX.Direct3D11.DepthWriteMask.Zero;
+            desc.DepthComparison = MyRender11.UseComplementaryDepthBuffer ? SharpDX.Direct3D11.Comparison.Less : SharpDX.Direct3D11.Comparison.Always;
+            shadeDepth = MyManagers.DepthStencilStates.CreateResource("WaterSeaShade", ref desc);
+        }
+
+        rc.ClearRtv(seaDepth, default(SharpDX.Mathematics.Interop.RawColor4));
+        placeTargets[0] = seaDepth.Rtv;
+        placeTargets[1] = seaSwell.Rtv;
+        rc.SetScreenViewport();
+        rc.SetRtvs(gbuffer.DepthStencil.Dsv, placeTargets);
+        rc.SetDepthStencilState(MyDepthStencilStateManager.DepthTestWrite);
+        rc.VertexShader.Set(ShaderSet.VertexShader);
+        rc.PixelShader.Set(ShaderSet.Pixel(ShaderSet.Place, dryFrame));
+        DrawInstances(rc);
+
+        if (Config.Current.DebugView != WaterDebugView.None)
+            parts.Whole(size.X, size.Y, SeaParts.Debug);
+        else
+        {
+            var screen = new Vector2(size.X, size.Y);
+            parts.Cut(size.X, size.Y, HullFluid.OnScreen(cameraPos, ref viewProj, screen), WaterLights.OnScreen());
+        }
+        rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
+        rc.SetDepthStencilState(shadeDepth);
+        rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
+        rc.PixelShader.SetSrv(SeaDepthSlot, seaDepth);
+        rc.PixelShader.SetSrv(SeaSwellSlot, seaSwell);
+        for (int i = 0; i < parts.Count; i++)
+        {
+            ref var piece = ref parts.Pieces[i];
+            rc.SetViewport(piece.X, piece.Y, piece.Width, piece.Height);
+            rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, piece.Parts));
+            rc.Draw(3, 0);
+        }
+        rc.PixelShader.SetSrv(SeaDepthSlot, null);
+        rc.PixelShader.SetSrv(SeaSwellSlot, null);
+        rc.SetScreenViewport();
+    }
+
     /// <summary>The game's directional-light inputs, as MyLightsRendering.RenderDirectionalEnvironmentLight binds them.</summary>
     internal static ISrvBindable Skybox() => MyManagers.Textures.GetTempTexture(MyRender11.Environment.Data.Skybox,
         new MyTextureStreamingManager.QueryArgs { SkipQualityReduction = true, TextureType = MyFileTextureEnum.CUBEMAP }, 10000);
@@ -688,6 +750,7 @@ public static class WaterRenderer
         rc.PixelShader.SetSamplers(0, MySamplerStateManager.StandardSamplers);
         rc.PixelShader.SetSrv(10, Skybox());
         SeaAir.Bind(rc);
+        CausticMap.Bind(rc, frameSettings.Caustics);
         rc.PixelShader.SetSrv(11, MyManagers.EnvironmentProbe.CloseCubemapFinal);
         rc.PixelShader.SetSrv(17, MyManagers.EnvironmentProbe.FarCubemapFinal);
         rc.PixelShader.SetSrv(15, MyCommon.GetAmbientBrdfLut());
@@ -706,6 +769,11 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(InstancesSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
         UnbindCommon(rc);
+        seaDepth?.Release();
+        seaDepth = null;
+        seaSwell?.Release();
+        seaSwell = null;
+        placeTargets[0] = placeTargets[1] = null;
         // With an underwater volume pass to come, the copies stay borrowed until it ran.
         if (!volumePending)
             ReleaseCopies();
@@ -731,7 +799,10 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(16, null);
         rc.PixelShader.SetSrv(17, null);
         SeaAir.Unbind(rc);
+        CausticMap.Unbind(rc);
         SeaMirrorMap.Unbind(rc);
+        rc.PixelShader.SetSrv(SeaDepthSlot, null);      // DrawSea took them off already, unless it failed
+        rc.PixelShader.SetSrv(SeaSwellSlot, null);
         rc.PixelShader.SetSrv(SceneColorSlot, null);
         rc.PixelShader.SetSrv(SceneDepthSlot, null);
         // M7: the local lights' b10 (bound past the stage caches) and t23-t31. s15 stays: the transparent stage binds it too.
@@ -820,7 +891,7 @@ public static class WaterRenderer
         // w: grey loss of the light from above per metre (particles, plankton), so that light is at 1% at DarkDepth.
         g.UnderwaterColor = new Vector4(inside, 4.6f / MathHelper.Clamp(config.DarkDepth, 10f, 5000f));
         // x refraction shift (metres of displacement per unit of surface slope), y shore soft width (m), z shore foam width (m of vertical water depth), w caustics on
-        g.WaterParams = new Vector4(0.5f, 0.6f, 0.45f, frameSettings.Caustics ? 1f : 0f);
+        g.WaterParams = new Vector4(0.5f, 0.6f, 0.45f, CausticMap.Bound ? 1f : 0f);
     }
 
     /// <summary>

@@ -97,15 +97,30 @@ namespace FluidBox
             string cached;
             using (var sha = System.Security.Cryptography.SHA256.Create())
                 cached = Path.Combine(shaderDir, "..", "obj", "cso", BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key))).Replace("-", "") + ".cso");
+            return Kept(cached, source, entry, profile, ShaderFlags.OptimizationLevel3, macros, path, file + " " + kernel);
+        }
+
+        /// <summary>The bytecode of a whole source text, compiled as asked.</summary>
+        public byte[] Bytecode(string source, string entry, string profile, ShaderFlags flags, params (string, string)[] defines)
+        {
+            var macros = new List<ShaderMacro>();
+            foreach (var (n, v) in defines) macros.Add(new ShaderMacro(n, v));
+            string cached, key = source + "|" + string.Join(";", macros.ConvertAll(m => m.Name + "=" + m.Definition)) + "|" + profile + flags;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                cached = Path.Combine(shaderDir, "..", "obj", "cso", BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key))).Replace("-", "") + ".cso");
+            return Kept(cached, source, entry, profile, flags, macros, profile, profile + " " + string.Join(" ", macros.ConvertAll(m => m.Name)));
+        }
+
+        static byte[] Kept(string cached, string source, string entry, string profile, ShaderFlags flags, List<ShaderMacro> macros, string path, string name)
+        {
             byte[] code;
             if (File.Exists(cached)) code = File.ReadAllBytes(cached);
             else
             {
-                using (var result = ShaderBytecode.Compile(source, entry, profile, ShaderFlags.OptimizationLevel3,
-                           EffectFlags.None, macros.ToArray(), null, path))
+                using (var result = ShaderBytecode.Compile(source, entry, profile, flags, EffectFlags.None, macros.ToArray(), null, path))
                 {
                     if (result.HasErrors || result.Bytecode == null)
-                        throw new Exception($"{file} {kernel}: {result.Message}");
+                        throw new Exception($"{name}: {result.Message}");
                     code = result.Bytecode.Data;
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(cached));

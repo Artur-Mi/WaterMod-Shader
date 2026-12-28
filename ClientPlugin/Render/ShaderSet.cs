@@ -20,26 +20,28 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "WaterPS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
-    /// <summary>Full-screen triangle for the underwater volume pass (M6).</summary>
+    /// <summary>Full-screen triangle, for the sea's second step and the underwater volume pass (M6).</summary>
     public static MyVertexShaders.Id VolumeVertexShader = MyVertexShaders.Id.NULL;
     /// <summary>
     /// Pixel shader per permutation: shadow variant + <see cref="ShadowVariants"/> × set, where set 0 is the opaque sea,
     /// 1 the refraction (scene copy) set and 2 the underwater volume pass (M6). The second half are the same with DRY_ROOMS
-    /// (M8 step 4). Of their own (D16): a shader that can drop a pixel costs the GPU its early depth test, and most frames
-    /// have no dry room.
+    /// (M8 step 4). Of their own (D16): most frames have no dry room. All that over again for each of <see cref="SeaParts"/>, which
+    /// only the first two sets have.
     /// </summary>
-    private static readonly MyPixelShaders.Id[] pixelShaders = new MyPixelShaders.Id[2 * Plain];
-    private static readonly int[] state = new int[2 * Plain];      // 0 not asked for, 1 on its way, 2 ready, 3 failed
-    private const int Plain = ShadowVariants * 4;
+    private static readonly MyPixelShaders.Id[] pixelShaders = new MyPixelShaders.Id[2 * Plain * SeaParts.Kinds];
+    private static readonly int[] state = new int[2 * Plain * SeaParts.Kinds];      // 0 not asked for, 1 on its way, 2 ready, 3 failed
+    private const int Plain = ShadowVariants * 5;
     // The slowest shader takes one core 13 s; a start needs three of them.
     private static readonly SemaphoreSlim cores = new SemaphoreSlim(3);
     public const int ShadowVariants = 4;
     public const int VolumeSet = 2;
     /// <summary>M8 step 7: lights a ship's spray. Only asked for when there is some, and never with DRY_ROOMS.</summary>
     public const int SpraySet = 3;
+    /// <summary>The sea's first step (SeaPlacePS.hlsl), as a permutation: it needs no shadows.</summary>
+    public const int Place = 4 * ShadowVariants;
 
     /// <summary>
     /// Low and Medium cap the shadow filter at the game's LOW gather (8 PCF taps), High at NORMAL (12 taps): the moving sea hides the
@@ -88,8 +90,10 @@ public static class ShaderSet
         }
     }
 
-    private static ShaderMacro[] MacrosOf(int variant, bool dry)
+    private static ShaderMacro[] MacrosOf(int variant, bool dry, int parts)
     {
+        if (variant == Place)
+            return dry ? new[] { new ShaderMacro("DRY_ROOMS", null) } : null;
         var macros = new List<ShaderMacro>(PixelMacros[variant % ShadowVariants]);
         int set = variant / ShadowVariants;
         if (set == SpraySet)
@@ -98,47 +102,87 @@ public static class ShaderSet
             macros.Add(new ShaderMacro("WATER_REFRACTION", null));
         if (set == VolumeSet)
             macros.Add(new ShaderMacro("WATER_VOLUME", null));
+        if (set < VolumeSet && parts != SeaParts.Debug)
+        {
+            macros.Add(new ShaderMacro("NO_DEBUG", null));
+            if ((parts & SeaParts.Ship) == 0)
+                macros.Add(new ShaderMacro("NO_SHIP", null));
+            if ((parts & SeaParts.Lamps) == 0)
+                macros.Add(new ShaderMacro("NO_LAMPS", null));
+        }
         if (dry)
             macros.Add(new ShaderMacro("DRY_ROOMS", null));
         return macros.ToArray();
     }
 
     /// <summary>The shader of a permutation that <see cref="Usable"/>, <see cref="Resolve"/> or <see cref="Ready"/> said is there.</summary>
-    public static MyPixelShaders.Id Pixel(int variant, bool dry) => pixelShaders[variant + (dry ? Plain : 0)];
+    public static MyPixelShaders.Id Pixel(int variant, bool dry) => pixelShaders[Index(variant, dry, 0)];
+
+    private static int Index(int variant, bool dry, int parts) => variant + (dry ? Plain : 0) + 2 * Plain * parts;
+
+    /// <summary>
+    /// The shader for a piece of the sea, for a variant whose plain one is there. While the one with these parts is on its way: one that has
+    /// more, else one that has less.
+    /// </summary>
+    public static MyPixelShaders.Id Sea(int variant, bool dry, int parts)
+    {
+        if (parts != 0 && !Ready(variant, dry, parts))
+        {
+            if (Volatile.Read(ref state[Index(variant, dry, SeaParts.Both)]) == 2)
+                parts = SeaParts.Both;
+            else
+                parts = Volatile.Read(ref state[Index(variant, dry, SeaParts.Debug)]) == 2 ? SeaParts.Debug : 0;
+        }
+        return pixelShaders[Index(variant, dry, parts)];
+    }
+
+    /// <summary>Has the shaders of all parts made, so that the first lamp or ship finds them there. Every frame.</summary>
+    public static void Prepare(int variant, bool dry)
+    {
+        for (int parts = 1; parts <= SeaParts.Both; parts++)
+            Ready(variant, dry, parts);
+    }
 
     /// <summary>
     /// Render thread, no waiting: true once the shader of this very permutation is there. The first call starts it on a thread
     /// of its own.
     /// </summary>
-    public static bool Ready(int variant, bool dry)
+    public static bool Ready(int variant, bool dry, int parts = 0)
     {
         if (Volatile.Read(ref common) != 2)
             return false;
-        int i = variant + (dry ? Plain : 0);
+        int i = Index(variant, dry, parts);
         int now = Volatile.Read(ref state[i]);
         if (now != 0)
             return now == 2;
         state[i] = 1;
+        Compile(i, variant, dry, parts);
+        return false;
+    }
+
+    // Of its own: Ready runs every frame, and what a lambda captures is allocated where its method begins
+    private static void Compile(int i, int variant, bool dry, int parts)
+    {
         Start("shader " + i, () =>
         {
             var watch = Stopwatch.StartNew();
             try
             {
-                var macros = MacrosOf(variant, dry);
-                ShippedShaders.Offer(sourceDir, pixelFlat, MyShaderProfile.ps_5_0, macros);
-                pixelShaders[i] = MyPixelShaders.Create(pixelFlat, macros);
+                var macros = MacrosOf(variant, dry, parts);
+                string flat = variant == Place ? placeFlat : pixelFlat;
+                ShippedShaders.Offer(sourceDir, flat, MyShaderProfile.ps_5_0, macros);
+                pixelShaders[i] = MyPixelShaders.Create(flat, macros);
                 if (pixelShaders[i] == MyPixelShaders.Id.NULL)
                     throw new InvalidOperationException("no shader came back");
-                Log.Info($"Shader {i} ({string.Join(" ", Array.ConvertAll(macros, m => m.Name + (string.IsNullOrEmpty(m.Definition) ? "" : "=" + m.Definition)))}) ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
+                Log.Info($"Shader {i} ({(variant == Place ? "place " : "")}{string.Join(" ", Array.ConvertAll(macros ?? new ShaderMacro[0], m => m.Name + (string.IsNullOrEmpty(m.Definition) ? "" : "=" + m.Definition)))}) ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
                 Volatile.Write(ref state[i], 2);
             }
             catch (Exception e)
             {
                 Volatile.Write(ref state[i], 3);
-                Log.Error(e, $"Shader {i} did not compile" + (dry ? "; the sea shows inside watertight rooms" : ""));
+                Log.Error(e, $"Shader {i} did not compile" + (parts != 0 ? "; another stands in for it where a ship or a lamp is" : dry ? "; the sea shows inside watertight rooms" : ""));
             }
         });
-        return false;
     }
 
     /// <summary>
@@ -159,7 +203,7 @@ public static class ShaderSet
     }
 
     private static int common;                  // the sources and the vertex shaders: 0 not asked for, 1 on their way, 2 ready, 3 failed
-    private static string sourceDir, pixelFlat;
+    private static string sourceDir, pixelFlat, placeFlat;
 
     /// <summary>The sources or a shader without which there is no sea did not compile.</summary>
     public static bool Failed { get; private set; }
@@ -183,10 +227,10 @@ public static class ShaderSet
         }
         int refracting = Variant(true, settings.Preset), surface = Variant(settings.Refraction, settings.Preset);
         int volume = refracting % ShadowVariants + VolumeSet * ShadowVariants;
-        // All three asked for at once, so that they compile side by side
-        bool usable = (Resolve(surface) >= 0) & (Resolve(refracting) >= 0) & (Resolve(volume) >= 0);
+        // All asked for at once, so that they compile side by side
+        bool usable = (Resolve(surface) >= 0) & (Resolve(refracting) >= 0) & (Resolve(volume) >= 0) & Ready(Place, false);
         if (!usable)
-            Failed = Broken(surface) || Broken(refracting) || Broken(volume);
+            Failed = Broken(surface) || Broken(refracting) || Broken(volume) || Volatile.Read(ref state[Place]) == 3;
         return usable;
     }
 
@@ -198,6 +242,7 @@ public static class ShaderSet
         {
             sourceDir = SourceDirectory();
             pixelFlat = FlatFile("WaterPS.hlsl");
+            placeFlat = FlatFile("SeaPlacePS.hlsl");
             string surface = FlatFile("WaterVS.hlsl"), volume = FlatFile("UnderwaterVS.hlsl");
             ShippedShaders.Offer(sourceDir, surface, MyShaderProfile.vs_5_0, null);
             VertexShader = MyVertexShaders.Create(surface);

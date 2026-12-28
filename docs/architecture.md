@@ -27,7 +27,7 @@ Render thread: MyRender11.DrawGameScene
  │   │    └─ sun + cascaded shadows, sky light (IBL), emissive, fog
  │   └─ MyTransparentRendering.Render
  │        ├─ ★ prefix on MyAtmosphereRenderer.RenderGBuffer: WaterRenderer.Draw
- │        │     quadtree, light list (b10), hull water and FFT waves (compute), scene copies (t20, t21), surface pass into LBuffer + depth,
+ │        │     quadtree, light list (b10), hull water and FFT waves (compute), scene copies (t20, t21), the sea: first where it is (depth), then its light (LBuffer),
  │        │     GlareDimming.Set; returns false when every pixel is under water (atmosphere and clouds skipped)
  │        ├─ Atmosphere: reads depth, so it hazes the sea like terrain; then that planet's clouds
  │        ├─ ★ postfix on the same method: WaterRenderer.DrawVolume (M6: underwater volume pass), DrawSpray (M8 step 7)
@@ -114,6 +114,8 @@ ClientPlugin/
     MipMap.cs                a map a compute shader writes, with mip levels: for these three
     SeaSpectrum.cs           which waves those are, and where their tiles lie on the planet; the prototype uses the same
     DryWater.cs              M8 step 4: the dry rooms of this frame for the shaders (b11, t7) and for the light glare
+    SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water, lamps, neither. Arithmetic only
+    CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
                              Arithmetic only: the prototype checks it
     GpuTimer.cs              D3D11 timestamp queries, the GpuTiming log, the CostSweep
@@ -135,8 +137,9 @@ ClientPlugin/
     WaveNoise.hlsli          FastNoiseLite 3D Perlin port with the lattice split and the analytic gradient
     WaterLights.hlsli        M7: the b10 layout and the local-light functions
     WaterVS.hlsl             surface vertex shader: SV_VertexID grid, CDLOD morph, swell and tide
-    WaterPS.hlsl             pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
-    UnderwaterVS.hlsl        full-screen triangle for the volume pass
+    SeaPlacePS.hlsl          the sea's first step: how far off it is and its swell, for each pixel that shows it
+    WaterPS.hlsl             the light, from those: pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
+    UnderwaterVS.hlsl        full-screen triangle, for the sea's second step and the volume pass
     SeaWavesCS.hlsl          the FFT waves: rows, then columns (cs_5_0)
     SeaWaves.hlsli           reads their map, and what light does on rough water: mirrored sky, sun and lamps
     SeaMirrorCS.hlsl         the small copy of the screen: only what stands above the water, does not face up and is near enough (cs_5_0)
@@ -162,16 +165,22 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 - `ShaderSet` flattens includes (the plugin's folder first for quoted includes, then the game's `Content/Shaders`, each
   file once) and compiles through `MyVertexShaders.Create` / `MyPixelShaders.Create`, which cache the bytecode and
   recompile after device resets.
+- **The sea is drawn in two steps** (`WaterRenderer.DrawSea`). The mesh with `SeaPlacePS` writes the main depth and two maps (depth; the swell's
+  slope and height). Then a triangle over the screen lights each of those pixels once with `WaterPS`, in up to 25 rectangles
+  (`SeaParts`): each with the shader that has only the code it needs, by the macros `NO_SHIP`, `NO_LAMPS` and `NO_DEBUG`. The rectangles lie on
+  even pixels, and the pictures of all those shaders are the same to the bit where the code they lack has nothing to do. **Whatever adds something to a
+  part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, and the pair `HullSprayVS`, `HullSprayPS`. 20 in all, 12 more pixel shaders with `DRY_ROOMS` (M8 step 4: only when a watertight room is near), 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 37 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, and the pair `HullSprayVS`, `HullSprayPS`; `SeaPlacePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). 98 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 37 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
 - **Our code waits for no compile, but on native Linux the game does.** LinuxCompat's `libD3DCompiler.so` holds one mutex
   around every compile and every preprocessing, which the game needs for each shader it loads, cached or not: while one of
-  ours compiles (13 s) the game stands still. Only the shipped files avoid that. Each frame `ShaderSet.Usable(settings)` asks for the three permutations a frame can need
-  (surface, surface with refraction, underwater). What is missing starts on a thread of its own (three at once), and the mod
+  ours compiles (13 s) the game stands still. Only the shipped files avoid that. Each frame `ShaderSet.Usable(settings)` asks for the permutations no frame can do without
+  (the first step, surface, surface with refraction, underwater); the kinds for ships and lamps follow (`ShaderSet.Prepare`), and until they are
+  there the plain sea stands in. What is missing starts on a thread of its own (three at once), and the mod
   draws its sea until then. After a change of settings another shadow filter stands in (`ShaderSet.Resolve`).
 - **Compiled shaders ship** in `ClientPlugin/Shaders/Compiled`, written by `tools/compile_shaders.py`: one file each, named
   by a hash of the source with the game's headers, profile and macros (`ShaderText.Key`). `ShippedShaders.Offer` works out the
@@ -199,6 +208,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t20 | scene colour copy (LBuffer before the sea) | `Begin` and `DrawVolume`, with refraction or under water | surface, volume |
 | t21 | scene depth copy (before the sea) | same | surface, volume |
 | t22 | the main depth, with the sea in it | `DrawVolume` | volume |
+| t4, t22 (pixel stage) | the sea's first step: how far ahead it is (R32F, 0: no sea), the swell's slope and height (RGBA16F); only while the second step draws | `DrawSea` | surface |
+| t14 (pixel stage) | the noise of the light on the seabed, 128³ (R16_SNORM), repeating; with `Caustics` | `BindLighting`, `UnbindCommon` | surface, volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
 | b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 336 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |

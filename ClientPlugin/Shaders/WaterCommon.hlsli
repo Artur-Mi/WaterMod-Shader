@@ -72,10 +72,8 @@ cbuffer WaterInstances : register(b9)
 struct WaterVertexOut
 {
     float4 Position : SV_Position;
-    float3 Normal   : TEXCOORD0;   // radial up (sphere normal)
-    float3 ViewPos  : TEXCOORD1;
-    float3 NoiseOffset : TEXCOORD2; // noise-space offset from NoiseCell
-    nointerpolation int3 NoiseCell : TEXCOORD3;
+    float3 ViewPos  : TEXCOORD0;
+    float4 Swell    : TEXCOORD1;   // xyz slope per noise unit, w height, both for a wave 1 m high
 };
 
 // Swell height above the radius (noise only; tide added separately).
