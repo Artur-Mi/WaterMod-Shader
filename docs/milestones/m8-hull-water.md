@@ -777,7 +777,8 @@ from inside and through the window from outside; two rooms with a door between; 
     delegate now, and our build is as strict (`ClientPlugin.csproj`, [conventions](../conventions.md)).
   - *The tint stays under water.* A window with its dark side in, seen from under the room's water: 79 (green, of 255), 161 in the run before, 75 in the dry room. With its clear side in it stays clear: 187, 190 dry.
   - *A cockpit under water* is no longer black, near or far: its canopy is dark glass with the water over it. Ten windows show their dark side dark and their clear side clear; a transparent LCD is right.
-  - *Water that splashes up a window* has no olive shapes over the sky any more.
+  - *Water that splashes up a window* has no olive shapes over the sky, seen once and with the window's clear side in. With the dark side in, as when the fault was seen, no splash rose as far as the sky this time:
+    that is still checked offline only.
   - fps with the fix, and without: over the room's water 57.9 and 59.9, from the sea outside 71.1 and 72.2 (six rounds each); before the wall of panes 87.3 and 89.0; under the room's water 69.0 and 66.8
     (two rounds, within the spread). So 1 to 2 fps.
   - Two faults seen, neither new, **fixed since, checked offline only**:

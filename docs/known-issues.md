@@ -54,7 +54,7 @@ line here.
 - **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
   night and from below. Still to see: a second planet's sea in view.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game, `flooding` passes; the dark shapes over the sky at the top of a
-  window that water splashes up were gone in the last run.
+  window that water splashes up were gone in the last run with the window's clear side in. With its dark side in no splash reached the sky there: look at that.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played twice. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Fixed since, checked offline only: daylight on the ceiling of a dark room that is
   full to the sea's level, and a pale slab on its water when the window's dark side is in. Look at both, and at a flooded room that is open to the sky (its water must stay bright).
