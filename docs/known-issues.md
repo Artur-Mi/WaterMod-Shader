@@ -54,10 +54,12 @@ line here.
 - **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
   night and from below. Still to see: a second planet's sea in view.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game, `flooding` passes; the dark shapes over the sky at the top of a
-  window that water splashes up were gone in the last run with the window's clear side in. With its dark side in no splash reached the sky there: look at that.
-- **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played twice. The tint of a window from under water in a closed room, a cockpit's canopy
-  under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Fixed since, checked offline only: daylight on the ceiling of a dark room that is
-  full to the sea's level, and a pale slab on its water when the window's dark side is in. Look at both, and at a flooded room that is open to the sky (its water must stay bright).
+  window that water splashes up were gone in the last runs, with the window's clear
+  side in and with its dark side in. The user has not judged it yet.
+- **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
+  under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is
+  full to the sea's level, and a pale slab on its water when the window's dark side is in, were gone in the last run. Not looked at in the game since: a flooded room that is open to the sky (its water must stay bright).
+- **The sea's underside ended in a straight edge** 20 to 30 m off, with the eye about 2 m under water (2026-12-28, [M8](milestones/m8-hull-water.md#progress-log)): fixed, checked offline only. Look at it from 1 to 5 m under.
 - **M1:** the 30-minute soak with no exceptions.
 - **M2:** smooth wave motion at low frame rates; waves freezing on pause; a small grid floating on the drawn surface.
 - **M3:** cliff and ship shadows on open water; the sunset reflecting; crest foam darkening in shadow.

@@ -327,7 +327,8 @@ public static class WaterRenderer
                 var water = planets[i];
                 var st = cameraStates[i];
                 quadtree.Select(water.Center - cameraPos, water.Radius, water.TideDirection, water.TideHeight,
-                    st.Amplitude, st.Timer, water.WaveScale, ref viewProj, HullFluid.Reach);
+                    st.Amplitude, st.Timer, water.WaveScale, ref viewProj, HullFluid.Reach,
+                    Config.Current.UseModUnderwaterFog ? 1e9 : WaterOptics.Sight(WaterOptics.SeaColorLinear(water, Config.Current), Config.Current));
                 // From inside a ship there may be no sea in view, but the water in one of its rooms (step 7b)
                 bool rooms = i == nearest && dryFrame && DryWater.Flooding;
                 if (quadtree.Count == 0 && !rooms)

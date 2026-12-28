@@ -53,6 +53,16 @@ internal static class WaterOptics
         return (new Vector3(a.X, a.Y, a.Z) + new Vector3(a.W)) * MathHelper.Clamp(config.UnderwaterFog, 0.05f, 10f);
     }
 
+    /// <summary>
+    /// How far one sees under water (m): beyond, less than 0.01 % of the light is left, and the volume pass covers all with the water's own colour.
+    /// 300 m more for what of the way lies in the dry rooms of a ship.
+    /// </summary>
+    public static double Sight(Vector3 sea, Config config)
+    {
+        Vector3 e = Extinction(sea, config);
+        return 300 + 10 / Math.Max(Math.Min(e.X, Math.Min(e.Y, e.Z)), 1e-6);
+    }
+
     /// <summary>Radius of the mean sea surface (radius + tide) in the direction of a point.</summary>
     public static double SurfaceRadius(WaterSnapshot water, Vector3D at)
     {

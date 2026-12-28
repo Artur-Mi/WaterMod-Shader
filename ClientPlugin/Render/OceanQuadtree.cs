@@ -47,7 +47,7 @@ public sealed class OceanQuadtree
     private double waveScale;
     private Vector3D cameraDirFromCenter;
     private double cameraDistance;
-    private double horizonCos;    // cosine of the horizon angle seen from the planet centre; -2 = no culling
+    private double horizonAngle;  // where the sea ends for this camera, seen from the planet centre; pi or more = nowhere
     private readonly Vector4D[] planes = new Vector4D[4];
     // The frame's anchor, the same for every patch (M7 fix): the camera's direction rounded to float, the
     // camera-relative point on the sphere there (double, then float), and the noise lattice split there.
@@ -57,7 +57,7 @@ public sealed class OceanQuadtree
     private Vector3 anchorOffset;
 
     public void Select(Vector3D centerRelToCamera, double waterRadius, Vector3D tideDirection, double tideAmplitude,
-        double swellAmplitude, double timer, double scale, ref Matrix viewProjAt0, double extraHeight = 0)
+        double swellAmplitude, double timer, double scale, ref Matrix viewProjAt0, double extraHeight = 0, double sight = 1e9)
     {
         waveAmplitude = Math.Abs(swellAmplitude) + extraHeight;
         waveTimer = timer;
@@ -72,7 +72,11 @@ public sealed class OceanQuadtree
         cameraDistance = camFromCenter.Length();
         cameraDirFromCenter = cameraDistance > 0 ? camFromCenter / cameraDistance : Vector3D.Up;
         double lowRadius = radius - Math.Abs(tideHeight) - waveAmplitude - 1.0;
-        horizonCos = cameraDistance > lowRadius ? lowRadius / cameraDistance : -2.0;
+        horizonAngle = cameraDistance > lowRadius ? Math.Acos(lowRadius / cameraDistance) : 0;
+        // Among the waves or under them there is no horizon: the underside goes on as far as one sees through water (sight, m). The horizon over the
+        // lowest sea was taken there too, and a hand over that sea it is 20 m off: the underside ended in a straight edge.
+        if (cameraDistance < radius + Math.Abs(tideHeight) + waveAmplitude + 1.0)
+            horizonAngle = Math.Max(horizonAngle, sight / radius);
 
         // Every patch places its vertices as anchorOrigin + (dir - anchorDirF) * R and takes the swell from the
         // lattice split at anchorDirF. Each patch used to have its own anchor at its centre: two patches then did
@@ -123,10 +127,9 @@ public sealed class OceanQuadtree
         // Horizon: the node is hidden if even its nearest edge is past the horizon. The node's angular
         // radius is the arc of its farthest corner, not the chord: a root face's chord (0.82) is well short
         // of its arc (0.96 rad), which culled the whole sea with the camera near a cube corner (M7 fix).
-        if (horizonCos > -1.5)
+        if (horizonAngle < Math.PI)
         {
             double angular = Math.Min(Math.PI, 2.0 * Math.Asin(Math.Min(1.0, chord * 0.5)) + slack / radius);
-            double horizonAngle = Math.Acos(Math.Min(1.0, horizonCos));
             double nodeAngle = Math.Acos(MathHelper.Clamp(Vector3D.Dot(mid, cameraDirFromCenter), -1.0, 1.0));
             if (nodeAngle - angular > horizonAngle)
                 return;

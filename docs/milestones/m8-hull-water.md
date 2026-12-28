@@ -27,7 +27,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 
 **Step 7b, flooding:** rooms with a hole fill as a level, through the hole's real size, and drain when tight again (`Flood`,
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
-climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, is fixed since: checked offline, not played.
+climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, was fixed and played the same day.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -787,5 +787,15 @@ from inside and through the window from outside; two rooms with a door between; 
     - *A pale green slab on the room's water*, and the same glow before a dark pane, seen from above with the dark side in. The open sea takes light from three points up to 8 m beside a shaded one; for a room's water
       they found the sunlit window sill and drew its shape. From above, too, a room's water glows by the room's own share of the sun now.
     - Offline: two new views of a full room (`--waterline 4`) show both before and neither after; 24 views without flooding are the same to the pixel; the ship that floods, open to the sky, differs by at most 5 of 255.
+- 2026-12-28, **a full, dark room played in the game** (GTX 1050 Ti, 1440 × 900, High; no error of the plugin in the log; Pulsar compiled the plugin). Scene `flooding` passes: 0, 26, 50, 71, 96 m³ through the door,
+  dry again after, 209 m³ through the hole. Whether it looks right is the user's to say.
+  - No daylight on the ceiling: from under the water it is dark and shows the room and its window above, with the window's dark side in and with its clear side in.
+  - No pale slab on the room's water, and the sea behind the dark side of the window stays dark below the room's water line as above it.
+  - A splash over the sky behind the dark side (a hole of three blocks for it, one was too small): blue with the sky's own light, no olive shapes.
+  - fps with the glass fix, and without, dark side in, two rounds of 2 s: over the room's water 57.3 and 58.3, under it 66.3 and 68.5. So 1 to 2 fps, as before.
+  - An older fault seen, not of rooms or glass, **fixed since, checked offline only**: *the sea's underside ended in a straight edge* 20 to 30 m off, eye 2 m under water, in the open sea too. `OceanQuadtree` leaves
+    out what is past the horizon, and took the horizon over the lowest sea there can be (tide, swell, a ship's waves and a metre). A hand over that level it is a few metres off; the log says 6 patches of sea. Deeper it
+    left out nothing, up to 700 patches around the planet. Now the underside goes on as far as one sees through water (`WaterOptics.Sight`, 400 m with the default water): 235 patches at any depth. Offline the
+    eight views at the waterline are the same to the pixel, and 400 m or 5 km of sea make no difference.
 - 2026-12-28, **Ultra's foam** (fault from an earlier run). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.

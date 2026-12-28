@@ -59,6 +59,9 @@ namespace FluidBox
             new View { Name = "eye 3 cm under, a beach", Under = 0.03, Heading = 50, Shore = 45, Hill = 25 },
             new View { Name = "eye 40 cm under water", Under = 0.4, Pitch = 10, Heading = 20 },
             new View { Name = "eye 40 cm over water", Under = -0.4, Heading = 20 },
+            // A hair over the lowest sea OceanQuadtree allows for (the swell and a metre): there it took the horizon to be 24 m off
+            new View { Name = "eye 1.2 m under water", Height = -1.245, Swell = 0.25f, Pitch = 15, Heading = 20 },
+            new View { Name = "eye 6 m under water", Under = 6, Swell = 0.25f, Pitch = 10, Heading = 20 },
         };
 
         // In a dry room 6 m wide around the eye, with a window 3 m ahead
@@ -672,7 +675,7 @@ namespace FluidBox
                                 if (r.Data.TryGetValue("HullField", out var its)) Array.Copy(burstBox, its, Math.Min(burstBox.Length, its.Length));
                         OceanQuadtree.RangeFactor = v.Mesh;
                         var tree = new OceanQuadtree();
-                        tree.Select(-camera, Radius, Vector3D.Up, 0, view.Swell, timerNow, waveScale, ref viewProj);
+                        tree.Select(-camera, Radius, Vector3D.Up, 0, view.Swell, timerNow, waveScale, ref viewProj, 0, Program.F(opt, "sight", 400));     // m, WaterOptics.Sight
                         for (int i = 0; i < tree.Count; i++) tree.Instances[i * OceanQuadtree.Stride + 2].W *= OceanQuadtree.GridCells / (float)v.Cells;
                         var bytes = Bytes(tree.Instances);
                         Array.Copy(bytes, v.VsReflection.Data["WaterInstances"], Math.Min(tree.Count, 512) * OceanQuadtree.Stride * 16);
