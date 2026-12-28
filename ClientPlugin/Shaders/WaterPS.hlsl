@@ -794,7 +794,20 @@ float4 WaterSurfacePS(float4 position)
         // Shore foam (PLAN 5.7, 5.9), measured by the vertical water depth at the unshifted point behind, a
         // property of the world point. On a beach that varies slowly; on a vertical face (hull, block, rock) it
         // grows at once below the waterline, so faces get only a thin line.
-        float foamAmount = ShoreFoam(P, vertical0, footprint, seaState) * saturate(DetailParams.y);
+        // Looking level through a wave, the point behind can be an island a kilometre on, or a beach far beyond the wave: its foam was drawn on
+        // that wave, as a white line at eye level. After a long way through the water, take the depth right here: the bed seen half a metre
+        // under this point, and how it rises from there to the point behind.
+        float shoal = vertical0, longWay = saturate(thickness / max(4, 0.5 * dist) - 1);
+        [branch] if (longWay > 0 && vertical0 < 0.5)
+        {
+            float unusedDepth;
+            float3 bedBelow;
+            float2 uvBelow = saturate(ProjectToUv(P - up * 0.5, unusedDepth));
+            float deepBelow = SceneVerticalDepth(uvBelow, P, up, unusedDepth, bedBelow), wayBelow = dot(P - bedBelow, V);
+            float rise = max(deepBelow - dot(P - bed0, up), 0) / max(thickness - wayBelow, 1);
+            shoal = lerp(vertical0, max(deepBelow + rise * wayBelow, 0), longWay);
+        }
+        float foamAmount = ShoreFoam(P, shoal, footprint, seaState) * saturate(DetailParams.y);
         float3 foamLit = ShadingParams.z * (bodyLight + localFoam);
         shaded = lerp(shaded, foamLit, foamAmount);
 

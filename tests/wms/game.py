@@ -464,6 +464,38 @@ def _eye_level(picture):
     return round(sorted(found)[1], 2)
 
 
+def _level_line(picture):
+    """The longest light line in the middle rows, where the eye looks level (pixels): brighter than two rows over and under it. 24 to 131
+    where the foam of a far shore was drawn on the wave before the eye (2026-12-28), at most 10 without."""
+    import io
+    from PIL import Image
+    image = Image.open(io.BytesIO(picture)).convert("L")
+    width, middle = image.size[0], image.size[1] // 2
+    rows = [list(image.crop((0, y, width, y + 1)).getdata()) for y in range(middle - 3, middle + 4)]
+    longest = 0
+    for y in (2, 3, 4):
+        run = 0
+        for x in range(width):
+            run = run + 1 if rows[y][x] - max(rows[y - 2][x], rows[y + 2][x]) > 12 else 0
+            longest = max(longest, run)
+    return longest
+
+
+def _just_over(mcp, scene, folder):
+    """(faults, numbers): no light line at eye level while the eye is a few centimetres over the surface."""
+    seen = []
+    for i in range(6):
+        height = float(mcp.run(JUST_UNDER, timeout=30, place=scene.place, depth=-0.05))
+        picture = mcp.picture()
+        (folder / f"over{i}.jpg").write_bytes(picture)
+        if height > 0:
+            seen.append([round(height, 2), _level_line(picture)])
+    faults = [] if len(seen) > 2 else [f"the eye was over the surface in only {len(seen)} of 6 pictures: this proves nothing"]
+    if seen and max(x[1] for x in seen) > 20:
+        faults.append(f"a light line at eye level over the surface ({max(x[1] for x in seen)} pixels)")
+    return faults, {"just_over": seen}
+
+
 def _just_under(mcp, scene, folder):
     """(faults, numbers): no dark strip while the eye is a few centimetres under the surface, by the camera's own measure before and after."""
     seen = []
@@ -761,7 +793,7 @@ def run(mcp, scene, log):
             faults += wrong
             now.update(numbers)
         if scene.no_black:
-            for wrong, numbers in (_waterline(mcp, folder), _just_under(mcp, scene, folder)):
+            for wrong, numbers in (_waterline(mcp, folder), _just_over(mcp, scene, folder), _just_under(mcp, scene, folder)):
                 faults += wrong
                 now.update(numbers)
         if scene.bow_wave:

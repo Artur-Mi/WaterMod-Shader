@@ -352,7 +352,19 @@ out of the window of a dry room.
 | The window of the dry room | 73.4 | 106.2 |
 
 - Under water the whole game ran slower than in the run before, without the plugin too: it takes 2.9 ms of a frame, 2.7 then.
-- Found: a white line at the horizon, and what the window costs, see [known issues](../known-issues.md#open-todos).
+- Found: a white line at the horizon (next part), and what the window costs, see [known issues](../known-issues.md#open-todos).
+
+#### The white line at eye level (2026-12-28)
+
+Built and measured offline, **not played**. `python3 tools/fluid.py surface --waterline 1 --view 3` shows it with the shaders before, `--waterline 3` shows a swimmer near beaches.
+
+- **What it was: shore foam in the wrong place.** Foam goes by how deep the water is at the point behind a pixel. Looking level through a wave before the eye, that point can be
+  the land of an island a kilometre on, or the hull of a ship, as low as the eye: its foam was drawn on that wave, in the one row that looks level. Near a beach it was a broader band with a straight upper edge.
+- **Now** a view that goes far through the water (over 4 m, and over half the way from the eye to the wave) takes the depth at the wave itself: from the bed seen half a metre under it, and how that
+  rises to the point behind.
+- With the eye a metre or more over the water nothing changes: the seven ordinary views are the same to the pixel, a swimmer's view from 1.7 m too, from 1 m but for six pixels.
+- The longest light line at eye level, before and now: 141 → 0 pixels in open sea, 59 to 634 → 5 to 34 with a swimmer 5 to 30 cm over the water, 8 to 90 m from a beach (glints are that long too).
+- **Cost:** 0.02 to 0.05 ms in six of the seven ordinary views, under half a frame per second; nothing that could be measured at the waterline.
 
 ## Still open
 

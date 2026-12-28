@@ -16,7 +16,7 @@ namespace FluidBox
     /// <summary>
     /// The plugin's real sea shaders (WaterVS.hlsl, WaterPS.hlsl with the game's headers) over a made-up shore, island and boat, without the
     /// game: what they cost, part by part, and whether two versions of them give the same picture.
-    ///   FluidBox.exe surface [--of "label|folder|DEFINE+DEFINE=1|cells=8|mesh=4,..."] [--view N] [--waterline 1: the eye at and just under the surface, with the pass that draws the water around it; 2: out of the window of a dry room] [--place 0..5: on another face of the planet's cube] [--shadows 0..3] [--frames N] [--tag NAME] [--pictures 0] [--debug N, a view of WaterDebugView]
+    ///   FluidBox.exe surface [--of "label|folder|DEFINE+DEFINE=1|cells=8|mesh=4,..."] [--view N] [--waterline 1: the eye at and just under the surface, with the pass that draws the water around it; 2: out of the window of a dry room; 3: a swimmer near a beach] [--place 0..5: on another face of the planet's cube] [--shadows 0..3] [--frames N] [--tag NAME] [--pictures 0] [--debug N, a view of WaterDebugView]
     /// Folder: with the shaders, empty for ClientPlugin/Shaders. The first one is what the others are compared with.
     /// </summary>
     static class SurfaceScene
@@ -68,6 +68,19 @@ namespace FluidBox
             new View { Name = "window, eye 1 m under water", Under = 1 },
             new View { Name = "window, a beach", Under = 0.1, Shore = 45, Hill = 25 },
             new View { Name = "window, low sun", Under = -0.1, Sun = 12, SunHeading = 20 },
+        };
+
+        // A swimmer near a beach: the foam at its edge belongs there, not on the wave before the eyes
+        static readonly View[] Swimmer =
+        {
+            new View { Name = "eye 5 cm up, a beach 8 m off", Under = -0.05, Heading = 50, Shore = 8, Hill = 25 },
+            new View { Name = "eye 5 cm up, a beach 20 m off", Under = -0.05, Heading = 50, Shore = 20, Hill = 25 },
+            new View { Name = "eye 5 cm up, a flat beach 20 m off", Under = -0.05, Heading = 50, Shore = 20, Steep = 0.03f, Hill = 25 },
+            new View { Name = "eye 10 cm up, a beach 45 m off", Under = -0.1, Heading = 50, Shore = 45, Hill = 25 },
+            new View { Name = "eye 10 cm up, a flat beach 90 m off", Under = -0.1, Heading = 60, Shore = 90, Steep = 0.03f, Hill = 25 },
+            new View { Name = "eye 30 cm up, a beach 20 m off", Under = -0.3, Heading = 50, Shore = 20, Hill = 25 },
+            new View { Name = "eye 1 m up, a flat beach 20 m off", Under = -1, Pitch = -5, Heading = 50, Shore = 20, Steep = 0.03f, Hill = 25 },
+            new View { Name = "eye 1.7 m up, a beach 20 m off", Under = -1.7, Pitch = -8, Heading = 50, Shore = 20, Hill = 25 },
         };
 
         // Label, folder of its shaders, defines, mesh
@@ -194,8 +207,8 @@ namespace FluidBox
         public static void Run(Gpu gpu, Dictionary<string, string> opt, string outDir, string plugin, string gameShaders)
         {
             int only = (int)Program.F(opt, "view", -1), frames = (int)Program.F(opt, "frames", 60), shadows = (int)Program.F(opt, "shadows", 2);
-            bool pictures = Program.F(opt, "pictures", 1) > 0, waterline = Program.F(opt, "waterline", 0) > 0, room = Program.F(opt, "waterline", 0) > 1;
-            var views = room ? Windows : waterline ? Waterline : Views;
+            bool pictures = Program.F(opt, "pictures", 1) > 0, waterline = Program.F(opt, "waterline", 0) > 0, room = Program.F(opt, "waterline", 0) == 2;
+            var views = Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : Views;
             int face = (int)Program.F(opt, "place", 0);
             var ctx = gpu.Ctx;
             var versions = new List<Version>();
