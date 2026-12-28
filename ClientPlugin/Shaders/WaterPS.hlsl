@@ -364,6 +364,13 @@ float3 MirroredSky(float3 R, float gloss, float farFactor)
     return box;
 }
 
+#ifdef DRY_ROOMS
+// Light that comes out of water into air spreads: what the water itself shines with is 1 / 1.333^2 as bright to an eye behind a
+// window as to one in the water. Seen from above it is dimmed for the same reason (BodyLight in WaterRenderer.cs); without this the
+// water below the line on a window outshone the sea above it, which looked like a dark strip.
+static const float OutOfWater = 1 / (WATER_IOR * WATER_IOR);
+#endif
+
 float4 WaterSurfacePS(WaterVertexOut input)
 {
     float3 P = input.ViewPos;
@@ -778,6 +785,10 @@ float4 WaterSurfacePS(WaterVertexOut input)
         // The reflected ray runs down into an endless water body from depth 0.
         float3 R = reflect(-V, nb);
         float3 waterBody = WaterInScatter(bodyLight, 0, min(dot(R, upAir), 0), 1e4);
+#ifdef DRY_ROOMS
+        [branch] if (DryAt(V * -CameraFrac.w))
+            waterBody *= OutOfWater;    // seen out of a room, as the water before it
+#endif
         float3 through = 0;
         float copyWeight = 0;
         [branch] if (F < 0.999)
@@ -1027,6 +1038,10 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float3 extinction = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
     float3 transmit = exp(-extinction * path);
     float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
+#ifdef DRY_ROOMS
+    if (lead > 0)
+        inScatter *= OutOfWater;
+#endif
     // M7: light of the local lights scattered towards the camera along the view ray, from the near plane on.
     float3 lightScatter = LocalLightsInScatter(waterStart, ray / rayLen, path, position.xy);
     inScatter += lightScatter;

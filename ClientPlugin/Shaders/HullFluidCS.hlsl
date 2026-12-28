@@ -1516,6 +1516,9 @@ StructuredBuffer<float> Vel : register(t1);
 StructuredBuffer<float> Open : register(t2);
 RWStructuredBuffer<Diffuse> Parts : register(u0);
 RWStructuredBuffer<uint> WCounter : register(u1);
+// Water that just broke churns in eddies smaller than a cell, which the grid does not have: without them foam follows the mean flow
+// exactly and gathers in a few lines along the hull. A random walk, m2/s.
+static const float Churn = 0.4;
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1547,6 +1550,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         }
     }
     x += v * Dt / Dx;
+    if (kind == KIND_FOAM)
+    {
+        uint s = id.x * 31u + (uint)Frame * 2654435761u;
+        x.xz += (float2(Rand(s + 1), Rand(s + 2)) * 2 - 1) * (sqrt(6 * Churn * Dt) / Dx);      // even over -1..1: a third is its variance
+    }
     bool dead = life <= 0;
     if (any(x < 0) || any(x >= (float3)N) || x.y < BandY) { dead = true; InterlockedAdd(WCounter[1], 1); }
     else if (NumPrims > 0 && HullSdf(x * Dx) < 0) { dead = true; InterlockedAdd(WCounter[2], 1); }
@@ -1796,6 +1804,16 @@ StructuredBuffer<SprayParticle> Particles : register(t0);
 StructuredBuffer<int> Top : register(t1);           // K_TOP
 #endif
 
+// 1 beside the ship, 0 over it: the air holds drops back, the ship drives on under them, and they rained on the deck. Soft over
+// the last 0.4 m to the rail. An open hold is filled in the hull's volume, so it counts as deck.
+float OffDeck(float3 pm)
+{
+    float deep = 0;
+    [loop] for (float d = 0.4; d < 7; d += 0.3 + 0.4 * d)
+        deep = min(deep, HullSdf(pm - float3(0, d, 0)));
+    return saturate(1 + deep / 0.4);
+}
+
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
@@ -1822,6 +1840,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // Nothing pops at the box's sides
     float2 size = N.xz * Dx;
     o.Strength *= saturate(min(min(b.x, size.x - b.x), min(b.z, size.y - b.z)) / 2);
+    o.Strength *= OffDeck(b);
+    if (o.Strength <= 0.01) return;
     o.Mist = smoothstep(7, 16, length(v));          // only fast water is torn into mist
     o.Pos = float3(b.x, b.y + SwellAt(b.xz).x, b.z);
     o.Vel = v - float3(1, 0, 1) * (HullAt0.xyz + cross(HullSpin.xyz, b));

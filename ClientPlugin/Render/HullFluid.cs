@@ -243,7 +243,7 @@ public static class HullFluid
     /// <summary>Every frame. Outside the timer's brackets: some 0.01 ms.</summary>
     private static void BlendPatch(MyRenderContext rc)
     {
-        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), strength, 0, 0);
+        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), strength, k.Dt, 0);
         BeginHalf(rc);
         RunOver(rc, Kernel.PatchBlend, 2 * k.Nx, 2 * k.Nz, patches[4], patches[5 - patchNow], patches[patchNow]);
     }

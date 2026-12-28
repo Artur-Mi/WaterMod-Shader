@@ -657,6 +657,11 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (p.y < (top < 0 ? Rest / Dx + 1 : top + 0.6)) return;
     b = p.xyz * Dx; v = asfloat(Particles[id.x].B.xyz); o.Strength = 1.0; o.Size = 0.26 + 0.14 * Rnd(id.x + 5);
 #endif
+    // Nothing over the deck: OffDeck in HullFluidCS.hlsl
+    float2 bw = ToWorld(b.xz); float deep = 0;
+    [loop] for (float down = 0.4; down < 7; down += 0.3 + 0.4 * down) deep = min(deep, HullSdf(float3(bw.x, b.y - Rest + Swell(bw) - down, bw.y)));
+    o.Strength *= saturate(1 + deep / 0.4);
+    if (o.Strength <= 0.01) return;
     o.Mist = smoothstep(MistFrom, MistFull, length(v));        // only fast water is torn into mist
     float2 w = ToWorld(b.xz); float3 rel = v - HullVelBox; float2 rw = DirToWorld(rel.xz);
     o.Pos = float3(w.x, b.y - Rest + Swell(w), w.y); o.Vel = float3(rw.x, rel.y, rw.y);

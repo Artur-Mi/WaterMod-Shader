@@ -34,7 +34,7 @@ namespace FluidBox
             sim[8] = BitConverter.ToInt32(BitConverter.GetBytes(box.Dx), 0);
             Buffer simCb = gpu.ConstantsBytes(224), hull = gpu.ConstantsBytes(System.Runtime.InteropServices.Marshal.SizeOf(typeof(HullConstants)));
             c.UpdateSubresource(sim, simCb);
-            box.H.PatchParams = new Vector4(blend, 1, 0, 0);
+            box.H.PatchParams = new Vector4(blend, 1, 1 / 24f, 0);
 
             using (var args = new Buffer(gpu.Device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments, 0)))
             using (var argsUav = new UnorderedAccessView(gpu.Device, args, new UnorderedAccessViewDescription
@@ -59,6 +59,31 @@ namespace FluidBox
                 Vector3 AnyPlace(double side) => new Vector3((float)(side + rnd.NextDouble() * (box.Nx * box.Dx - 2 * side)) / box.Dx, (float)(box.Rest + 0.3 + 3 * rnd.NextDouble()) / box.Dx, (float)(side + rnd.NextDouble() * (box.Nz * box.Dx - 2 * side)) / box.Dx);
                 Vector3 AnyWay() => new Vector3((float)rnd.NextDouble() * 12 - 6, (float)rnd.NextDouble() * 6, (float)rnd.NextDouble() * 12 - 6);
 
+                // Beside the ship (1) or over its deck (0), and how sure that is: the GPU's filter and swell are some cm off
+                bool Beside(Vector3 cells, out bool sure)
+                {
+                    float deep = 0;
+                    Vector3 m = cells * box.Dx;
+                    Vector3D at = box.Corner + box.X * m.X + box.Z * m.Z + box.Y * box.Rest;
+                    float rise = (float)(surface(Vector3D.Normalize(at - centre)) - (at - centre).Length());
+                    for (float d = 0.4f; d < 7; d += 0.3f + 0.4f * d)
+                    {
+                        var p = new Vector4(m.X, m.Y + rise - d, m.Z, 1);
+                        var q = new Vector3(Vector4.Dot(box.H.FieldX, p), Vector4.Dot(box.H.FieldY, p), Vector4.Dot(box.H.FieldZ, p));
+                        deep = Math.Min(deep, field.Field.At(field.Field.Origin + q * field.Field.Cell));
+                    }
+                    sure = Math.Abs(deep + 0.396f) > 0.1f;
+                    return deep > -0.396f;
+                }
+                Vector3 SurePlace(double side, bool beside)
+                {
+                    for (;;)
+                    {
+                        var at = AnyPlace(side);
+                        if ((Beside(at, out bool sure) || !beside) && sure) return at;
+                    }
+                }
+
                 int List(ComputeShader kernel, Vector4[] parts, int stride, int[] top, out GpuBuffer list)
                 {
                     c.UpdateSubresource(ref box.H, hull);
@@ -67,11 +92,11 @@ namespace FluidBox
                     c.ClearUnorderedAccessView(argsUav, default(RawInt4));
                     cs.Set(kernel);
                     cs.SetConstantBuffer(0, simCb); cs.SetConstantBuffer(1, hull);
-                    cs.SetShaderResource(0, from.Srv); cs.SetShaderResource(1, top == null ? null : gpu.Structured(top.Length, top).Srv); cs.SetShaderResource(8, field.Swell.Srv);
+                    cs.SetShaderResource(0, from.Srv); cs.SetShaderResource(1, top == null ? null : gpu.Structured(top.Length, top).Srv); cs.SetShaderResource(8, field.Swell.Srv); cs.SetShaderResource(9, field.Srv); cs.SetSampler(2, field.Linear);
                     cs.SetUnorderedAccessView(0, list.Uav); cs.SetUnorderedAccessView(1, argsUav);
                     c.Dispatch((pool + 255) / 256, 1, 1);
                     cs.SetUnorderedAccessView(0, null); cs.SetUnorderedAccessView(1, null);
-                    cs.SetShaderResource(0, null); cs.SetShaderResource(1, null); cs.SetShaderResource(8, null);
+                    cs.SetShaderResource(0, null); cs.SetShaderResource(1, null); cs.SetShaderResource(8, null); cs.SetShaderResource(9, null);
                     c.CopyResource(args, argsRead);
                     var box0 = c.MapSubresource(argsRead, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                     var a = new int[4];
@@ -80,16 +105,17 @@ namespace FluidBox
                     return a[0] == 6 && a[2] == 0 && a[3] == 0 || a[1] == 0 ? a[1] : -1;
                 }
 
-                // What is listed: living spray only; water only where it flies over a gap (over the hull: over the sea)
+                // What is listed: living spray only; water only where it flies over a gap; nothing over the deck
                 var parts0 = new Vector4[2 * pool];
-                int want0 = 0;
+                int want0 = 0, deck = 0;
                 for (int i = 0; i < pool; i++)
                 {
                     int kind = rnd.Next(3);
                     bool alive = rnd.Next(4) > 0;
-                    parts0[2 * i] = new Vector4(AnyPlace(3), alive ? 1 : 0);
+                    var at = SurePlace(3, false);
+                    parts0[2 * i] = new Vector4(at, alive ? 1 : 0);
                     parts0[2 * i + 1] = new Vector4(AnyWay(), kind);
-                    if (alive && kind == 0) want0++;
+                    if (alive && kind == 0) { if (Beside(at, out _)) want0++; else deck++; }
                 }
                 double wrong = Math.Abs(List(drops, parts0, 32, null, out _) - want0);
                 var top0 = new int[box.Nx * box.Nz];
@@ -100,20 +126,21 @@ namespace FluidBox
                 for (int i = 0; i < pool; i++)
                 {
                     var at = AnyPlace(3);
-                    at.Y = sea - 2 + 8 * (float)rnd.NextDouble();
+                    bool sure, beside;
+                    do { at = AnyPlace(3); at.Y = sea - 2 + 8 * (float)rnd.NextDouble(); beside = Beside(at, out sure); } while (!sure);
                     bool alive = rnd.Next(4) > 0;
                     parts1[3 * i] = new Vector4(at, alive ? 1 : 0);
                     parts1[3 * i + 1] = new Vector4(AnyWay(), 0);
                     int t = top0[(int)at.X + box.Nx * (int)at.Z];
-                    if (alive && at.Y >= (t < 0 ? box.Rest / box.Dx + 1 : t + 0.6f)) want1++;
+                    if (alive && beside && at.Y >= (t < 0 ? box.Rest / box.Dx + 1 : t + 0.6f)) want1++;
                 }
                 wrong += Math.Abs(List(flying, parts1, 48, top0, out _) - want1);
-                say($"boat {seed}: {want0} drops and {want1} bits of flying water listed, wrong", wrong, 0, "");
+                say($"boat {seed}: {want0} drops and {want1} bits of flying water listed, {deck} drops over the deck left out, wrong", wrong, 0, "");
 
                 double off = 0, far = 0, hidden = 0, none = 0;
                 for (int k = 0; k < sum; k++)
                 {
-                    Vector3 place = AnyPlace(6), way = AnyWay();
+                    Vector3 place = SurePlace(6, true), way = AnyWay();
                     var one = new Vector4[2 * pool];
                     int slot = rnd.Next(pool);
                     one[2 * slot] = new Vector4(place, 1);
@@ -124,7 +151,7 @@ namespace FluidBox
                     double swell = surface(Vector3D.Normalize(q - centre)) - (q - centre).Length();
                     Vector3 b = place * box.Dx, ship = new Vector3(box.H.HullAt0.X, box.H.HullAt0.Y, box.H.HullAt0.Z) + Vector3.Cross(new Vector3(box.H.HullSpin.X, box.H.HullSpin.Y, box.H.HullSpin.Z), b);
                     Vector3 rel = way - new Vector3(ship.X, 0, ship.Z);
-                    Vector3D p = q + box.Y * (b.Y - box.Rest + swell) + (box.X * rel.X + box.Y * rel.Y + box.Z * rel.Z) * ((blend - 1) / 30);
+                    Vector3D p = q + box.Y * (b.Y - box.Rest + swell) + (box.X * rel.X + box.Y * rel.Y + box.Z * rel.Z) * ((blend - 1) / 24);
 
                     Vector3D eye = p + box.X * (rnd.NextDouble() * 20 - 10) + box.Z * (12 + 6 * rnd.NextDouble()) + box.Y * (2 + 4 * rnd.NextDouble());
                     box.SetView(eye);

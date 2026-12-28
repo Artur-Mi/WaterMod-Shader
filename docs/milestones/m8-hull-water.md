@@ -555,7 +555,7 @@ from inside and through the window from outside; two rooms with a door between; 
   - `dryroom` found that an open door no longer let the sea in: its frame closed the doorway in the finer cells. Doors go by the
     airtight rule alone now; played again, passes.
   - `dryroom` still fails on the dark strip along the waterline in the window (0.68, 0.75 asked). With the glass taken out it is
-    gone (0.97), so it comes from the glass. Open.
+    gone (0.97), so it comes from the glass. (Wrong: see [sea-surface](sea-surface.md#still-open).)
   - Seen in the pictures: under way there is little foam at the bow, and the spray looks like smoke. Next.
 - 2026-12-27, **the bow after the user's photos** (D14d, D14e). Built and drawn offline (`follow --boat launch`, `skiff`, `--prow 5`,
   `frigate --prow 14`; new views `over`, `fover`, `sover`): a V of foam on all of them, where the slim boat had none. The water is drawn
@@ -580,3 +580,10 @@ from inside and through the window from outside; two rooms with a door between; 
   - `bowwave` without the ship's water gave 60.9 fps, 50.9 in the run before, with the same settings: that number is not steady from run
     to run, so what the ship's water costs is known only as "9 to 19 fps". Open.
   - Seen in the pictures: drops of spray come over the rail and fall on the deck; the large boat's foam is torn into separate strips along its sides.
+- 2026-12-27, **deck, side foam and window** (asked for by the user: "fix them"). Built, checked offline, **not played in the game yet**:
+  - No spray over the deck (`OffDeck` in `K_SPRAYLIST`): a drop with the hull under it is not drawn, softly over the last 0.4 m to the
+    rail. `field` lists drops over four ships: exactly those over the deck are left out.
+  - Foam takes a random walk (`Churn`, 0.4 m2/s) for the eddies the grid does not have. Without it foam gathers in lines along the hull. Drawn
+    offline at 0, 0.12, 0.25 and 0.5: lines at 0, lace from 0.25 on, the collar at the bow the same.
+  - The window: see [sea-surface](sea-surface.md#still-open).
+  - Drops were drawn as if steps were always 1/30 s; the step's real length now goes along (`PatchParams.z`).
