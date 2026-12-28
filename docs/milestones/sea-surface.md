@@ -5,7 +5,8 @@ reflex", "it needs to react to all lighting in the game, not only the sun", "the
 waterline. No milestone of its own number: it goes between the steps of [M8](m8-hull-water.md).
 
 **Status:** played in the game four times, 2026-12-27 ([what it showed](#played-in-the-game-2026-12-27)). A strip in the window is still
-darker than it should be. The user has not judged the look.
+darker than it should be (fixed since). Reflections of ships [rewritten](#ships-in-the-mirror-2026-12-28) on 2026-12-28, not played yet. The user
+has not judged the look.
 
 ![Offline: before on the left, now on the right](img/sea-surface-offline.jpg)
 
@@ -128,6 +129,41 @@ Scenes `noon`, `dusk`, `night`, `below`, `bowwave`, `dryroom`, on the first vers
   fails on it. The cause of the rest is not known. That water is not in the shade (`window_shadow`, read by eye). What is different from
   the open air is the pane, which dims all behind it to about a quarter, and the room. `window_ssr` showed nothing: the reflections were
   still switched off.
+
+## Ships in the mirror (2026-12-28)
+
+The user: "reflection is with problems", "and when close, they're grainy". In the game's pictures the boats were hardly mirrored, only
+scattered dark specks. **Built and checked offline, not played yet.**
+
+![Offline: before, now, and the exact mirror image](img/sea-mirror-offline.jpg)
+
+*`python3 tools/fluid.py mirror`, not the game: the plugin's own shader code on a boat of boxes, beside the exact image of the same waves.*
+
+**What was wrong** (`ScreenSpaceReflection`, measured by `mirror`: 2 to 5 % of the image was there, 19 % in calm weather):
+
+- The steps were laid out in metres, the first one 7 m at 12 steps. Most rays stepped over a boat, and which did changed from ripple to
+  ripple: that was the specks.
+- Rough water faded the image out by its gloss, which the sea's usual waves already took to nearly nothing.
+- One ray per pixel and one look at the picture: the next pixel is on another ripple and meets something else. That is the grain.
+
+**Now** (`SeaMirror.hlsli`):
+
+- Steps laid out on the screen, the first a few pixels long. Between two looks the ray's depth is known, so what lies between them is found.
+- The four pixels of a square take their steps at different places and share the nearest hit, so 6 steps find what 12 did.
+- Around that place six looks per pixel, spread as far as the waves inside the pixel and those too small to be drawn turn the ray. The
+  square's four pixels share four fifths of the result. Waves smear the image; they no longer fade it.
+- What is nearer than the ray by far, as a rail before the eye, says nothing about the image and is left out.
+
+| Offline, 960 × 540 | Image there, before | Now | Grain, one ray per pixel | Now | Exact |
+|---|---|---|---|---|---|
+| Beside the boat, 4 m up | 5 % | 86 % | 10.8 | 3.6 | 2.2 |
+| Calm weather | 19 % | 87 % | 9.4 | 3.3 | 2.0 |
+| Off the bow, 7 m up | 2 % | 61 % | 4.8 | 2.8 | 1.2 |
+| Close, 2 m up | 4 % | 62 % | 1.4 | 1.1 | 0.6 |
+| 90 m off, 15 m up | none | 41 % | 18.8 | 5.1 | 2.2 |
+
+Part of what is missing stands outside the picture or faces away from the eye, which a mirror made of what is on the screen cannot have;
+how much of it was not measured. Cost offline: 0.7 to 0.85 ms for the mirror, 0.64 before; in the game not measured. `field` checks two of the views.
 
 ## Still open
 

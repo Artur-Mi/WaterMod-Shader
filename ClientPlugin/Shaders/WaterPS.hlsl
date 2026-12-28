@@ -88,74 +88,10 @@ float2 ProjectToUv(float3 q, out float viewDepth)
     return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
-// Screen-space reflection (PLAN 5.8, M5): march the reflected ray (camera-relative world space, linear
-// view depth) against the scene depth copy; steps grow along the ray; a short binary refine; a thickness test
-// so rays passing behind thin objects miss. Returns rgb = scene colour at the hit, a = confidence
-// (0 = use the sky / IBL reflection only).
-float4 ScreenSpaceReflection(float3 P, float3 R, float dist, float gloss, float3 V)
-{
-    // Far water covers few pixels per metre and reflects at grazing angles: half the steps from 300 m (M5 cost).
-    uint steps = (uint)(QualityParams.x * lerp(1.0, 0.5, saturate((dist - 100) / 200)));
-    float maxLen = QualityParams.y;
-    // Rays heading back towards the camera leave the visible scene: fade them out.
-    float facing = saturate((0.4 - dot(R, V)) / 0.4);
-    float glossFade = saturate((gloss - 0.35) / 0.25);
-    if (steps == 0 || facing <= 0 || glossFade <= 0)
-        return 0;
-
-    // First step scales with distance so near and far water spend the steps alike; then grows geometrically.
-    float growth = 1.18;
-    float first = maxLen * (growth - 1) / (pow(growth, steps) - 1);
-    first = max(first, 0.05 + dist * 0.004);
-    float stepLen = first;
-    float t = 0, tPrev = 0, depthPrev = -world_to_view(P).z;
-    bool hit = false;
-    float2 uv = 0;
-    [loop]
-    for (uint i = 0; i < steps; i++)
-    {
-        tPrev = t;
-        t += stepLen;
-        stepLen *= growth;
-        float rayDepth;
-        uv = ProjectToUv(P + R * t, rayDepth);
-        if (any(uv < 0) || any(uv > 1) || rayDepth <= 0)
-            break;
-        float sceneDepth = SceneViewDepth(SceneDepth.SampleLevel(PointSampler, CopyUv(uv), 0));
-        float behind = rayDepth - sceneDepth;
-        // Thickness: allow the ray to be behind the surface by about one step (objects are assumed that thick). And the ray must have
-        // come from in front of it: what is nearer than that it passes behind, as a ship with water behind it, which mirrored her.
-        if (behind > 0 && behind < max(stepLen * 1.5, 0.3 + rayDepth * 0.01) && sceneDepth < 1e6
-            && sceneDepth > min(depthPrev, rayDepth) - (0.1 + rayDepth * 0.01))
-        {
-            hit = true;
-            break;
-        }
-        depthPrev = rayDepth;
-    }
-    if (!hit)
-        return 0;
-
-    // Binary refine between the last two samples.
-    float lo = tPrev, hi = t;
-    [unroll]
-    for (uint b = 0; b < 5; b++)
-    {
-        float mid = 0.5 * (lo + hi);
-        float rayDepth;
-        float2 m = ProjectToUv(P + R * mid, rayDepth);
-        float sceneDepth = SceneViewDepth(SceneDepth.SampleLevel(PointSampler, CopyUv(m), 0));
-        if (rayDepth > sceneDepth) { hi = mid; uv = m; }
-        else lo = mid;
-    }
-    float tHit = hi;
-
-    float2 edge = saturate(min(uv, 1 - uv) / 0.08);
-    float edgeFade = edge.x * edge.y;
-    float lenFade = saturate((1 - tHit / maxLen) / 0.3);
-    float confidence = edgeFade * lenFade * facing * glossFade;
-    return float4(SceneColor.SampleLevel(LinearSampler, CopyUv(uv), 0).rgb, confidence);
-}
+// What the sea mirrors of what is on the screen: read from the scene copies
+float MirrorDepth(float2 uv) { return SceneViewDepth(SceneDepth.SampleLevel(PointSampler, CopyUv(uv), 0)); }
+float3 MirrorColor(float2 uv) { return SceneColor.SampleLevel(LinearSampler, CopyUv(uv), 0).rgb; }
+#include "SeaMirror.hlsli"
 #endif
 
 float SunShadow(float3 worldPosition, uint2 pixel)
@@ -637,6 +573,29 @@ float4 WaterSurfacePS(WaterVertexOut input)
     float edgeWeight = 1;
     float3 sceneBehind = 0;
 #ifdef WATER_REFRACTION
+    // Ships, cliffs and shores in the mirror (PLAN 5.8, M5), rgb already times a. Out here, as the four pixels of a square share what
+    // they find, and that works only where all four pass. Looking steeply down almost nothing is mirrored: no need to look.
+    float mirrors = SeaMirrors(dot(n, V), variance);
+    float3 facing = SeaFacing(n, V, variance);
+    uint mirrorPixel = (pixel.x & 1) + 2 * (pixel.y & 1);
+    float mirrorWay = 0;
+    [branch] if (above && QualityParams.x > 0 && mirrors > 0.025)
+    {
+        float3 ray = reflect(-V, facing);
+        ray = normalize(ray + up * max(0.02 - dot(ray, up), 0));
+        mirrorWay = SeaMirrorWay(P, ray, (uint)QualityParams.x, QualityParams.y, ((mirrorPixel * 3 & 3) + 0.5) / 4, frame_.Screen.resolution);
+    }
+    // The other pixel of the row, then of the column
+    float2 other = 1 - 2 * float2(pixel & 1);
+    mirrorWay = NearerWay(mirrorWay, mirrorWay + other.x * ddx_fine(mirrorWay));
+    mirrorWay = NearerWay(mirrorWay, mirrorWay + other.y * ddy_fine(mirrorWay));
+    float3 facingX = ddx_fine(facing), facingY = ddy_fine(facing);
+    float4 mirrored = 0;
+    [branch] if (mirrorWay > 0.01)
+        mirrored = SeaMirrored(P, V, facing, facingX, facingY, up, variance, mirrorWay, mirrorPixel) * saturate((mirrors - 0.025) / 0.01);
+    float4 mirroredRow = mirrored + 0.5 * other.x * ddx_fine(mirrored);
+    mirrored = lerp(mirrored, mirroredRow + 0.5 * other.y * ddy_fine(mirroredRow), 0.8);
+
     if (above && debugView != DEBUG_LIGHTING)
     {
         // Light reaching into the water body: sun x shadow on the surface plus sky light (PLAN 5.7).
@@ -706,25 +665,18 @@ float4 WaterSurfacePS(WaterVertexOut input)
 
         // Surface reflection on top, weighted by what a sea this rough mirrors. The body loses this much and no more, or light
         // goes missing (a dark strip along the horizon).
-        float F = SeaMirrors(dot(n, V), variance);
+        float F = mirrors;
         SurfaceInterface specSurface = surface;
         specSurface.albedo = 0;
         specSurface.base_color = 0;
         specSurface.gloss = lerp(saturate(gloss * 0.6), gloss, calm);
         // A mirrored ray that dives meets the next wave, which mirrors the sky low over the horizon: keep it above the water
         // (below the horizon the sky map holds the dark ground).
-        float3 R = reflect(-V, SeaFacing(n, V, variance));
+        float3 R = reflect(-V, facing);
         R = normalize(R + up * max(0.02 - dot(R, up), 0));
         float3 skyReflection = MirroredSky(R, specSurface.gloss, ambientFarFactor) * F;
-        // Screen-space reflections replace the sky reflection where they hit, blended by confidence.
-        float4 ssr = 0;
-        // Looking steeply down, Fresnel leaves almost nothing of the reflection: skip the march (M5 cost).
-        [branch] if (QualityParams.x > 0 && F > 0.035)
-        {
-            ssr = ScreenSpaceReflection(P, R, dist, specSurface.gloss, V);
-            ssr.a *= saturate((F - 0.035) / 0.03);
-            skyReflection = lerp(skyReflection, ssr.rgb * F, ssr.a);
-        }
+        // Ships and shores stand before that sky
+        skyReflection = skyReflection * (1 - mirrored.a) + mirrored.rgb * F;
         float3 reflection = skyReflection + sunLight * SeaGlitter(n, V, toSun, variance);
         // M7: highlights of the local lights, stretched by the waves like the sun's.
         float3 lightSpec = LocalLightsSurfaceAndFoam(specSurface, variance, up, pixelF, localFoam);
@@ -757,7 +709,7 @@ float4 WaterSurfacePS(WaterVertexOut input)
         else if (debugView == DEBUG_CAUSTICS)
             debugOut = caustic;
         else if (debugView == DEBUG_REFLECTIONS)
-            debugOut = QualityParams.x > 0 ? float3(ssr.a, ssr.a > 0 ? 0.25 : 0, ssr.a > 0 ? 0 : 0.35) : float3(0.3, 0, 0.3);
+            debugOut = QualityParams.x > 0 ? float3(mirrored.a, mirrored.a > 0 ? 0.25 : 0, mirrored.a > 0 ? 0 : 0.35) : float3(0.3, 0, 0.3);
     }
     else if (!above && debugView != DEBUG_LIGHTING)
     {

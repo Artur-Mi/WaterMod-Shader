@@ -163,6 +163,26 @@ namespace FluidBox
             ("12 m, calm weather", 12, -12, 20, 55, 0.1f), ("60 m", 60, -22, 20, 55, 1), ("300 m, down", 300, -45, 20, 55, 1), ("night, a lamp 6 m up, 45 m off", 8, -9, 20, -20, 1),
         };
 
+        /// <summary>The constants of SeaPictureCS.hlsl. Angles in degrees.</summary>
+        public static Vector4[] Constants(int w, int h, double height, double pitch, double heading, double sun, float swell, float body, float exposure)
+        {
+            var place = new SeaPlacement();
+            var k = new Vector4[17];
+            double state = MathHelper.Clamp(0.3 + 0.7 * swell, 0.3, 2), up = pitch * Math.PI / 180, head = heading * Math.PI / 180, high = sun * Math.PI / 180;
+            var ahead = new Vector3((float)(Math.Cos(up) * Math.Sin(head)), (float)Math.Sin(up), (float)(-Math.Cos(up) * Math.Cos(head)));
+            var side = Vector3.Normalize(Vector3.Cross(ahead, Vector3.Up));
+            place.Move(new Vector3D(0, 59289 + height, 0));
+            k[0] = new Vector4(w, h, 0.45f, (float)state);
+            k[1] = new Vector4((float)height, 59289, 100, swell);
+            k[2] = new Vector4(ahead, 0); k[3] = new Vector4(side, 0); k[4] = new Vector4(Vector3.Cross(side, ahead), 0);
+            k[5] = new Vector4((float)Math.Cos(high), (float)Math.Sin(high), 0, 0);
+            Array.Copy(place.Rows, 0, k, 6, 6);
+            k[12] = new Vector4((float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], SeaSpectrum.Unresolved);
+            k[13] = new Vector4(SeaSpectrum.Variance[0], SeaSpectrum.Variance[1], SeaSpectrum.Variance[2], 0);
+            k[14] = new Vector4(0, body, sun < 0 ? 12 * exposure : exposure, 0);
+            return k;
+        }
+
         public static void Run(Gpu gpu, Dictionary<string, string> opt, string outDir)
         {
             int w = 960, h = 420;
@@ -183,20 +203,9 @@ namespace FluidBox
                     var both = new Image(2 * w + 4, h);
                     for (int old = 1; old >= 0; old--)
                     {
-                        var place = new SeaPlacement();
-                        var k = new Vector4[17];
-                        double pitch = view.pitch * Math.PI / 180, head = view.heading * Math.PI / 180, sun = view.sun * Math.PI / 180, state = MathHelper.Clamp(0.3 + 0.7 * view.swell, 0.3, 2);
-                        var ahead = new Vector3((float)(Math.Cos(pitch) * Math.Sin(head)), (float)Math.Sin(pitch), (float)(-Math.Cos(pitch) * Math.Cos(head)));
-                        var side = Vector3.Normalize(Vector3.Cross(ahead, Vector3.Up));
-                        place.Move(new Vector3D(0, 59289 + view.height, 0));
-                        k[0] = new Vector4(w, h, 0.45f, (float)state);
-                        k[1] = new Vector4((float)view.height, 59289, 100, view.swell);
-                        k[2] = new Vector4(ahead, 0); k[3] = new Vector4(side, 0); k[4] = new Vector4(Vector3.Cross(side, ahead), 0);
-                        k[5] = new Vector4((float)Math.Cos(sun), (float)Math.Sin(sun), 0, 0);
-                        Array.Copy(place.Rows, 0, k, 6, 6);
-                        k[12] = new Vector4((float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], SeaSpectrum.Unresolved);
-                        k[13] = new Vector4(SeaSpectrum.Variance[0], SeaSpectrum.Variance[1], SeaSpectrum.Variance[2], 0);
-                        k[14] = new Vector4(old, body, view.sun < 0 ? 12 * exposure : exposure, 0);
+                        var k = Constants(w, h, view.height, view.pitch, view.heading, view.sun, view.swell, body, exposure);
+                        k[14].X = old;
+                        var ahead = k[2];
                         if (view.sun < 0) k[15] = new Vector4(ahead.X * 45, 6 - (float)view.height, ahead.Z * 45, 60);
                         sea.Update(100);
                         gpu.Ctx.UpdateSubresource(k, constants);

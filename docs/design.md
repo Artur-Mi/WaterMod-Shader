@@ -125,7 +125,7 @@ Surface parameters: F0 = 0.02 (water is a dielectric); glossiness comes from wav
 - Always: sky light (IBL) from the game's environment probes, so sunsets, sky colour and planets reflect.
 - High and Ultra: screen-space reflections against the scene copies, for ships, cliffs and shores. Misses and screen edges fade back to IBL.
 
-**As built (M5):** High uses the Low reflections (12 steps, 250 m) and Ultra the High ones (24 steps, 400 m).
+**As built (M5, rewritten 2026-12-28):** High uses the Low reflections (6 steps, 250 m) and Ultra the High ones (10 steps, 400 m). How: [sea-surface.md](milestones/sea-surface.md#ships-in-the-mirror-2026-12-28).
 
 ### 5.9 Foam and light through waves
 

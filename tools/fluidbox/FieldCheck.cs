@@ -62,6 +62,7 @@ namespace FluidBox
             Placement(gpu, 5, true);
             DryCheck.Run(gpu, Say);
             SeaScene.Check(gpu, Say);
+            MirrorScene.Check(gpu, Say);
             Console.WriteLine(faults == 0 ? "field: ok" : $"field: {faults} faults");
             return faults == 0 ? 0 : 1;
         }

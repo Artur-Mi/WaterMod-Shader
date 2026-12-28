@@ -765,8 +765,8 @@ public static class WaterRenderer
         g.ShadingParams = new Vector4(0.3f * own, 1.5e-3f, 0.75f, (float)(detailTime % ShoreClockWrap));
         // x SSR linear steps (0 = off), y SSR max ray length (m), z sub-surface glow strength, w ripple layers on
         var q = frameSettings;
-        int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 24, SsrQuality.Low => 12, _ => 0 };
-        g.QualityParams = new Vector4(ssrSteps, ssrSteps > 12 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
+        int ssrSteps = !q.Refraction ? 0 : q.Reflections switch { SsrQuality.High => 10, SsrQuality.Low => 6, _ => 0 };
+        g.QualityParams = new Vector4(ssrSteps, ssrSteps > 6 ? 400f : 250f, q.Glow, q.Ripples ? 1f : 0f);
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
         SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 2);

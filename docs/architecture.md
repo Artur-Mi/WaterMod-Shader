@@ -138,6 +138,7 @@ ClientPlugin/
     UnderwaterVS.hlsl        full-screen triangle for the volume pass
     SeaWavesCS.hlsl          the FFT waves: rows, then columns (cs_5_0)
     SeaWaves.hlsli           reads their map, and what light does on rough water: mirrored sky, sun and lamps
+    SeaMirror.hlsli          ships and shores mirrored in the sea, from the scene copies; the prototype compiles the same file
     SeaAirCS.hlsl            the map of the air: the game's atmosphere, once per direction (cs_5_0)
     SeaAir.hlsli             where a direction lies in it, and reading it
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
