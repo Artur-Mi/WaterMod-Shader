@@ -842,7 +842,7 @@ public static class WaterRenderer
             GridParams = new Vector4(OceanQuadtree.GridCells, 1f / OceanQuadtree.GridCells, (float)OceanQuadtree.RangeFactor, 0f),
             CameraCell = new Vector4(IntBits(st.Cell.X), IntBits(st.Cell.Y), IntBits(st.Cell.Z), st.HeightAboveTide),
             CameraFrac = new Vector4(st.Frac, NearClip()),
-            UnderwaterParams = new Vector4(st.Side, 0f, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
+            UnderwaterParams = new Vector4(st.Side, (float)-st.Height, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
             SunDirAmbient = new Vector4(toSun, 0.04f),
             SeaColor = new Vector4(fog, 1f),
             SunColor = new Vector4(sun, 0f),

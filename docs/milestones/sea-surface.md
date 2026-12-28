@@ -366,6 +366,18 @@ Built and measured offline, **not played**. `python3 tools/fluid.py surface --wa
 - The longest light line at eye level, before and now: 141 → 0 pixels in open sea, 59 to 634 → 5 to 34 with a swimmer 5 to 30 cm over the water, 8 to 90 m from a beach (glints are that long too).
 - **Cost:** 0.02 to 0.05 ms in six of the seven ordinary views, under half a frame per second; nothing that could be measured at the waterline.
 
+#### A cheaper window (2026-12-28)
+
+Built and measured offline, **not played**. `python3 tools/fluid.py surface --waterline 2` draws eight views out of a dry room, and says what the water around the eye costs by itself.
+
+- **What cost so much** was the pass for the water around the eye: 2.0 ms at the window, 0.86 under water in the open. Most of the screen is the room's own wall there, and each of its pixels
+  went the whole way through the water's code, only to come out a little darker for the depth.
+- **Now** a view that ends in the room leaves that code at once, with the same result. How deep the eye is, the CPU tells the shader; before, each pixel worked it out from the waves.
+  Those are asked only where they matter: at the glass, and over the near plane when the eye is near the surface.
+- The code of the dark line at the waterline (the meniscus of M6, dropped on 2026-12-27) is gone too.
+- **Cost of that pass,** eight views together: at the window 16.7 → 7.9 ms, under water 8.0 → 5.0, at the surface as before. The whole sea at the window: 22.0 → 13.1.
+- **The look:** no pixel is off by more than 6 of 255 at the window, 3 under water; the seven ordinary views are the same.
+
 ## Still open
 
 - The band in the window: fixed, seen in the scene `dryroom` (2026-12-27): 0.96 at the line, 0.68 before, 1 is no strip. The user has yet to judge it. The pane is not the cause. The view without it

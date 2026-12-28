@@ -49,7 +49,7 @@ In the plugin's config dialog, group "Debug":
 | `Refraction` | Red = the refracted sample was rejected, green = size of the offset |
 | `Caustics` | The caustic pattern on the seabed |
 | `Reflections` | Red = SSR confidence, green tint = hit, blue = miss, purple = SSR off |
-| `Underwater` | Volume pass: red = near point under water, green = light left after the view path, blue = ray ends at the surface, yellow = caustics, white = meniscus. Surface from below: red = Fresnel, green = scene-copy weight, blue = 1 |
+| `Underwater` | Volume pass: red = near point under water, green = light left after the view path, blue = ray ends at the surface, yellow = caustics. Surface from below: red = Fresnel, green = scene-copy weight, blue = 1 |
 | `LocalLights` | Only the light the ship, station and character lights add, in each pass |
 | `HullWater` | M8 step 3: runs the hull water simulation around the ship it picked (the fastest, widest, nearest one that touches the sea within 200 m; one at rest too) and shows where it has the hull. Red = ship in the simulation: must be hidden by the real one everywhere. Yellow = within 0.5 m of it: must touch the ship all round. Green = the box, a stripe per metre. Magenta = the simulation's swell is off the drawn one. Grey = outside the box. White lines = the hull's outline, layer by layer, drawn by the game thread. No water of the simulation is drawn. Needs no `Refraction` |
 

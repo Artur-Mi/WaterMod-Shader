@@ -34,7 +34,7 @@ Terms used in the code and the docs.
 | **SSR** | Screen-space reflections, marched against the scene copies |
 | **Fresnel** | How much light the surface reflects at a given angle (F0 = 0.02 for water) |
 | **Snell's window** | Seen from under water, the circle overhead through which the sky shows; outside it the surface mirrors the water (total internal reflection) |
-| **Meniscus** | The thin dark line where the waterline crosses the camera's near plane |
+| **Meniscus** | The thin dark line M6 drew where the waterline crosses the camera's near plane; dropped on 2026-12-27 |
 | **Caustics** | Moving light patterns on the seabed made by the waves focusing sunlight |
 | **Shore foam, crest foam** | Foam where the water is shallow at the shore, and on steep wave crests |
 | **Sub-surface glow** | Sunlight through backlit wave crests (`Glow` setting, M5); not the local-light glow |

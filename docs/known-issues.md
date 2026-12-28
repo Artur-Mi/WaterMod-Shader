@@ -30,8 +30,10 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
   did not show again in the scene `waterline` the same day ([sea-surface.md](milestones/sea-surface.md#the-eye-at-the-surface-2026-12-28)).
 - **A white line at eye level,** one pixel high and up to 200 long, now and then, with the eye a few centimetres over the water: fixed offline on 2026-12-28 and **not yet
   played** ([sea-surface.md](milestones/sea-surface.md#the-white-line-at-eye-level-2026-12-28)).
-- **The window of a dry room costs more than the sea in it:** 106 fps with the plugin off, 73 with it on, 4 ms, of which the sea's own drawing is 1.5. The ship's water is not it
-  (71 with it, 73 without). Not looked into yet.
+- **The window of a dry room costs more than the sea in it:** 106 fps with the plugin off, 73 with it on, 4.2 ms. Of that the sea's own drawing took 1.3 and the pass for the
+  water around the eye 2.0 (an earlier note here left that one out). The second is less than half as dear since 2026-12-28, offline, **not yet played**
+  ([sea-surface.md](milestones/sea-surface.md#a-cheaper-window-2026-12-28)). The rest, 0.7 ms, is not explained. A suspect: `ShadowCascadeSkipPatch` has the game draw sun shadow maps
+  that it would leave out in a small room; only the game can show what they cost.
 - **Clouds are not mirrored:** the game keeps them out of its sky maps.
 - **Particles and billboards under water are not dimmed** (M6, candidate for M9). Ground and dust particles (for
   example the debris kicked up when walking on the seabed) are drawn after the volume pass and keep their full

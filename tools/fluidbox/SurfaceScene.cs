@@ -95,6 +95,7 @@ namespace FluidBox
             public Reflected Reflection, VsReflection;
             public int Cells = OceanQuadtree.GridCells;
             public double Mesh = 4;
+            public bool Line;                   // an older copy, which had the strength of a dark line where the eye's depth is now
             public int Side;                    // tell the shaders the eye is over (1) or under (-1) the water, instead of letting them find out
         }
 
@@ -231,6 +232,7 @@ namespace FluidBox
             {
                 var p = wanted[i].Split('|');
                 var v = new Version { Label = p[0], Vs = new VertexShader(gpu.Device, compiled[i].vs), Ps = new PixelShader(gpu.Device, compiled[i].ps), Reflection = new Reflected(compiled[i].ps), VsReflection = new Reflected(compiled[i].vs) };
+                v.Line = File.ReadAllText(Path.Combine(p.Length > 1 && p[1] != "" ? p[1] : plugin, "WaterPS.hlsl")).Contains("float meniscus");
                 if (compiled[i].place != null) v.Place = new PixelShader(gpu.Device, compiled[i].place);
                 if (compiled[i].volume != null) { v.Volume = new PixelShader(gpu.Device, compiled[i].volume); v.VolumeReflection = new Reflected(compiled[i].volume); }
                 foreach (var o in p.Skip(3))
@@ -257,6 +259,7 @@ namespace FluidBox
             using (var notSky = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.Zero, DepthComparison = Comparison.Less }))
             using (var screen = Target(gpu, W, H, Format.B8G8R8A8_UNorm, BindFlags.RenderTarget))
             using (var read = new Texture2D(gpu.Device, new Texture2DDescription { Width = W, Height = H, ArraySize = 1, MipLevels = 1, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }))
+            using (var dark = Target(gpu, W, H, Format.R16G16B16A16_Float, BindFlags.ShaderResource)) using (var noLight = new ShaderResourceView(gpu.Device, dark))      // no lamp shines, nothing glows
             using (var maps = Target(gpu, ShadowSize, ShadowSize, Format.R32_Typeless, BindFlags.DepthStencil | BindFlags.ShaderResource, 1, Cascades))
             using (var air = Target(gpu, 128, 128, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource, 0, 1, ResourceOptionFlags.GenerateMipMaps))
             using (var airIn = new ShaderResourceView(gpu.Device, air)) using (var airOut = new RenderTargetView(gpu.Device, air))
@@ -357,7 +360,7 @@ namespace FluidBox
                 Console.WriteLine($"  {W} x {H}, shadow filter {shadows}, {frames} frames each. ms of the sea's own drawing" + (versions.Count > 1 ? ", the others against \"" + versions[0].Label + "\"" : ""));
                 foreach (var v in versions) Console.WriteLine($"  {v.Label}: {v.Reflection.Size}");
                 var rows = new List<Image>();
-                var total = new double[versions.Count];
+                double[] total = new double[versions.Count], totalEye = new double[versions.Count];
                 for (int n = 0; n < views.Length; n++)
                 {
                     if (only >= 0 && n != only) continue;
@@ -464,7 +467,7 @@ namespace FluidBox
                             r.Set(g + "GridParams", v.Cells, 1f / v.Cells, (float)v.Mesh, 0); r.Set(g + "SunDirAmbient", new Vector4(toSun, 0.04f)); r.Set(g + "SeaColor", new Vector4(blue, 1)); r.Set(g + "SunColor", 1.2f, 1.1f, 1);
                             r.Set(g + "WaveParams", view.Swell, (float)(Radius * noise), (float)noise, 1); r.Set(g + "DetailParams", 1, 1, Program.F(opt, "debug", 0), state); r.Set(g + "ShadingParams", 0.3f * 0.6f, 1.5e-3f, 0.75f, (float)t);
                             r.Set(g + "WaterParams", 0.5f, 0.6f, 0.45f, 1); r.Set(g + "Absorption", new Vector4(sigma, 0.06f)); r.Set(g + "ScatterColor", new Vector4(blue * 0.3f, 0)); r.Set(g + "QualityParams", 0, 0, 1, 1);
-                            r.Set(g + "CameraCell", Bits(cell.X), Bits(cell.Y), Bits(cell.Z), (float)view.Height); r.Set(g + "CameraFrac", new Vector4(offset, Near)); r.Set(g + "UnderwaterParams", v.Side != 0 ? v.Side : waterline ? Math.Abs(view.Under) > 0.5 ? -Math.Sign(view.Under) : 0 : 1, 0, waterline ? 1 : 0, 1); r.Set(g + "UnderwaterColor", new Vector4(blue * 0.9f, 0.02f));
+                            r.Set(g + "CameraCell", Bits(cell.X), Bits(cell.Y), Bits(cell.Z), (float)view.Height); r.Set(g + "CameraFrac", new Vector4(offset, Near)); r.Set(g + "UnderwaterParams", v.Side != 0 ? v.Side : waterline ? Math.Abs(view.Under) > 0.5 ? -Math.Sign(view.Under) : 0 : 1, v.Line ? 0 : (float)(WaveNoiseMirror.NoiseGrad(cell, offset).W * view.Swell - view.Height), waterline ? 1 : 0, 1); r.Set(g + "UnderwaterColor", new Vector4(blue * 0.9f, 0.02f));
                             r.Set(g + "ChopK", chop); r.Set(g + "ChopSlope", 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root);
                             r.Set(g + "RippleCell", ripple); r.Set(g + "RippleFrac", rippleAt); r.Set(g + "CausticCell", caustic); r.Set(g + "CausticFrac", causticAt); r.Set(g + "ShoreCell", shore); r.Set(g + "ShoreFrac", shoreAt);
                             r.Set(g + "SeaRows", placement.Rows); r.Set(g + "SeaTile", (float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], 1);
@@ -473,6 +476,7 @@ namespace FluidBox
                             r.Set(g + "SkyParams", 0, 0, 0.6f, 0); r.Set(g + "AirUp", new Vector4(up, 1)); r.Set(g + "MirrorPlace", 1, 1, 1, 1);
                             if (room)
                             {
+                                r.Set("WaterLights.LightParams", 0, 0, 0, 1); r.Set("Frame.frame_.Post.BloomEmissiveness", 1);       // LocalLights = Full, no lamp near
                                 r.Set("WaterDryRooms.DryHead", Bits(1), Bits(1), 0, 0); r.Set("WaterDryRooms.DrySize", Bits(12), Bits(12), Bits(12), Bits(0));
                                 r.Set("WaterDryRooms.DryRow", new[] { new Vector4(east * 2, 6), new Vector4(up * 2, 6), new Vector4(north * 2, 6) });
                             }
@@ -497,6 +501,7 @@ namespace FluidBox
                     {
                         ["AmbientBRDFTex"] = brdfIn, ["SkyboxTex"] = box, ["SkyboxIBLFarTex"] = probe, ["SkyboxIBLCloseTex"] = probe, ["CSM"] = mapsIn, ["SeaSlopes"] = sea.Srv, ["SeaAirMap"] = airIn,
                         ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = copyIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["DryCells"] = roomCells,
+                        ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn,      // as many and as large as the game's
                     };
                     // The water around the eye, over the finished sea
                     void DrawVolume(Version v)
@@ -561,8 +566,8 @@ namespace FluidBox
                             Clean();
                             timer.Begin();
                             Draw(versions[i]);
-                            if (waterline) DrawVolume(versions[i]);
                             timer.Mark(i.ToString());
+                            if (waterline) { DrawVolume(versions[i]); timer.Mark(i + " eye"); }
                             timer.End();
                         }
                     }
@@ -579,10 +584,13 @@ namespace FluidBox
                         while (!ctx.GetData(count, AsynchronousFlags.None, out stats)) { }
                         while (!ctx.GetData(seen, AsynchronousFlags.None, out pixelsSeen)) { }
                         if (waterline) DrawVolume(versions[i]);
-                        double ms = timer.TotalMs[i.ToString()] * versions.Count / timer.Frames;      // each turn counts as a frame there
+                        double Ms(string stage) => timer.TotalMs[stage] * versions.Count / timer.Frames;      // each turn counts as a frame there
+                        double eye = waterline ? Ms(i + " eye") : 0, ms = Ms(i.ToString()) + eye;
+                        totalEye[i] += eye;
                         total[i] += ms;
                         if (i == 0) first = ms;
                         string line = $"  {(i == 0 ? view.Name : ""),-28} {versions[i].Label,-26} {ms,6:0.00} ms" + (i == 0 ? "         " : $"  {ms - first,+6:+0.00;-0.00}");
+                        if (waterline) line += $"   the water around the eye {eye:0.00}";
                         line += $"   {stats.PSInvocationCount / 1e6:0.00} M shaded, {pixelsSeen / 1e6:0.00} M drawn, {versions[i].Reflection.Slot["patches"]} patches";
                         if (pictures)
                         {
@@ -608,7 +616,7 @@ namespace FluidBox
                     }
                     rows.Add(picture);
                 }
-                Console.WriteLine("  all views: " + string.Join(", ", versions.Select((v, i) => $"{v.Label} {total[i]:0.00} ms")));
+                Console.WriteLine("  all views: " + string.Join(", ", versions.Select((v, i) => $"{v.Label} {total[i]:0.00} ms" + (waterline ? $", {totalEye[i]:0.00} of it the water around the eye" : ""))));
                 if (pictures)
                     for (int i = 0; i < rows.Count; i++)
                     {
