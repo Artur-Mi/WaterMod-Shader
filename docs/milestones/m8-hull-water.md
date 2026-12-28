@@ -656,7 +656,9 @@ from inside and through the window from outside; two rooms with a door between; 
   - **The burst, in the prototype** (`follow --boat hold --breach 1 --film hold,breach`): a hollow hull of 46 × 16 m, its hold 4.5 m under the waterline, a hole of 5 × 2.5 m, a
     bulkhead with a doorway, four crates. The water arcs in, spreads over the floor, breaks on the bulkhead and pours on through the doorway.
     1 138 m³ after 22 s against 1 120 by the root law, no particle in a wall. So D18's sum and the simulation agree, and walls hold.
-    It costs about 9 ms a step, against 3.6 for the test boat: this hull is large (124 × 26 × 68 cells, 973 000 particles).
+    It costs 9 to 11 ms a step, against 3.6 for the test boat: this hull is large (124 × 26 × 68 cells, 973 000 particles). The film takes 60 steps a second,
+    more than half of all the card's time; at the game's 30 it would still be over a quarter (60 fps would become about 43, before anything is drawn of it).
+    So in the game the box has to lie around the hole and one room, as D18 says, not around such a ship. 30 steps are not tried with a burst yet.
     Its pictures are ray-marched, not the game's height patch: how the burst looks with that is still to be drawn (gate of step 7b).
   - Cost of the levels, offline at 1440 x 900: views into a flooding room take 4.7 to 10.7 ms, 8.2 on average, against 1.8 for a dry room's window.
     From the 73 to 86 fps the window had in the game that makes about 50 while the room is in view and has water in it. Without such a room, nothing.
