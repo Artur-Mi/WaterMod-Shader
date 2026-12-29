@@ -801,13 +801,18 @@ from inside and through the window from outside; two rooms with a door between; 
     left out nothing, up to 700 patches around the planet. Now the underside goes on as far as one sees through water (`WaterOptics.Sight`, 400 m with the default water): 235 patches at any depth. Offline the
     eight views at the waterline are the same to the pixel, and 400 m or 5 km of sea make no difference.
 - 2026-12-28, **two faults of a boat's window, from the user's own game** ("when i'm out of water, i can see the seabad. the underwater effect vanish"; "when looking the other side, the tint of the window is missing too").
-  Built, checked offline, **not played in the game yet**.
+  Built, checked offline, played in the game on 2026-12-29 (below).
   - *No water behind a window under the sea, seen from over the boat.* The sea is cut out in an open hold, and the pass that draws the water behind the glass ran only with the eye in the water or within a cell of a dry room;
     there it asked where the view starts, which is in the air. Now it also runs for an eye up to 50 m over the sea, only where rooms that reach under the sea are on the screen (`DryWater.OnScreen`), and the shader looks for the
     place where the view goes under the sea's level inside a hold; from there on it is as for an eye in the hold. All other pixels are left at once.
   - *No tint on a window seen through the sea's surface:* D23, above.
   - Offline, eight new views of an open boat with windows (`--waterline 6`, `--glass 0.933`): the sand behind the window is water, the same as with the eye in the hold, and a pane is as dark under the water line as over it.
     Without a pane, 50 older views do not differ in a pixel; two of the big ship that floods, from above, differ by at most 21 of 255 on 21 pixels: daylight gets darker with depth on its walls, too, as it did for an eye in the hold.
-  - Cost offline (GTX 1050 Ti, 1440 × 900): 1.1 to 1.4 ms where the boat fills the screen (62 fps become 57 to 58), next to nothing when it is small, nothing without a boat. What the map of dark panes costs in the game is not measured.
+  - Cost offline (GTX 1050 Ti, 1440 × 900): 1.1 to 1.4 ms where the boat fills the screen (62 fps become 57 to 58), next to nothing when it is small, nothing without a boat.
+  - **Tested in the game** 2026-12-29 (new scene `boatwindow`: an open steel hull with a 3 × 3 window at each end, its dark side out, over a seabed 11 m down): passes. From over the hold and over its rail there is water behind the glass
+    up to the waterline (`over_wet` 1.0), like that seen from in the hold; from outside the pane is dark below the waterline, too (`tinted` 0.87 of the light without the tint: the water before the pane glows itself). The first
+    two tries failed by the scene's own faults: the camera 200 m off, where no rooms are read, and a check above the waterline. On the user's own boat: not seen yet.
+  - Cost in the game (GTX 1050 Ti, 1440 × 900, High, taking turns every second): the tint with its map of dark panes 61.3 → 60.4 fps from over the hold and 60.4 → 59.8 from outside. Everything that dry rooms do here, both fixes included, against a sea
+    that stands in the hold: 64.5 → 60.4 and 65.4 → 59.8 fps. The water behind the window has no switch of its own, so its share of that is not known.
 - 2026-12-28, **Ultra's foam** (fault from an earlier run). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.

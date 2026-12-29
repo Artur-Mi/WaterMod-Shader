@@ -141,6 +141,36 @@ if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exc
 for (int i = 0; i < 120; i++) yield return null;
 """
 
+# M8 step 7b: an open hull of steel, 5 x 5 blocks and 4 high, with a window of 3 x 3 blocks at each end, dark side out. It gets a place of its own,
+# "hull": out from the beach, over the first ground that is deep enough
+HULL_WINDOWS = """
+var shore = Place("shore"); var c = Arena.PositionComp.GetPosition(); var radius = (double)Get(Sea, "Radius"); double ground = 0; bool found = false;
+for (double z = 20; z < 1500 && !found; z += 5)
+{
+    var up = Vector3D.Normalize(At("shore", new Vector3D(0, 0, z)) - c); ground = Ground(up);
+    if (ground > -11) continue;
+    AppDomain.CurrentDomain.SetData("wms-hull", MatrixD.CreateWorld(c + up * radius, Vector3D.Normalize(Vector3D.Reject(shore.Forward, up)), up)); found = true;
+}
+if (!found) throw new Exception("no ground 11 m under the sea off the test beach");
+var grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(typeof(MyObjectBuilder_CubeGrid));
+grid.GridSizeEnum = MyCubeSize.Large; grid.IsStatic = true; grid.DisplayName = "WaterShader boat"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene;
+for (int x = 0; x < 5; x++) for (int y = 0; y < 4; y++) for (int z = 0; z < 5; z++)
+    if ((x % 4 == 0 || y == 0 || z % 4 == 0) && !(x % 4 == 0 && y != 0 && z % 4 != 0)) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, y, z));
+grid.CubeBlocks.Add(Block("CubeBlock", "Window3x3Flat", 4, 1, 1, Base6Directions.Direction.Backward, Base6Directions.Direction.Up));
+grid.CubeBlocks.Add(Block("CubeBlock", "Window3x3Flat", 0, 1, 1, Base6Directions.Direction.Forward, Base6Directions.Direction.Up));
+var place = Place("hull"); grid.PositionAndOrientation = new MyPositionAndOrientation(At("hull", new Vector3D(-5, -5, -5)), place.Forward, place.Up);
+if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the boat");
+AppDomain.CurrentDomain.SetData("wms-middle", new Vector3D(5, 5, 5));
+for (int i = 0; i < 240; i++) yield return null;
+Console.Write(N(ground) + " " + Boat.BlocksCount);
+"""
+
+# The tint of glass under the sea, off and on again as if it had failed
+TINT = """
+Of("Render.GlassMap").GetField("failed", BF).SetValue(null, !$on$); yield return null; yield return null; yield return null;
+Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap", "failed"));
+"""
+
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
 FLOOD = """
 string text = "rooms=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
@@ -581,6 +611,19 @@ foreach (var how in $order$.Split(','))
 """
 
 
+# As LEVELS: with everything, without the tint of glass under the sea, and without dry rooms (the sea stands in the hold)
+WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
+
+
+def _light(picture, left, top, right, bottom):
+    """Mean brightness (0..255) of a part of the picture."""
+    import io
+    from PIL import Image, ImageStat
+    image = Image.open(io.BytesIO(picture)).convert("L")
+    w, h = image.size
+    return ImageStat.Stat(image.crop((int(left * w), int(top * h), int(right * w), int(bottom * h)))).mean[0]
+
+
 def _each_level(mcp):
     """The frame rate and the sea's GPU time in the view as it is, on each level of the mirror. The frame rate is free. By itself it
     wanders more in a minute than the levels are apart, so they take turns every second, in changing order, and each is compared with
@@ -748,6 +791,62 @@ def _dry_room(mcp, scene, folder):
     return faults, now
 
 
+def _boat_windows(mcp, scene, folder):
+    """(faults, numbers): water behind a boat's window for an eye over the sea, and its tint below the waterline from outside."""
+    faults, now = [], {}
+    now["ground"] = mcp.run(HULL_WINDOWS, timeout=90).strip()
+    mcp.run(AIM, timeout=20, place="hull", eye=(-15, 8, 0), target=(6.2, -0.5, 0))      # rooms are only read near the camera
+    mcp.run(WAIT, timeout=90, ticks=600)                     # its shaders, and the hull is read
+    now.update(dict(x.split("=", 1) for x in mcp.run(HOLD, timeout=30).split("|")))
+    if now["hold"] != "True":
+        return ["the sea stands in the open boat: this scene proves nothing"], now
+
+    def shot(name, eye, target, settings="DebugView=None"):
+        mcp.run(SET, timeout=20, pairs=settings)
+        mcp.run(AIM, timeout=20, place="hull", eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=40)
+        picture = mcp.picture()
+        (folder / f"{name}.jpg").write_bytes(picture)
+        return picture
+
+    over, window = (-3.5, 7, 0), (6.2, -0.5, 0)
+    views = (("over", over, window), ("rail", (-15, 8, 0), window), ("just_over", (-3, 4.6, 0), window), ("hold", (-3, 0.8, 0), window),
+             ("outside", (16, 3.5, 2), window), ("outside_far", (32, 6, 6), window), ("outside_low", (13, 1, 1), window), ("below", (15, -3, 3), window))
+    under = (0.4, 0.5, 0.55, 0.58)                           # in "outside_low": the window below the waterline
+    seen = {name: shot(name, eye, target) for name, eye, target in views}
+    now["tint"] = mcp.run(TINT, timeout=20, on=False).strip()
+    for name, eye, target in views[4:]:
+        seen[name + "_no_tint"] = shot(name + "_no_tint", eye, target)
+    now["tinted"] = round(_light(seen["outside_low"], *under) / _light(seen["outside_low_no_tint"], *under), 2)
+    if now["tinted"] > 0.93: faults.append(f"the window has no tint below the waterline ({now['tinted']})")
+    now["tint"] += ", " + mcp.run(TINT, timeout=20, on=True).strip()
+    now["over_wet"] = _wet(shot("over_marked", over, window, "DebugView=Underwater"), 0.54, 0.6)      # behind the glass, below the waterline
+    mcp.run(SET, timeout=20, pairs="DebugView=None")
+    if now["over_wet"] < 0.8: faults.append(f"from over the hold no water behind the window ({now['over_wet']:.0%})")
+    now["failed"] = mcp.run('Console.Write((bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.GlassMap", "failed"));', timeout=20).strip()
+    if now["failed"] != "False": faults.append("dry rooms or the glass in water switched themselves off")
+    mcp.run(FPS, fps=1000)
+    try:
+        mean = lambda values: sum(values) / len(values)
+        for name, eye, target in (views[0], views[4]):       # they take turns, as in _each_level
+            mcp.run(AIM, timeout=20, place="hull", eye=eye, target=target)
+            rounds = []
+            for order in ("on,no_tint,no_rooms", "no_rooms,on,no_tint", "no_tint,no_rooms,on") * 4:
+                rows = [x.split() for x in mcp.run(WINDOW_COST, timeout=60, order=order).strip("|").split("|")]
+                rounds.append({x[0]: (1000 * float(x[2]) / int(x[1]), float(x[3]) / max(int(x[4]), 1)) for x in rows})
+            now[f"{name}_fps"] = round(1000 / mean([r["on"][0] for r in rounds]), 1)
+            for how in ("no_tint", "no_rooms"):
+                now[f"{name}_fps_{how}"] = round(1000 / mean([r[how][0] for r in rounds]), 1)
+                for what, i in (("frame", 0), ("sea", 1)):
+                    more = [r["on"][i] - r[how][i] for r in rounds]
+                    error = (sum((x - mean(more)) ** 2 for x in more) / (len(more) - 1) / len(more)) ** 0.5
+                    now[f"{name}_{what}_ms_over_{how}"] = f"{mean(more):+.2f} ±{error:.2f}"
+    finally:
+        mcp.run(FPS, fps=60)
+        mcp.run(TINT, timeout=20, on=True)
+    return faults, now
+
+
 def _flooding(mcp, scene, folder):
     """(faults, numbers): the room fills through its door bit by bit, drains when that is shut again, and fills to the sea when a block breaks.
     The simulation shows the water that bursts in (D22); how fast it fills is Flood.cs's either way."""
@@ -898,6 +997,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.dry_room:
             wrong, numbers = _dry_room(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.boat_windows:
+            wrong, numbers = _boat_windows(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.flooding:

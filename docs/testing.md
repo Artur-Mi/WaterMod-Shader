@@ -35,6 +35,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   frame rate with and without and leaves pictures from the side, the bow, the stern and above. Played 2026-12-27: passes, with
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
+- `boatwindow` (M8 step 7b) builds an open hull with a window at each end over a seabed 11 m down, off the test beach: water behind the window for an eye over the hold (`over_wet`, at least 0.8), the window's tint below
+  the waterline from outside (`tinted`, the light against the same picture without it, at most 0.93), pictures from eight places, and the fps with and without the tint and dry rooms. Played 2026-12-29: passes.
 - `flooding` (M8 step 7b) opens the door of `dryroom`'s room under water: the water must come in bit by bit and drain once the door is shut;
   then a block is broken out and it must fill up to the sea. Played 2026-12-28 with the rising level: passes. Since then the simulation must show
   the water that comes in (`..._burst`): played the same day, it did, but the test failed on its own rule for "full", which now compares the room's level with the sea's; played again: passes. Without the game: `python3 tools/fluid.py field` (the
