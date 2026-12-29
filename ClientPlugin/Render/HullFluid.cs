@@ -804,7 +804,10 @@ public static class HullFluid
         box.SetView(camera, 1.5f * k.Dt);
         IConstantBuffer cb = rc.GetObjectCB(Marshal.SizeOf(typeof(HullConstants)));
         var m = MyMapping.MapDiscard(rc, cb);
-        m.WriteAndPosition(ref box.H);
+        // The box and its foam outlive the burst. Without its water the room would read as air to an eye in it (FindBurst in DryRooms.hlsli)
+        var shown = box.H;
+        if (!RoomShown) shown.RoomPlane = Vector4.Zero;
+        m.WriteAndPosition(ref shown);
         m.Unmap();
         rc.DeviceContext.PixelShader.SetConstantBuffer(HullSlot, cb.Buffer);
         rc.DeviceContext.VertexShader.SetConstantBuffer(HullSlot, cb.Buffer);

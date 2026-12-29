@@ -883,3 +883,13 @@ from inside and through the window from outside; two rooms with a door between; 
     At the very end the hold looked dry for a moment: the level that the burst calms down to was that of a reading half a second old, and in a ship that turns fast its highest corner stood over it. Full, that level lies over the ceiling now.
   - Cost offline: 0.01 to 0.09 ms a frame, less than half a frame per second.
   - Not found: a jagged teal piece over the hole while its upper edge goes under. It does not show offline.
+- 2026-12-29, **both again, with those fixes** (same settings). `sinking` passes, `blast` fails by its own measuring.
+  - Seen: the full bow hold keeps its dark water while the simulation runs, and the water's underside is dark, without the white patches. 34 to 57 fps while the sea bursts in.
+  - *But the full hold looked dry as soon as the simulation had ended* (`fore_12` to `fore_14`). The box outlives the burst while its foam fades, and its constants still named the room as the simulated one, whose water was no longer bound:
+    that reads 0, which is air (`FindBurst`). So for some seconds after every burst, in any room, an eye under the room's water saw none. This, and not the old level, was the dry moment at the end of the run before; the level over the ceiling
+    stays, as a ship that turns can need it. Now the constants name no room once there is no such water (`HullFluid.BindView`).
+  - *The teal piece:* water clings to the wall beside the hole as a film, and the bright hole stood refracted on it, ragged where film and wall are at the same depth. A burst's water shifts what is behind it less the thinner it is now, not at all at 0.
+    That is what the pictures suggest; it has not been seen to go away in the game.
+  - `blast`: 18 blocks gone, and the bulkhead with them, so both holds were one room of 1188 m³. She filled by the stern, stood up at 58° and sank. The test looked for two rooms, read 0 % and never set off the second explosion. It takes a
+    joined room now, sets the second one off while she still fills, counts the parts that keep rooms, and in both scenes a full hold that looks dry is a fault (blue against red in the picture's lower half; it finds the wrong pictures of both runs).
+  - These fixes are built and checked offline, **not played yet**.

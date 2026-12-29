@@ -1107,11 +1107,18 @@ def _water_hole(mcp, scene, folder):
     return faults, now
 
 
+def _looks_dry(folder, name):
+    """The picture from in the hold, its lower half: water leaves 4 to 12 times as much blue as red, the bare steel 1.3 to 1.9 times."""
+    from PIL import Image, ImageStat
+    red, _, blue = ImageStat.Stat(Image.open(next(folder.glob(name + "*_in.jpg"))).convert("RGB").crop((0, 450, 1440, 900))).mean
+    return blue < 2.5 * max(red, 1)
+
+
 def _sinking(mcp, scene, folder):
     """(faults, numbers): a ship that floats by itself, holed at the waterline ahead, then aft: it floods, goes down by the bow and sinks. The mod leaves out
     the water in it, the test adds that (Flooder). With scene.blast explosions make the holes: one beside the bow hold, then a larger one amidships that may break
     her in two. Pictures from outside, from near the hole and from in the hold; how they look is judged by eye."""
-    faults, now = [], {}
+    faults, now, dry = [], {}, []
     flood = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
     lies = lambda: dict(x.split("=", 1) for x in mcp.run(FERRY_LIES, timeout=20).split("|"))
     for _ in range(25):                                      # as in _flooding
@@ -1139,7 +1146,7 @@ def _sinking(mcp, scene, folder):
         hole = f"row {y}, {off} m off the calm sea"
         if scene.blast:
             if hold == "aft": x = 5
-            lost, parts = map(int, mcp.run(BLAST, timeout=30, at=(x, int(y), 0 if hold == "fore" else 2), radius=4 if hold == "fore" else 9, damage=8000 if hold == "fore" else 40000).split())
+            lost, parts = map(int, mcp.run(BLAST, timeout=30, at=(x, int(y), 0 if hold == "fore" else 2), radius=4 if hold == "fore" else 9, damage=8000 if hold == "fore" else 200000).split())
             hole += f", {lost} blocks gone, {parts} parts broke off"
             if lost < 4: return faults + [f"{hold}: the explosion took {lost} blocks only"], now
         elif mcp.run(HOLE, timeout=30, at=(x, int(y), 0)).strip() != "True":
@@ -1151,14 +1158,17 @@ def _sinking(mcp, scene, folder):
             wet.append(float(at[hold]))
             bursts += state["burst"] == "True"
             shot(f"{hold}_{n:02}_{'burst' if state['burst'] == 'True' else 'calm'}", (x - 5) * 2.5)
+            if wet[-1] > 0.98 and _looks_dry(folder, f"{hold}_{n:02}_"): dry.append(f"{hold}_{n:02}")
             if state["flood_failed"] == "True" or float(at["height"]) < -20 or wet[-1] > 0.98 and n > 5 and wet[-4] > 0.98:
                 break
+            if scene.blast and hold == "fore" and (wet[-1] > 0.25 or n > 3): break      # the second one while she still fills
             mcp.run(WAIT, timeout=30, ticks=45)
         now[hold] = {"hole": hole, "way": way, "bursts": f"{bursts} of {len(way)} readings"}
         if not bursts and not (scene.blast and hold == "aft"): faults.append(f"{hold}: the simulation did not show the water that came in")
-        if max(wet) < 0.5: faults.append(f"{hold}: it did not flood ({max(wet) * 100:.0f} %)")
+        if max(wet) < (0.05 if scene.blast and hold == "fore" else 0.5): faults.append(f"{hold}: it did not flood ({max(wet) * 100:.0f} %)")
         if state["flood_failed"] == "True": faults.append("the flooding switched itself off"); break
         if float(at["height"]) < -20: break
+    if dry: faults.append("a full hold looks dry from inside: " + ", ".join(dry))
     now["flood_failed"], now["sank"] = state["flood_failed"], at["height"]
     if float(at["height"]) > float(now["afloat"]["height"]) - 1: faults.append("with its holds holed it does not go down")
     return faults, now
@@ -1281,6 +1291,7 @@ def run(mcp, scene, log):
             faults += wrong
             now.update(numbers)
         text = log.read_bytes()[size:].decode("utf-8", "replace")
+        if scene.blast: now["parts with rooms"] = text.count("broke off '")
         if scene.parity:
             errors = [float(x) for x in re.findall(r"(?:near|wide|\+1e6|live API) max ([0-9.]+) mm", text)]
             now["parity_mm"] = max(errors, default=None)

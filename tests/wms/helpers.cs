@@ -120,8 +120,12 @@ class Flooder : MySessionComponentBase
                 var flood = Get(Get(g, "Volume"), "Flood"); if (flood == null) continue; up = (Vector3)Get(flood, "Up");
                 foreach (var r in (Array)Get(flood, "Rooms"))
                 {
-                    var low = (Vector3)Get(r, "Low"); var high = (Vector3)Get(r, "High"); int h = (low.X + high.X) / 2 > Wall ? 0 : 1;       // ahead of the bulkhead, or behind it
-                    there[h] = Seen[h] = true; Full[h] |= (bool)Get(r, "Done"); level[h] = Convert.ToDouble(Get(r, "Level"));
+                    var low = (Vector3)Get(r, "Low"); var high = (Vector3)Get(r, "High");
+                    for (int h = 0; h < 2; h++)     // ahead of the bulkhead, behind it, or both: an explosion may take that, too
+                    {
+                        if (h == 0 ? high.X < Wall + size : low.X > Wall - size) continue;
+                        there[h] = Seen[h] = true; Full[h] |= (bool)Get(r, "Done"); level[h] = Convert.ToDouble(Get(r, "Level"));
+                    }
                 }
             }
             for (int h = 0; h < 2; h++) if (Seen[h] && !there[h]) Full[h] = true;       // full, it counts as the sea

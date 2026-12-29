@@ -50,10 +50,11 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   showed flat pale panels at the hole's sides while the water burst in and over all of it while that calmed. Fixed offline since, not played again.
 - `sinking` (M8 step 7b) floats a ship of 11 × 5 × 5 blocks with two holds, breaks a block of the bow hold and, once that is full, one of the aft hold, with pictures from far, near and inside each time. A holed room has no lift in the Water Mod, however
   little water is in it, so the test gives it back for what is not flooded yet (`Flooder` in `tests/wms/helpers.cs`): she goes down as she fills. It fails when a hold does not fill, the simulation is not shown, or she does not go down. It
-  switches world oxygen on (without it no room is airtight) and back. Played twice 2026-12-29: passes. The hold floods as it should since the first run; what the second run showed in it is fixed offline, not played again.
+  switches world oxygen on (without it no room is airtight) and back. It also fails when a full hold looks dry from inside.
+  Played three times 2026-12-29: passed, but the pictures of the third would fail by that new rule; fixed offline, not played again.
 - `blast` (M8 step 7b) is the same ship and the same test, but real explosions make the holes: one beside the bow hold, then a larger one amidships that may break her in two. Its report has the blocks that are gone and the parts that broke
-  off. It fails when an explosion takes less than four blocks, too. Played 2026-12-29: passes, but the first explosion (radius 6 m) took 46 blocks
-  and opened both holds, so she was gone before the second. It is weaker now (4 m), not played again.
+  off. It fails when an explosion takes less than four blocks, too. Played twice 2026-12-29: the first explosion opened both holds each time, and the second
+  came too late or never. It comes while she still fills now, and is stronger; not played since.
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
   it is found (red), and the frame rate on each: the levels take turns every
   second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.

@@ -679,6 +679,11 @@ float4 WaterSurfacePS(float4 position)
             * float2(frame_.Environment.projection_matrix._11, frame_.Environment.projection_matrix._22) / max(depth, 1.5);
         float len = length(shift);
         shift *= min(1, 0.04 / max(len, 1e-6));
+#ifdef DRY_ROOMS
+        // Water that bursts in clings to the wall beside its hole as a film, steep and thin: the hole stood shifted on that wall, bright and ragged
+        [flatten] if (burst)
+            shift *= saturate(sceneDepth0 - depth);
+#endif
         float2 uv = saturate(uv0 + shift);
         float shiftedDepth;
         float3 q;
