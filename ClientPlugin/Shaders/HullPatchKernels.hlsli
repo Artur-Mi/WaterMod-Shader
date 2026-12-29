@@ -4,7 +4,7 @@
 // constants Thin, Full, PatchBias, BallR, CalmLow, CalmHigh, EdgeFade, Fresh (the values: HullFluidCS.hlsl).
 //   K_TOP        per column of cells: how high the water reaches without a gap; columns under the hull are left out. PATCH_ROOM: the sea before a room's hole
 //   K_PSPLAT     water particles near that height -> the highest ball over each texel (half a cell wide)
-//   K_PATCH      heights from them; K_PSMOOTH smooths, with FILL it fills in under the hull
+//   K_PATCH      heights from them; K_PSMOOTH smooths, with FILL it fills in under the hull, with STEEP it makes a wall of water a slope
 //   K_PSLOPE     height over the sea and its slopes, averaged over a moment
 #define PN (N.xz * 2)
 #define TOPSCALE 4096.0
@@ -120,7 +120,29 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
-#if defined(K_PSMOOTH)
+#if defined(K_PSMOOTH) && defined(STEEP)
+// Over a deck that goes under the sea ends in walls metres high. Its triangles are half a metre to a metre large and showed their points there, like teeth.
+// So no more than this rise per metre: half way between the lowest slope over the water and the highest under it. What is less steep stays as it is.
+static const float Steepest = 1.5;
+Texture2D<float4> In : register(t0);
+RWTexture2D<float4> Out : register(u0);
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = id.xy;
+    if (any(c >= PN)) return;
+    float own = In[c].x, over = own, under = own;
+    [unroll] for (int r = 0; r < 7; r++) [unroll] for (int k = 0; k < 8; k++)
+    {
+        static const int Rings[7] = { 1, 2, 3, 4, 6, 9, 12 };
+        static const float2 Ways[8] = { float2(1, 0), float2(0.7071, 0.7071), float2(0, 1), float2(-0.7071, 0.7071), float2(-1, 0), float2(-0.7071, -0.7071), float2(0, -1), float2(0.7071, -0.7071) };
+        int2 o = (int2)round(Rings[r] * Ways[k]);
+        float h = In[clamp(c + o, 0, PN - 1)].x, most = Steepest * length((float2)o) * Dx * 0.5;
+        over = max(over, h - most); under = min(under, h + most);
+    }
+    Out[c] = float4(0.5 * (over + under), 1, 0, 0);
+}
+#elif defined(K_PSMOOTH)
 Texture2D<float4> In : register(t0);
 RWTexture2D<float4> Out : register(u0);
 [numthreads(8, 8, 1)]
@@ -166,7 +188,11 @@ float Over(int2 c)
     c = clamp(c, 0, PN - 1);
     float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, PATCH_BOX.x - b.x), min(b.y, PATCH_BOX.y - b.y));
     float h = Steady(c);
-    return Low(h) * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
+    h = Low(h) * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
+#if defined(PATCH_ROOM)
+    if (PATCH_ROOM) h *= RoomPlane.z;       // a box that has gone down with its room holds a sea of its own
+#endif
+    return h;
 }
 [numthreads(8, 8, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)

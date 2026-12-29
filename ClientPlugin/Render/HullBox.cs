@@ -89,6 +89,8 @@ public sealed class HullBox
     /// <summary>The box lies around a room and not around a ship: its water rises and falls with the sea as one piece.</summary>
     public bool InRoom;
     private float sunk, sunkAtFirst, sunkLast;
+    /// <summary>1: its sea is the real one. 0: it has gone down with its room.</summary>
+    public float RealSea { get { float u = MathHelper.Clamp(1 - sunk / 0.75f, 0, 1); return u * u * (3 - 2 * u); } }
 
     /// <summary>
     /// Around a room with some sea before its hole. False: too large a room. floats: the ship may go down with it, so there is box under it to go down into.
@@ -279,7 +281,8 @@ public sealed class HullBox
     }
 
     /// <summary>Puts it there as the ship lies now. False when that stands on end.</summary>
-    public bool Place(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world)
+    /// <param name="gone">the room is none any more: what is left goes down through the box's floor, and the box stays with the sea</param>
+    public bool Place(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, bool gone = false)
     {
         if (!Turn(ship, room, water, world, out _, out double level))
             return false;
@@ -287,7 +290,7 @@ public sealed class HullBox
         float lowest = float.MaxValue;
         for (int i = 0; i < 8; i++)
             lowest = Math.Min(lowest, (float)(Vector3D.Dot(Vector3D.Transform((Vector3D)room.Corner(i), world) - water.Center, Y) - level));
-        sunk = Math.Max(sunkAtFirst, Floor - lowest - Rest);
+        if (!gone) sunk = Math.Max(sunkAtFirst, Floor - lowest - Rest);
         // Level with the room's middle: that is where the box has to be, however it leans
         Corner = water.Center + Y * (level - sunk - Rest) - (X * Nx + Z * Nz) * (0.5 * Dx);
         return true;
@@ -319,7 +322,8 @@ public sealed class HullBox
         float level = InBox(Vector3D.Transform((Vector3D)burst.Level, world) - Corner).Y - lift;
         H.RoomLow = new Vector4(lo, lift);
         H.RoomHigh = new Vector4(hi, burst.Calm);
-        H.RoomPlane = new Vector4(level, burst.Number, 1, Ny * Dx);
+        // A box that has gone down with its room holds a sea of its own, so far under the real one: that shows none of it
+        H.RoomPlane = new Vector4(level, burst.Number, Math.Max(RealSea, 0.001f), Ny * Dx);
     }
 
     /// <summary>How wide the strip along the open sides is where the water is calmed and filled up (cells).</summary>

@@ -1872,12 +1872,17 @@ static const float Fresh = 1 - exp(-Dt / 0.2);          // averaged over 0.2 s i
 
 // Foam and drops that run out of the box ahead or abeam thin out over its last metres, or they would end there as at a wall. Not
 // astern: there the trail goes on. b: m along the box and across
+#ifdef HULL_FIELD
+#define AROUND_ROOM (RoomPlane.z > 0 && RoomPlane.y > 0)      // that still is one: its number is 0 when it is gone
+// The room lies there, seen from above; b: box metres, more: m around it
+bool OverRoom(float2 b, float more) { return all(b > RoomLow.xz - more) && all(b < RoomHigh.xz + more); }
+#endif
 float ToSides(float2 b)
 {
     float2 size = N.xz * Dx;
 #ifdef HULL_FIELD
-    // Around a room these are its walls. With the room gone (its number is 0) the foam spreads over the open sea, on all sides
-    [branch] if (RoomPlane.z != 0) return RoomPlane.z > 0 && RoomPlane.y > 0 ? 1 : smoothstep(0, 4, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
+    // Around a room, where a ship goes under and over a wreck the foam spreads over the open sea, on all sides. Before a room's hole there is less of that
+    [branch] if (RoomPlane.z != 0) return smoothstep(0, AROUND_ROOM ? 3 : 4, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
 #endif
     return smoothstep(0, 5, size.x - b.x) * smoothstep(0, 4, min(b.y, size.y - b.y));
 }
@@ -1934,7 +1939,13 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float2 t = float2(dot(FoamBoxU.xyz, m), dot(FoamBoxV.xyz, m)) - 0.5;
     float depth = BoxSize.w - d.PosLife.y * Dx;
     float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
-    if (foam || RoomPlane.z != 0) a *= ToSides(d.PosLife.xz * Dx);      // around a wreck the bubbles, too
+#ifdef HULL_FIELD
+    [branch] if (AROUND_ROOM && OverRoom(d.PosLife.xz * Dx, 0) && d.PosLife.y * Dx > RoomLow.y && d.PosLife.y * Dx < RoomHigh.y)
+        a *= lerp(1 - RoomHigh.w, 1, RoomPlane.z);
+    else
+#endif
+    // Around a wreck the bubbles, too. A box that has gone down with a room holds a sea of its own: none of that on the real one (HullBox.Place)
+    if (foam || RoomPlane.z != 0) a *= ToSides(d.PosLife.xz * Dx) * (RoomPlane.z > 0 ? RoomPlane.z : 1);
     float r = foam ? 1.0 + 1.1 * ((FoamHash(id.x * 7 + 3) & 0xffffff) / 16777216.0) : 2.2 + 1.5 * saturate(depth);
     // A texel is larger than a fleck of foam: share its area (r in eighths of a metre) between the four around it
     int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256;
@@ -1951,6 +1962,15 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 StructuredBuffer<int> FoamSum : register(t0);
 Texture2D<float2> Old : register(t1);
 RWTexture2D<float2> New : register(u0);
+#ifdef HULL_FIELD
+// 0 to 1, in patches some way metres wide that stay where they are in the world
+float Patches(float2 p)
+{
+    float2 i = floor(p), f = p - i; f *= f * (3 - 2 * f);
+    float4 h = frac(sin(float4(dot(i, float2(12.99, 78.23)), dot(i + float2(1, 0), float2(12.99, 78.23)), dot(i + float2(0, 1), float2(12.99, 78.23)), dot(i + 1, float2(12.99, 78.23)))) * 43758.5);
+    return lerp(lerp(h.x, h.y, f.x), lerp(h.z, h.w, f.x), f.y);
+}
+#endif
 [numthreads(8, 8, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
@@ -1967,10 +1987,23 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // The sea that closes over a wreck or a ship is white all over: at its thickest some water shows between, or it looks like snow. As the sea calms it opens into a web, and fades from there
     float2 thin = RoomPlane.z > 0 && RoomPlane.y == 0 ? float2(0.8, lerp(0.88, 0.6, RoomHigh.w)) : RoomPlane.z < 0 ? float2(0.6, 0.86) : 1;
     now = thin.y * (1 - exp(-now * float2(FoamGain, 0.10) * thin.x));
+#ifdef HULL_FIELD
+    // Where it is white all over, thinning its flecks (ToSides) does not show: they still cover all, up to a line along the box's edge. So here the white itself
+    // thins out, and not along a line: it opens into a web, in patches
+    [branch] if (AROUND_ROOM)
+    {
+        // Not the foam in the room. Its outermost metres are the hole in the wall, with the sea before it
+        float2 p = c * FOAM_TEXEL + FoamParams.yz, beside = max(RoomLow.xz - b, b - RoomHigh.xz);
+        float side = min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)) - 1.8 * Patches(p / 1.7) - 0.7 * Patches(p / 0.6);
+        now *= max(smoothstep(0, 2.2, side), saturate((-max(beside.x, beside.y) - 0.5) / 1.5));
+    }
+#endif
     // Inside, the particles carry the foam: follow them within a few frames. Behind, it stays where it was left (coming
     // up at once: a boat at 10 m/s is a metre further after 0.1 s; going slowly, so that it does not flicker)
     // Around a ship that goes under (RoomPlane.y: for so long) foam lies there already, of a room that burst: that fades by itself
     float down = RoomPlane.z < 0 ? lerp(0.3, 5, saturate(RoomPlane.y / 8)) : 5;
+    // So does what lies before a room's hole once the box goes down with the room and makes no more of it
+    [branch] if (AROUND_ROOM && !OverRoom(b, 0)) down = lerp(0.3, 5, RoomPlane.z);
     float2 follow = 1 - exp(-FoamParams.w * (now > old ? 60 : down));
     float2 kept = old * exp(-FoamParams.w / float2(FoamFade, FoamFade * 0.5));
     New[c] = lerp(kept, lerp(old, now, follow), inside);

@@ -153,7 +153,7 @@ class Filmer : MySessionComponentBase
 {
     public MyCubeGrid Grid; public string Folder; public bool Dives; public int Taken; public double Top;
     static readonly PropertyInfo Frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
-    int ticks, last; long drawn; double low = 6, far = 27, aim = -1; Vector3D? at; Vector3D ahead;
+    int ticks, last; long drawn; bool notes = true; double low = 6, far = 27, aim = -1; Vector3D? at; Vector3D ahead;
     public Filmer() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
     public override void UpdateAfterSimulation()
     {
@@ -169,8 +169,19 @@ class Filmer : MySessionComponentBase
         double turn = 0.15 - 0.00012 * ticks++; var level = Vector3D.Normalize(Vector3D.Reject(ahead, up)); var side = Vector3D.Cross(level, up);
         MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, middle + at.Value + up * low - (side * Math.Cos(turn) + level * Math.Sin(turn)) * far);
         MySpectatorCameraController.Static.SetTarget(middle + at.Value + up * aim, up);
+        if (Folder != "" && notes) try { Note(height); } catch (Exception e) { notes = false; System.IO.File.WriteAllText(Folder + "/steps-stopped.txt", e.ToString()); }      // only a record: it must not end the scene
         int now = MySession.Static.GameplayFrameCounter; long frame = (long)Frame.GetValue(null);
         if (Folder == "" || now - last < 2 || frame < drawn + 2) return;      // no folder: only to be watched
         VRageRender.MyRenderProxy.TakeScreenshot(new Vector2(0.8f), Folder + "/" + now + ".jpg", false, true, false); last = now; drawn = frame; Taken++;
+    }
+    // steps.csv beside the pictures: what the simulation was told at every tick. Its water boiled up once without a reason that was found (filmsinking, 2026-12-29)
+    void Note(double height)
+    {
+        string file = Folder + "/steps.csv"; Func<object, string> n = o => Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
+        if (!System.IO.File.Exists(file)) System.IO.File.WriteAllText(file, "tick;height;bow speed;turning;room;sinking;calm;level;box down;step s;steps owed;hull at 0;hull spin;box move;room steps\n");
+        var burst = Static("Bridge.DryRooms", "Burst"); var box = Static("Render.HullFluid", "box"); var h = Get(box, "H");
+        System.IO.File.AppendAllText(file, string.Join(";", new[] { MySession.Static.GameplayFrameCounter, height, Grid.Physics == null ? 0 : (object)Grid.Physics.GetVelocityAtPoint(Vector3D.Transform(new Vector3D(26, 5, 5), Grid.WorldMatrix)).Length(),
+            Grid.Physics == null ? 0 : (object)Grid.Physics.AngularVelocity.Length(), burst == null ? -1 : Get(burst, "Number"), Static("Render.HullFluid", "sinking"), burst == null ? -1 : Get(burst, "Calm"), burst == null ? "" : Get(burst, "Level"),
+            Get(box, "sunk"), Get(Static("Render.HullFluid", "k"), "Dt"), Static("Render.HullFluid", "halves"), Get(h, "HullAt0"), Get(h, "HullSpin"), Get(h, "BoxMove"), Static("Render.HullFluid", "roomSteps") }.Select(n)) + "\n");
     }
 }

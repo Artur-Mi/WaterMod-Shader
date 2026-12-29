@@ -136,14 +136,14 @@ namespace FluidBox
 
             // A ship that goes down with it: the room stays in its box, whose sea is the real one until the ceiling is under as well; from then on the walls stand still in it
             {
-                double left = 0, false_ = 0, moves = 0;
+                double left = 0, false_ = 0, moves = 0, missing = 0, lingers = 0, jump = 0, dragged = 0;
                 foreach (var m in new[] { new Vector3I(3), new Vector3I(4, 3, 3), new Vector3I(8, 3, 6) })
                 {
                     var large = Again(Box(m, null, hole), up, sea, DryVolume.Build(Box(m, null), up, sea)).Flood?.Burst;
                     if (large == null) { left = 99; break; }
                     var box = new ClientPlugin.Render.HullBox();
                     var water = new WaterSnapshot(1, Vector3D.Zero, radius, 1, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
-                    float tall = large.RoomHigh.Y - large.RoomLow.Y;
+                    float tall = large.RoomHigh.Y - large.RoomLow.Y, before = 1;
                     for (int i = 0; i <= 400; i++)
                     {
                         double down = i * 0.05, lean = Math.Min(i * 0.002, 0.5);         // 1.5 m/s
@@ -165,11 +165,32 @@ namespace FluidBox
                         double under = radius - (box.Corner + box.X * (box.Nx * box.Dx / 2) + box.Z * (box.Nz * box.Dx / 2) + box.Y * box.Rest).Length();
                         if (highest > 0 && m.X < 8) false_ = Math.Max(false_, under);        // a long room leans deeper than the box is made
                         if (i == 400) moves = Math.Max(moves, Math.Abs(box.H.HullAt0.Y));
+                        // How much of its sea is drawn: all of it as long as the box lies at the real one, none once it is 0.75 m down, and softly between
+                        if (under < 0.001) missing = Math.Max(missing, 1 - box.RealSea);
+                        if (under > 0.8) lingers = Math.Max(lingers, box.RealSea);
+                        jump = Math.Max(jump, Math.Abs(box.RealSea - before));
+                        before = box.RealSea;
+                    }
+                    // Of a wreck the room is gone: the box stays with the sea and the hull goes down through its floor
+                    var stays = new ClientPlugin.Render.HullBox();
+                    for (int i = 0; i <= 400; i += 20)
+                    {
+                        var middle = (Vector3D)(large.RoomLow + large.RoomHigh) / 2;
+                        var world = MatrixD.CreateTranslation(-middle) * MatrixD.CreateTranslation(middle);
+                        world.Translation += new Vector3D(0, radius - sea - i * 0.05, 0);
+                        var ship = new HullState(1, 1, large.Open, 0, world, new Vector3(0, -1.5f, 0), Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                        if (i == 0 && !stays.LayOut(ship, large, water, world, false, true)) { dragged = 99; break; }
+                        if (!stays.Place(ship, large, water, world, true)) break;       // its floor has let her go
+                        dragged = Math.Max(dragged, Math.Max(radius - (stays.Corner + stays.X * (stays.Nx * stays.Dx / 2) + stays.Z * (stays.Nz * stays.Dx / 2) + stays.Y * stays.Rest).Length(), 1 - stays.RealSea));
                     }
                 }
                 say("burst: a hold that goes down out of its box", Math.Max(left, 0), 0.01, "m");
                 say("burst: its box's sea lower than the real one with its ceiling still over that", false_, 0.01, "m");
                 say("burst: its walls' way up or down in the box at 20 m", moves, 0.02, "m/s");
+                say("burst: its box's sea missing from the picture while it is the real one", missing, 0.01, "");
+                say("burst: that sea still in the picture with the box 0.8 m down", lingers, 0.01, "");
+                say("burst: how much of it goes in one step", jump, 0.25, "");
+                say("burst: a wreck's box going down with her", dragged, 0.01, "m");
             }
 
             // An explosion breaks a ship in two through her hold (DryRooms.TakeParts): each part is a grid of its own with half of it, open where she broke, and it fills from there

@@ -100,7 +100,7 @@ HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "
                 "K_G2P PFMT=48", "K_SEED PFMT=48", "K_WHITEPHI", "K_WHITENORMAL", "K_DIFFUSE", "K_WHITEEMIT", "K_SWELL",
                 "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM", "K_SPRAYLIST SOURCE=0", "K_SPRAYLIST SOURCE=1",
                 "K_ROOMSPLAT PFMT=48", "K_ROOMFIELD", "K_ROOMSMOOTH", "K_ROOMBLEND",
-                "K_FILL PFMT=48 AROUND", "K_CARRY PFMT=48", "K_CARRY WHITE", "K_CARRYPATCH"]
+                "K_FILL PFMT=48 AROUND", "K_CARRY PFMT=48", "K_CARRY WHITE", "K_CARRYPATCH", "K_PSMOOTH STEEP"]
 
 
 # SeaParts (Render/SeaParts.cs), in the order of ShaderSet.MacrosOf: plain, a ship's water, lamps, both, all with the debug views

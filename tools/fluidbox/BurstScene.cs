@@ -52,8 +52,10 @@ namespace FluidBox
 
         /// <summary>--sink 1: instead the floating ship of the game's scene "sinking", 11 x 5 x 5 blocks with two holds, holed ahead. It goes down as it did there</summary>
         readonly bool sink;
+        /// <summary>--rate N: steps a second. The game makes 25 at the most, 19 at 43 fps and as few as 16 (HullBox.StepTime)</summary>
+        readonly float rate;
         // By how full its fore hold is: its middle over the sea (m), the bow up (degrees)
-        static readonly float[,] Sinks = { { 0, 0, 0 }, { 0.08f, -0.9f, -4 }, { 0.18f, -1.2f, -6 }, { 0.38f, -1.4f, -9 }, { 0.49f, -1.7f, -10 }, { 0.59f, -2.1f, -11 }, { 0.71f, -2.7f, -14 }, { 0.84f, -3.5f, -19 }, { 0.97f, -4.5f, -26 }, { 1, -5.6f, -35 } };
+        static readonly float[,] Sinks = { { 0, 0, 0 }, { 0.08f, -0.9f, -4 }, { 0.18f, -1.2f, -6 }, { 0.38f, -1.4f, -9 }, { 0.49f, -1.7f, -10 }, { 0.59f, -2.1f, -11 }, { 0.71f, -2.7f, -14 }, { 0.84f, -3.5f, -19 }, { 0.97f, -4.5f, -26 }, { 1, -5.6f, -35 }, { 1.1f, -5.9f, -38 }, { 1.2f, -6.5f, -42 }, { 1.3f, -6.6f, -43 } };
         /// <summary>--heave 0, --pitch 0: without that part of it; --lower M: from the start so much lower (m)</summary>
         static readonly float[] still = { 0, 1, 1 }, lower = { 0, 0, 0 };
         static MatrixD Sunk(double full, in MatrixD world)
@@ -128,6 +130,7 @@ namespace FluidBox
             high = levels != null || Program.F(o, "high", 0) > 0;
             sill = Program.F(o, "high", 0) > 1;
             sink = Program.F(o, "sink", 0) > 0;
+            rate = Program.F(o, "rate", 30);
             still[1] = Program.F(o, "heave", 1); still[2] = Program.F(o, "pitch", 1); lower[1] = -Program.F(o, "lower", 0);
             Fine = Program.F(o, "fine", 0) > 0;
             blast = Program.F(o, "blast", 0);
@@ -172,7 +175,7 @@ namespace FluidBox
             var s = new FluidSettings
             {
                 // HullFluid.Allocate, in a room
-                Nx = box.Nx, Ny = box.Ny, Nz = box.Nz, Dx = box.Dx, Dt = 1f / 30, Iterations = 8, Omega = 1.7f, ParticleBytes = 48, BandCells = -1, OpenSortEvery = 4, Apron = 1,
+                Nx = box.Nx, Ny = box.Ny, Nz = box.Nz, Dx = box.Dx, Dt = 1f / rate, Iterations = 8, Omega = 1.7f, ParticleBytes = 48, BandCells = -1, OpenSortEvery = 4, Apron = 1,
                 HullRoof = true, SurfaceLevel = true, Boundary = 3, RestLevel = box.Rest, SpongeCells = HullBox.Strip(box.Dx), SpongeRate = 4, White = true,
             };
             float share = Math.Min((float)Math.Pow(s.Dx / 0.5, 3), 1);
@@ -187,7 +190,7 @@ namespace FluidBox
                 smooth = gpu.Compile(f, "K_ROOMSMOOTH"), blend = gpu.Compile(f, "K_ROOMBLEND"), foamSplat = gpu.Compile(f, "K_FOAMSPLAT"), foam = gpu.Compile(f, "K_FOAM"),
                 drops = gpu.Compile(f, "K_SPRAYLIST", ("SOURCE", "0")), flying = gpu.Compile(f, "K_SPRAYLIST", ("SOURCE", "1"), pf);
             ComputeShader top = gpu.Compile(f, "K_TOP"), patchSplat = gpu.Compile(f, "K_PSPLAT", pf), height = gpu.Compile(f, "K_PATCH"), even = gpu.Compile(f, "K_PSMOOTH"),
-                fillIn = gpu.Compile(f, "K_PSMOOTH", ("FILL", "1")), slope = gpu.Compile(f, "K_PSLOPE"), patchBlend = gpu.Compile(f, "K_PBLEND");
+                fillIn = gpu.Compile(f, "K_PSMOOTH", ("FILL", "1")), steep = older != null ? null : gpu.Compile(f, "K_PSMOOTH", ("STEEP", "1")), slope = gpu.Compile(f, "K_PSLOPE"), patchBlend = gpu.Compile(f, "K_PBLEND");
             var shut = new FieldOnGpu(gpu, room.Shut, s.Nx * s.Nz);
             var open = new FieldOnGpu(gpu, room.Open, s.Nx * s.Nz);
             Shut = shut.Srv;
@@ -224,7 +227,7 @@ namespace FluidBox
             float faded = 0;            // s since it has run out
             // --handover S: from then on the box of a ship that goes under has that water (HullFluid.PrepareSinking with one to take over). She lies still here,
             // so that all that changes is the box. --band M: with particles only so deep (m; 0: to its floor). --fresh 1: that box starts from the calm sea
-            int handAt = (int)Math.Round(Program.F(o, "handover", -1) * 30);
+            int handAt = (int)Math.Round(Program.F(o, "handover", -1) * rate);
             HullBox.Lay? from_ = null;
             ComputeShader around = null, carry = null, carryWhite = null, carryPatch = null;
             if (handAt > 0)
@@ -257,7 +260,7 @@ namespace FluidBox
                 patches = Enumerable.Range(0, 5).Select(i => Patch(gpu, s)).ToArray();
                 patchTop = gpu.Structured<int>(s.Nx * s.Nz); patchHigh = gpu.Structured<int>(8 * s.Nx * s.Nz);
                 box.PlaceSinking(ship, water, world, 0);
-                box.Step(ship, water, world, 1234.5);
+                box.Step(ship, water, world, 1234.5, 1 / rate);
                 if (!fresh) box.TakeOver(lay);
                 fluid.SendConstants();
                 gpu.Field = null;
@@ -292,7 +295,31 @@ namespace FluidBox
                 string moved = "";
                 if (lastSeen != null) moved = $", moved by {seen.Zip(lastSeen, (a, b) => Math.Abs(a - b)).Max():0.00} m at the most, {seen.Zip(lastSeen, (a, b) => Math.Abs(a - b)).Average():0.000} on average";
                 lastSeen = seen.ToArray();
-                Console.WriteLine($"    {n / 30f,5:0.00} s: {-seen.Sum() * 0.25f,5:0} m3 missing, the sea from {seen.Min():0.00} to {seen.Max():+0.00;-0.00} m{moved}; {fluid.WCounter.Read<int>()[0]} drops, foam and bubbles made");
+                Console.WriteLine($"    {n / rate,5:0.00} s: {-seen.Sum() * 0.25f,5:0} m3 missing, the sea from {seen.Min():0.00} to {seen.Max():+0.00;-0.00} m{moved}; {fluid.WCounter.Read<int>()[0]} drops, foam and bubbles made");
+            }
+            void FoamPicture(int n)
+            {
+                float[] seen = SinkScene.Heights(gpu, foams[foamNow].texture, 2), h = SinkScene.Heights(gpu, patches[patchNow].texture);
+                int size = HullBox.FoamN;
+                double inside = 0, edge = 0; int nIn = 0, nEdge = 0;
+                var picture = new byte[size * size];
+                for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+                {
+                    float v = seen[y * size + x];
+                    // Back to box metres, as K_FOAM
+                    float tu = x + 0.5f - box.H.FoamBoxU.Z, tv = y + 0.5f - box.H.FoamBoxV.Z;
+                    float bx = (box.H.FoamBoxU.X * tu + box.H.FoamBoxV.X * tv) * HullBox.FoamTexel * HullBox.FoamTexel, bz = (box.H.FoamBoxU.Y * tu + box.H.FoamBoxV.Y * tv) * HullBox.FoamTexel * HullBox.FoamTexel;
+                    float side = Math.Min(Math.Min(bx, s.Nx * s.Dx - bx), Math.Min(bz, s.Nz * s.Dx - bz));
+                    if (side > 2) { inside += v; nIn++; }
+                    if (side > 0 && side < 1) { edge += v; nEdge++; }
+                    picture[y * size + x] = (byte)(255 * Math.Min(1, Math.Max(0, v)));
+                }
+                using (var file = System.IO.File.Create(System.IO.Path.Combine("tools/fluidbox/out", $"foam-{(int)Math.Round(n * 10 / rate):000}.pgm")))
+                {
+                    var head = System.Text.Encoding.ASCII.GetBytes($"P5 {size} {size} 255\n");
+                    file.Write(head, 0, head.Length); file.Write(picture, 0, picture.Length);
+                }
+                Console.WriteLine($"    {n / rate,5:0.0} s: foam {inside / nIn:0.00} on average, {edge / nEdge:0.00} in the last metre before the box's edge; the sea from {h.Min():0.00} to {h.Max():+0.00;-0.00} m");
             }
             // --calmlevel M: with --calm, the level it calms to stands so high over the sea (m), as after minutes of flooding
             float calmLevel = Program.F(o, "calmlevel", -99);
@@ -303,7 +330,7 @@ namespace FluidBox
                 return new BurstState { Ship = ship, Room = room, Number = gone ? 0 : flood.BurstNumber, Level = level, Calm = calm };
             }
             box.Place(ship, room, water, world);
-            box.Step(ship, water, world, 1234.5);
+            box.Step(ship, water, world, 1234.5, 1 / rate);
             box.SetRoom(State(0), water, world, 1234.5);
             box.PlaceFoam(0);
             // The calm sea, with the room still shut
@@ -349,12 +376,14 @@ namespace FluidBox
             StageTimer stepping = new StageTimer(gpu), drawing = new StageTimer(gpu);
             // --until S: runs on that long, to see what it costs with the ship nearly full
             float until = Program.F(o, "until", 0);
-            int steps = (int)Math.Round(Math.Max(times.Max(), until) * 30);
+            int steps = (int)Math.Round(Math.Max(times.Max(), until) * rate);
             var last = new Dictionary<string, double>();
             var from = world;
-            if (sink) { steps = 30 * (int)Program.F(o, "seconds", 40); times = new float[0]; }
+            // --further S: the ship of --sink 1 goes on for so long once its hold is full, and calms as where the sea closes over it (BurstTime.Next, hurry)
+            float further = Program.F(o, "further", 0), past = 0;
+            if (sink) { steps = (int)(rate * Program.F(o, "seconds", 40)); times = new float[0]; }
             // --wreck S: after so long all that stands on her floor ahead of the first 5 m is gone, and the simulation runs out (BurstRoom.Wreck)
-            int wreckAt = (int)Math.Round(Program.F(o, "wreck", -1) * 30);
+            int wreckAt = (int)Math.Round(Program.F(o, "wreck", -1) * rate);
             for (int n = 1; n <= steps; n++)
             {
                 if (n == wreckAt)
@@ -367,7 +396,7 @@ namespace FluidBox
                     ship = Ship(room.Open, world);
                     hull.Use(box, room.Open);
                     box.Place(ship, room, water, world);
-                    box.Step(ship, water, world, 1234.5);
+                    box.Step(ship, water, world, 1234.5, 1 / rate);
                     box.SetRoom(State(0), water, world, 1234.5);
                     fluid.SendConstants();
                     open = new FieldOnGpu(gpu, room.Open, s.Nx * s.Nz);
@@ -377,15 +406,16 @@ namespace FluidBox
                 }
                 if (sink)
                 {
+                    if (its.Water > 0.985 * its.Total && (past += s.Dt) > further) break;
                     // Where it lies a step later, and how it moves there
-                    var next = Sunk(its.Water / its.Total, from);
+                    var next = Sunk(its.Water / its.Total + past / 12, from);
                     var turn = MatrixD.Transpose(world.GetOrientation()) * next.GetOrientation();
-                    ship = new HullState(1, 1, room.Open, 0, next, (Vector3)((next.Translation - world.Translation) * 30), (Vector3)(new Vector3D(0, 0, Math.Atan2(turn.M12, turn.M11)) * 30), new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                    ship = new HullState(1, 1, room.Open, 0, next, (Vector3)((next.Translation - world.Translation) * rate), (Vector3)(new Vector3D(0, 0, Math.Atan2(turn.M12, turn.M11)) * rate), new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
                     world = next;
                     box.Place(ship, room, water, world);
-                    box.Step(ship, water, world, 1234.5);
+                    box.Step(ship, water, world, 1234.5, 1 / rate);
                     box.SetRoom(State(0), water, world, 1234.5);
-                    if (n % 30 == 1)
+                    if (n % (int)rate == 1)
                     {
                         var back = MatrixD.Transpose(world.GetOrientation());
                         int within = 0; float lowest = 99, side = 99;
@@ -414,15 +444,15 @@ namespace FluidBox
                             side = Math.Min(side, Math.Min(Math.Min(x, s.Nx * s.Dx - x), Math.Min(z, s.Nz * s.Dx - z)));
                         }
                         float full = s.Dx * s.Dx * s.Dx / 8;
-                        Console.WriteLine($"  {n / 30,3} s: simulated {within * full,4:0} m3, by hand {its.Water,4:0} of {its.Total:0}; the hold's lowest corner {lowest,5:0.0} m over the box's floor, its nearest {side:0.0} m from a side (strip {HullBox.Strip(s.Dx) * s.Dx:0.0})");
-                        if (its.Water > 0.985 * its.Total) break;
+                        Console.WriteLine($"  {n / rate,4:0.0} s: simulated {within * full,4:0} m3, by hand {its.Water,4:0} of {its.Total:0}; the hold's lowest corner {lowest,5:0.0} m over the box's floor, its nearest {side:0.0} m from a side (strip {HullBox.Strip(s.Dx) * s.Dx:0.0})");
+                        if (its.Water > 0.985 * its.Total && further <= 0) break;
                     }
                 }
                 if (n == handAt) HandOver();
                 if (from_ != null)
                 {
                     box.PlaceSinking(ship, water, world, s.Dt);
-                    box.Step(ship, water, world, 1234.5);
+                    box.Step(ship, water, world, 1234.5, 1 / rate);
                 }
                 else if (gone && runsOut.Running) runsOut.Wreck(1, 10, s.Dt);
                 else if (gone) faded += s.Dt;
@@ -448,12 +478,13 @@ namespace FluidBox
                 Flat(height, patches[0].uav, patchHigh.Srv, patchTop.Srv);
                 int at_ = 0;
                 for (int i = 0; i < 6; i++, at_ = 1 - at_) Flat(i < 2 ? even : fillIn, patches[1 - at_].uav, patches[at_].srv);
+                if (steep != null && gone) { Flat(steep, patches[1 - at_].uav, patches[at_].srv); at_ = 1 - at_; }
                 Flat(slope, patches[5 - patchNow].uav, patches[at_].srv, patches[patchNow].srv);
                 patchNow = 5 - patchNow;
                 drawing.Mark("patch");
                 // Each frame, not each step
                 box.H.PatchParams = new Vector4(1, 1, s.Dt, 0);
-                if (from_ == null) box.SetRoom(State(runsOut.Calm), water, world, 1234.5);
+                if (from_ == null) box.SetRoom(State(past > 0 ? Math.Min(past / 1.25f, 1) : runsOut.Calm), water, world, 1234.5);
                 fluid.SendConstants();
                 Flat(patchBlend, patches[4].uav, patches[5 - patchNow].srv, patches[patchNow].srv);
                 if (from_ == null)
@@ -472,6 +503,20 @@ namespace FluidBox
                 still:
                 drawing.Mark("foam");
                 drawing.End();
+                // --map 1: twice a second the foam in the box as seen from above, 0 to 1, a row of the map per line of a picture (out/foam-<tenths of s>.pgm), and how much there is
+                // --boil S: at that time foam all over the box's sea, as in the game once (filmsinking, 2026-12-29): it must not end at the box's edge as if cut off
+                if (n == (int)Math.Round(Program.F(o, "boil", -1) * rate))
+                {
+                    var white = new float[8 * fluid.Diffuse.Count];
+                    var random = new Random(5);
+                    for (int i = 0; i < fluid.Diffuse.Count; i++)
+                    {
+                        white[8 * i] = (float)random.NextDouble() * s.Nx; white[8 * i + 1] = s.RestLevel / s.Dx - 0.1f; white[8 * i + 2] = (float)random.NextDouble() * s.Nz; white[8 * i + 3] = 4;
+                        white[8 * i + 7] = 1;       // foam
+                    }
+                    gpu.Ctx.UpdateSubresource(white, fluid.Diffuse.Buffer);
+                }
+                if (Program.F(o, "map", 0) > 0 && n % (int)(rate / 2) == 0) FoamPicture(n);
                 flood.Run(s.Dt, sink ? Vector3.Dot(up, its.Door) - (float)(Vector3D.Transform((Vector3D)its.Door, world).Length() - radius) : Sea);
                 if (until > 0 && n % 120 == 0)
                 {
@@ -492,8 +537,8 @@ namespace FluidBox
                         if (inside) { columns++; high += run * s.Dx; wet += run; }
                     }
                     float m3 = s.Dx * s.Dx * s.Dx;
-                    Console.WriteLine($"  after {n / 30} s: {there * m3 / 8:0} m3 of particles take up {wet * m3:0} m3, {high / columns:0.00} m deep; by hand {its.Water:0} m3, {its.Surface(up, flood.Cell).Middle.Y - room.RoomLow.Y:0.00} m; fastest {fast:0} m/s");
-                    Console.WriteLine($"  {n / 30 - 4} to {n / 30} s: {Since(stepping)}; surface: {Since(drawing)}");
+                    Console.WriteLine($"  after {n / rate:0} s: {there * m3 / 8:0} m3 of particles take up {wet * m3:0} m3, {high / columns:0.00} m deep; by hand {its.Water:0} m3, {its.Surface(up, flood.Cell).Middle.Y - room.RoomLow.Y:0.00} m; fastest {fast:0} m/s");
+                    Console.WriteLine($"  {n / rate - 4:0} to {n / rate:0} s: {Since(stepping)}; surface: {Since(drawing)}");
                 }
 
                 if (wreckAt > 0 && n >= wreckAt - 15 && n <= wreckAt + 165 && (n - wreckAt) % 15 == 0)
@@ -501,9 +546,9 @@ namespace FluidBox
                     var all = fluid.ReadParticles();
                     int there = Count(all, box, s, out int stuck, out float fast);
                     var wild = all.Where(p => p.PadP > 0).Select(p => Math.Sqrt(p.Vx * p.Vx + p.Vy * p.Vy + p.Vz * p.Vz)).OrderByDescending(v => v).Skip(200).First();
-                    Console.WriteLine($"    {(n - wreckAt) / 30f,4:0.0} s after the hull went: {there * s.Dx * s.Dx * s.Dx / 8,4:0} m3 where the room was, {all.Count(p => p.PadP > 0)} particles, {stuck} in a wall, fastest {fast:0.0} m/s, all but 200 under {wild:0.0}");
+                    Console.WriteLine($"    {(n - wreckAt) / rate,4:0.0} s after the hull went: {there * s.Dx * s.Dx * s.Dx / 8,4:0} m3 where the room was, {all.Count(p => p.PadP > 0)} particles, {stuck} in a wall, fastest {fast:0.0} m/s, all but 200 under {wild:0.0}");
                 }
-                foreach (float at in times.Where(x => (int)Math.Round(x * 30) == n))
+                foreach (float at in times.Where(x => (int)Math.Round(x * rate) == n))
                 {
                     var parts = fluid.ReadParticles();
                     int there = Count(parts, box, s, out inWall, out float fastest);
@@ -594,18 +639,18 @@ namespace FluidBox
                 if (!box.LayOutSinking(ship, water, world, Fine, box.Last)) throw new Exception("no box");
                 box.PlaceSinking(ship, water, world, 0);
                 box.Step(ship, water, world, water.WaveTimer);
-                box.PlaceFoam(1 / 30f);
+                box.PlaceFoam(1 / rate);
                 box.H.RoomPlane = Vector4.Zero;
                 box.SetView(camera);
                 box.H.FoamParams.X = 1;
-                box.H.PatchParams = new Vector4(1, 1, 1 / 30f, 0);
+                box.H.PatchParams = new Vector4(1, 1, 1 / rate, 0);
                 return box.H;
             }
             box.SetRoom(new BurstState { Ship = ship, Room = room, Number = gone ? 0 : Volume.Flood.BurstNumber, Level = m.Level, Calm = m.Calm }, water, world, water.WaveTimer);
             if (gone) box.H.RoomPlane = Vector4.Zero;       // as HullFluid.BindView
             box.SetView(camera);
             box.H.FoamParams.X = m.Foamy;
-            box.H.PatchParams = new Vector4(1, m.Patch != null ? 1 - m.Calm : 0, 1 / 30f, 0);
+            box.H.PatchParams = new Vector4(1, m.Patch != null ? 1 - m.Calm : 0, 1 / rate, 0);
             return box.H;
         }
 

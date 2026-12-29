@@ -189,7 +189,9 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     within a sixth or so. When the room is 97 % full or the push is gone, the simulated surface flattens into the level in 2 s and the box is free.
   - *Walls.* The box has 2 m of wall around the room and 6.5 m of sea at the sides with a hole. The strip where the sea is calmed and filled up ends before the walls
     (`HullBox.Strip`), or water would come through a sound one.
-  - *A ship that floats* gets a deeper box, and it goes down with her once the room's ceiling is under water (2026-12-29); a station's box stays as it is.
+  - *A ship that floats* gets a deeper box, and it goes down with her once the room's ceiling is under water (2026-12-29); a station's box stays as it is. The sea in a box that has gone down is not the real one: over
+    its first 0.75 m its heights and its foam fade out of the drawn sea (`HullBox.RealSea`, `RoomPlane.z`). Where the room is gone, the box stays with the sea and what is left of the hull goes down through its floor.
+  - *Foam before the hole* thins out over the last metres to the box's sides, and in patches, not along a line (`K_FOAM`): dense foam covers all however few flecks make it, so the white itself has to thin, not their number.
   - *The surface* is not a height patch as D19 said: water that shoots out of a hole and falls has air under it. After each step the particles
     become distances to their weighted middle on cells of 0.25 m (Zhu and Bridson 2005), smoothed twice, and `BurstPS` marches through them in the sea's first step.
     So the sea's light, foam, refraction and lamps are on it like on the sea.
@@ -233,6 +235,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   - *Foam* comes where the sea washes along steel that sinks away under it, and in torn patches as long as her air boils up from less than 9 m below. It opens and fades like that over a wreck.
   - *One simulation*: a burst in one of her rooms gives way within 1.3 s and no new one starts, in no other ship either, unless the eye is in a room there. A hold that is gone all at once, of this ship or of the other half of one that broke, hands its water over: the box around her covers that one too
     and starts with its particles, drops and foam and with its heights, so nothing starts from a flat sea (`HullBox.TakeOver`, the kernels `K_CARRY`, `K_CARRYPATCH` and `K_FILL` with `AROUND`). The foam map outlives the box.
+  - *No walls of water:* over a wreck and where a ship goes under, the drawn sea rises 1.5 m in a metre at the most (`K_PSMOOTH` with `STEEP`): its triangles are 0.5 to 1 m large and showed as teeth along a steeper edge.
   - *She nearly stops*, while another hold fills, and sinks on: the water that was fading comes back (`Plunge`).
 - **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
   works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
@@ -954,5 +957,12 @@ from inside and through the window from outside; two rooms with a door between; 
   - *The first game run still had fault 2* (6.9 s in `blast`, 6.2 s in `filmblast`): the explosion breaks her in two, the hold was in one half and the sea closes over the other, and only the same grid's box took over. Now any ship that sinks right there does
     (`HullState.SinksBy`): 0.3 s and 0.1 s in the second run. `blast` and both films fail now when it takes longer than 2 s, when it never comes, or when it begins anew half way.
   - Cost of the box that took over: 0.9 ms a frame with cells of 0.75 m (`filmblast`), 3 ms with 0.5 m (`blast`), so 3 to 9 fps of 60, for some 8 s; the burst before it costs 3 ms. No fps without the film's recording were taken this time.
-  - *Seen in the films, not fixed:* around a room that floods the foam ends in a straight line at the box's edge (`filmsinking`, as the bow goes under; `ToSides` is 1 there). A deep hole in the sea has an edge like teeth where the sea's triangles are too coarse for
-    it (`filmblast` of the first run); the second run did not show it.
+  - *Seen in the films, fixed below:* around a room that floods the foam ended in a straight line at the box's edge (`filmsinking`, as the bow goes under). A deep hole in the sea had an edge like teeth (`filmblast` of the first run); the second run did not show it.
+- 2026-12-29, **straight foam edge and teeth** (the user: "Fix both edges"). Built and checked offline; not played.
+  - *The straight edge:* offline with foam laid over all of the box's sea (`--sink 1 --map 1 --boil 6`), 0.41 of the last metre before the box's edge was white, up to a line; now 0.00, and the patch is ragged. Fading the flecks alone was not enough: 0.19, still a rectangle.
+  - *The teeth:* a wreck's box went down with it and drew its own, lower sea into the real one, a pit with upright walls. It stays now, and slopes are limited. Offline across the rim (`--high 1 --blast 3.7 --wreck 2.5 --rim 1`) the jagged wall is a round slope.
+  - An ordinary flooding room differs from the pictures of the old kernels no more than two runs of those do. No cost that shows in the steps' times.
+  - *Not found: why the sea turned white there at all.* In `filmsinking` it shot out from the hole 12.9 s after the burst and covered the box within 0.25 s, heights and all; in `sinking`, at the same stage, it stayed calm. By the log and the pictures' times it was
+    not the box around the ship (1.5 s later) nor the second hole (2 s later). Offline none of these made it happen: the hold read anew as she tilts, a second hole, the level's rise in a full room, steps up to a tick early or late, the ship drawn 1 m off for one
+    step, 17 and 19 steps a second. One thing showed: at 17 to 19 steps a second, as while a film is recorded, the full hold is packed 15 to 17 % too tight (489 and 498 m³ in 426); at 30 it is 4 %. The films now write what the simulation is told at every tick
+    (`tests/out/<scene>/frames/steps.csv`), for the next time.

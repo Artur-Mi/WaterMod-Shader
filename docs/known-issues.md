@@ -75,7 +75,8 @@ line here.
 - **A ship went down through a flat sea** (2026-12-29, asked by the user, [M8, D26](milestones/m8-hull-water.md#progress-log)): only the water at a hole was simulated, nothing once the holds were full. The sea around all of her is
   now, while she goes under. Played the same day (`filmsinking`, `filmblast`), look not yet confirmed by the user. It started anew when she nearly stopped half way, and came too late after an explosion:
   both fixed and played the same day.
-- **Straight edges and teeth in the churned sea** (2026-12-29, seen in the films, not fixed): the foam around a room that floods ends in a straight line at the simulation's box; and the edge of a deep hole in the sea can look like teeth, as the sea's triangles are too coarse for it.
+- **Straight edges and teeth in the churned sea** (2026-12-29, seen in the films): fixed, checked offline only. Look at the foam before a hole as a ship goes down by it, and at the edge of the hole that an explosion leaves.
+- **The sea before a holed hull boiled up white once** (2026-12-29, `filmsinking`), all over the simulation's box within 0.25 s, just as the hold was full. The cause is not known; it did not happen offline or in the scene `sinking` ([M8](milestones/m8-hull-water.md#progress-log)). It no longer ends in a straight line, and its heights fade as she sinks.
 - **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is

@@ -126,7 +126,7 @@ namespace FluidBox
             var pf = ("PFMT", "48");
             ComputeShader fill = gpu.Compile(f, "K_FILL", pf), swell = gpu.Compile(f, "K_SWELL"), foamSplat = gpu.Compile(f, "K_FOAMSPLAT"), foam = gpu.Compile(f, "K_FOAM"),
                 top = gpu.Compile(f, "K_TOP"), patchSplat = gpu.Compile(f, "K_PSPLAT", pf), height = gpu.Compile(f, "K_PATCH"), even = gpu.Compile(f, "K_PSMOOTH"),
-                fillIn = gpu.Compile(f, "K_PSMOOTH", ("FILL", "1")), slope = gpu.Compile(f, "K_PSLOPE"), patchBlend = gpu.Compile(f, "K_PBLEND");
+                fillIn = gpu.Compile(f, "K_PSMOOTH", ("FILL", "1")), steep = older != null ? null : gpu.Compile(f, "K_PSMOOTH", ("STEEP", "1")), slope = gpu.Compile(f, "K_PSLOPE"), patchBlend = gpu.Compile(f, "K_PBLEND");
             var its = new FieldOnGpu(gpu, field, s.Nx * s.Nz);
             gpu.Field = its;
             int pool = (int)(s.Nx * s.Nz * s.BandCells * 8 * 1.3f);
@@ -186,6 +186,7 @@ namespace FluidBox
                 Flat(height, patches[0].uav, patchHigh.Srv, patchTop.Srv);
                 int at_ = 0;
                 for (int i = 0; i < 6; i++, at_ = 1 - at_) Flat(i < 2 ? even : fillIn, patches[1 - at_].uav, patches[at_].srv);
+                if (steep != null) { Flat(steep, patches[1 - at_].uav, patches[at_].srv); at_ = 1 - at_; }
                 Flat(slope, patches[5 - patchNow].uav, patches[at_].srv, patches[patchNow].srv);
                 patchNow = 5 - patchNow;
                 box.H.PatchParams = new Vector4(1, 1, step, 0);
@@ -235,18 +236,18 @@ namespace FluidBox
 
         public static WaterSnapshot Calm(double radius) => new WaterSnapshot(1, Vector3D.Zero, radius, 0, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
 
-        internal static float[] Heights(Gpu gpu, Texture2D patch)
+        internal static float[] Heights(Gpu gpu, Texture2D patch, int channels = 4)
         {
             var d = patch.Description; d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read;
             using (var read = new Texture2D(gpu.Device, d))
             {
                 gpu.Ctx.CopyResource(patch, read);
                 var data = gpu.Ctx.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                var h = new float[d.Width * d.Height]; var row = new ushort[4 * d.Width];
+                var h = new float[d.Width * d.Height]; var row = new ushort[channels * d.Width];
                 for (int y = 0; y < d.Height; y++)
                 {
                     SharpDX.Utilities.Read(data.DataPointer + y * data.RowPitch, row, 0, row.Length);
-                    for (int x = 0; x < d.Width; x++) h[y * d.Width + x] = new VRageMath.PackedVector.HalfVector2 { PackedValue = row[4 * x] }.ToVector2().X;
+                    for (int x = 0; x < d.Width; x++) h[y * d.Width + x] = new VRageMath.PackedVector.HalfVector2 { PackedValue = row[channels * x] }.ToVector2().X;
                 }
                 gpu.Ctx.UnmapSubresource(read, 0);
                 return h;

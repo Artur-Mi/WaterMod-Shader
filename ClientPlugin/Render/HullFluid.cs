@@ -50,7 +50,7 @@ public static class HullFluid
         Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell,
         PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, SprayDrops, SprayWater,
         RoomSplat, RoomField, RoomSmooth, RoomBlend,
-        FillAround, Carry, CarryWhite, CarryPatch, Count
+        FillAround, Carry, CarryWhite, CarryPatch, PatchSteep, Count
     }
 
     private static readonly ShaderMacro Pf = new ShaderMacro("PFMT", 48), Surf = new ShaderMacro("SURFQ", 1);
@@ -67,6 +67,7 @@ public static class HullFluid
         M("K_SPRAYLIST", new ShaderMacro("SOURCE", 0)), M("K_SPRAYLIST", new ShaderMacro("SOURCE", 1)),
         M("K_ROOMSPLAT", Pf), M("K_ROOMFIELD"), M("K_ROOMSMOOTH"), M("K_ROOMBLEND"),
         M("K_FILL", Pf, new ShaderMacro("AROUND", 1)), M("K_CARRY", Pf), M("K_CARRY", new ShaderMacro("WHITE", 1)), M("K_CARRYPATCH"),
+        M("K_PSMOOTH", new ShaderMacro("STEEP", 1)),
     };
     private static ShaderMacro[] M(string kernel, params ShaderMacro[] more)
     {
@@ -398,6 +399,11 @@ public static class HullFluid
         RunOver(rc, Kernel.PatchHeight, w, h, patches[0], patchHigh, patchTop);
         for (int i = 0; i < Smooths + Fills; i++, at = 1 - at)
             RunOver(rc, i < Smooths ? Kernel.PatchSmooth : Kernel.PatchFill, w, h, patches[1 - at], patches[at]);
+        if (box.Sinks || inRoom && burst.Number == 0)
+        {
+            RunOver(rc, Kernel.PatchSteep, w, h, patches[1 - at], patches[at]);
+            at = 1 - at;
+        }
         RunOver(rc, Kernel.PatchSlope, w, h, patches[5 - patchNow], patches[at], patches[patchNow]);
         patchNow = 5 - patchNow;
     }
@@ -843,11 +849,11 @@ public static class HullFluid
             Log.Info($"Hull water: a room of {size.X:F0} x {size.Y:F0} x {size.Z:F0} m " + (tooLarge ? "is too large to simulate: its water only rises"
                 : $"floods; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m"));
         }
-        if (tooLarge || !box.Place(ship, burst.Room, shipWater, shipWorld))
+        if (tooLarge || !box.Place(ship, burst.Room, shipWater, shipWorld, burst.Number == 0))
             return false;
         strength = 0;
         moving = false;
-        roomLast = 1 - burst.Calm;
+        roomLast = (1 - burst.Calm) * box.RealSea;
         return true;
     }
 

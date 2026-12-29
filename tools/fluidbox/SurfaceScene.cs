@@ -417,10 +417,21 @@ namespace FluidBox
                 View Side(float t) => Burst(t, "the other side", new Vector3(8, 13, -24), new Vector3(18, 4, 6));
                 views = new[] { Wreck(at - 1 / 30f), Wreck(at), Wreck(at + 1 / 30f), Side(at - 1 / 30f), Side(at), Side(at + 1 / 30f), Wreck(at + 0.4f), Wreck(at + 1), Wreck(at + 2), Side(at + 1), Wreck(at + 4), Wreck(at + 8) };
             }
+            // --wreck S --rim 1: across the rim of the hole that the hull leaves, from where the game test's film looks at it (filmblast) and from lower down
+            else if (bursting && opt.ContainsKey("wreck") && Program.F(opt, "rim", 0) > 0)
+            {
+                float at = Program.F(opt, "wreck", 0);
+                views = new[] { 0.3f, 0.7f, 1.2f }.SelectMany(t => new[]
+                {
+                    Burst(at + t, "the film", new Vector3(20, 13.7f, -22), new Vector3(20, 4.7f, 8)),
+                    Burst(at + t, "low", new Vector3(8, 8.7f, -9), new Vector3(20, 4.7f, 10)),
+                }).ToArray();
+            }
             bool plunge = bursting && opt.ContainsKey("plunge");
             if (plunge) views = Going(Program.F(opt, "plunge", 1) > 1);
             var times_ = views.Where((v, i) => only < 0 || i >= only && i <= upTo).Select(v => v.At).Distinct().ToArray();
             var burst = !bursting ? null : plunge ? new SinkScene(gpu, opt, times_) : new BurstScene(gpu, opt, times_, holed ? times_ : null);
+            if (bursting && Program.F(opt, "sink", 0) > 0) return;      // numbers only
             var versions = new List<Version>();
             var wanted = (opt.TryGetValue("of", out var of) ? of : "now").Split(',');
             ComputeShader maskCs = null;

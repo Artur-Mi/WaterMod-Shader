@@ -614,7 +614,14 @@ float4 WaterSurfacePS(float4 position)
                     foamAt = float2(a.x > a.z ? dot(BoxAxisZ, float4(P, 1)) : dot(BoxAxisX, float4(P, 1)), dot(BoxAxisY, float4(P, 1)));
                 }
             }
+            else
 #endif
+            [branch] if (RoomPlane.z > 0 && RoomPlane.z < 1 && RoomPlane.y > 0)
+            {
+                // The foam in a hold lies in the same map. The sea that has closed over its deck shows none of it
+                float2 b = float2(dot(BoxAxisX, float4(P, 1)), dot(BoxAxisZ, float4(P, 1))), beside = max(RoomLow.xz - b, b - RoomHigh.xz);
+                hullFoam *= lerp(RoomPlane.z, 1, saturate(max(beside.x, beside.y) / 0.75 + 0.5));
+            }
             // Water that curls over is drawn as a steep front here: it carries the foam of the crest it falls from. Not before a room's hole: there the
             // sea is steep where it runs in smoothly, and was a white line along the hole's edge.
             float steepWater = RoomPlane.z > 0 ? 0 : length(hullWater.yz);
