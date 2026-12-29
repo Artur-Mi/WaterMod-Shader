@@ -31,6 +31,10 @@ float3 SkyLight(float3 up, float farFactor)
     return AmbientDiffuse(1, up, farFactor);
 }
 #include "HullFoam.hlsli"
+
+// The last word on what goes into the picture. One pixel that holds no number (0 / 0) or an endless one, and the game's glow makes a black octagon of
+// it, a third of the picture high. max and min give the other side for no number. With NO_DEBUG or not: it costs two instructions
+float4 Whole(float4 c, float least) { return min(max(c, least), 6e4); }
 #include "WaterLights.hlsli"
 #ifdef DRY_ROOMS
 #include "DryRooms.hlsli"
@@ -1490,7 +1494,10 @@ VolumeOut __pixel_shader(float4 position : SV_Position, nointerpolation float ro
 VolumeOut __pixel_shader(float4 position : SV_Position)
 {
 #endif
-    return UnderwaterVolumePS(position);
+    VolumeOut o = UnderwaterVolumePS(position);
+    o.InScatter = Whole(o.InScatter, -6e4);     // it takes light away, too
+    o.Transmit = Whole(o.Transmit, 0);
+    return o;
 }
 #elif defined(WATER_SPRAY)
 // M8 step 7: the spray over the finished picture (HullSprayPS.hlsl added it up at half size). Drops scatter the light every way,
@@ -1502,6 +1509,7 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     float w, h;
     SpraySum.GetDimensions(w, h);
     float2 sum = SpraySum.SampleLevel(LinearSampler, position.xy * 0.5 / float2(w, h), 0);
+    sum = Whole(sum.xyxy, 0).xy;        // the target holds numbers up to 65504
     [branch] if (sum.x < 0.002)
         return 0;
     float cover = 1 - exp(-sum.x), depth = sum.y / sum.x;
@@ -1516,7 +1524,7 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     LocalLightsSurfaceAndFoam(s, 1, V, position.xy, lamps);
     float day = saturate(dot(toSun, up) * 8 + 0.2);
     float3 c = 0.62 * (sun * day * (0.6 + 0.6 * pow(saturate(dot(-V, toSun)), 4)) + sky + lamps);
-    return float4(Fog(c, depth) * cover, cover);
+    return Whole(float4(Fog(c, depth) * cover, cover), 0);
 }
 #else
 #ifdef DRY_ROOMS
@@ -1527,6 +1535,6 @@ float4 __pixel_shader(float4 position : SV_Position, nointerpolation float roomS
 float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
 {
 #endif
-    return WaterSurfacePS(position);
+    return Whole(WaterSurfacePS(position), 0);
 }
 #endif

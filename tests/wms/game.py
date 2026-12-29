@@ -373,6 +373,13 @@ def _dark(a):
     return max(ImageStat.Stat(Image.open(io.BytesIO(a)).convert("RGB")).stddev) < 1
 
 
+def _black_patch(picture):
+    """How much of it is wholly black (%). One pixel without a number in it, and the game's glow makes a black octagon of it."""
+    from PIL import Image
+    small = Image.open(picture).convert("L").resize((180, 112))
+    return 100 * small.histogram()[0] / (180 * 112)
+
+
 def _hull(mcp, most):
     """(faults, numbers): the hull water probe off and on, at the frame rate the machine can do."""
     read = lambda: dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
@@ -1325,6 +1332,7 @@ def run(mcp, scene, log):
             elif max(errors) > 10:
                 faults.append(f"the drawn waves are {max(errors)} mm off the mod's, 10 are allowed")
         faults += ["log: " + x.split("[WaterModShader]")[1].strip()[:200] for x in text.splitlines() if "[WaterModShader] ERROR" in x or "[WaterModShader] WARNING" in x][:5]
+        faults += [f"a black patch in {p.name}" for p in sorted(folder.glob("*.jpg")) if _black_patch(p) > 0.7]
         (folder / "result.json").write_text(json.dumps(dict(now, faults=faults), indent=1))
         return faults, now
     finally:

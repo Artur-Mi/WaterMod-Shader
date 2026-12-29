@@ -174,6 +174,31 @@ namespace FluidBox
             // With --wreck 2: the sea runs in, calms, and the foam fades
             Wreck(4), Wreck(6), Wreck(8), Wreck(11), Wreck(14), Wreck(18), Wreck(22),
         };
+        /// <summary>Pixels that hold no number, or an endless one: the game's glow makes a black octagon of a single one. Null: none.</summary>
+        static string Broken(Gpu gpu, Texture2D color, string after)
+        {
+            var d = color.Description; d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read; d.OptionFlags = ResourceOptionFlags.None;
+            using (var read = new Texture2D(gpu.Device, d))
+            {
+                gpu.Ctx.CopyResource(color, read);
+                var data = gpu.Ctx.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                var row = new uint[d.Width];
+                int n = 0, x0 = 0, y0 = 0;
+                for (int y = 0; y < d.Height; y++)
+                {
+                    SharpDX.Utilities.Read(data.DataPointer + y * data.RowPitch, row, 0, d.Width);
+                    for (int x = 0; x < d.Width; x++)
+                    {
+                        uint v = row[x];        // R11G11B10: an exponent of all ones
+                        if ((v & 0x7c0) != 0x7c0 && (v & 0x3e0000) != 0x3e0000 && (v & 0xf8000000) != 0xf8000000) continue;
+                        if (n++ == 0) { x0 = x; y0 = y; }
+                    }
+                }
+                gpu.Ctx.UnmapSubresource(read, 0);
+                return n == 0 ? null : $"{n} pixels after {after}, the first at {x0}, {y0}";
+            }
+        }
+
         static View Wreck(float at) => Burst(at, "what is left of her", new Vector3(34, 15, 30), new Vector3(20, 5, 8));
         static View Hole(float level, string from, Vector3 eye, Vector3 target)
         {
@@ -367,6 +392,13 @@ namespace FluidBox
             var views = boats ? Holds : holed ? Holed : bursting ? Program.F(opt, "high", 0) > 0 ? HighBurst : Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : Views;
             int face = (int)Program.F(opt, "place", 0);
             var ctx = gpu.Ctx;
+            // --sweep FROM:TO:N: N moments of the burst instead, from three places in turn, to look for broken pixels
+            if (opt.TryGetValue("sweep", out var sweep))
+            {
+                var s = sweep.Split(':').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                views = Enumerable.Range(0, (int)s[2]).Select(i => (At: s[0] + (s[1] - s[0]) * i / Math.Max(s[2] - 1, 1), Place: i % 3)).Select(v => v.Place == 0 ? Wreck(v.At)
+                    : v.Place == 1 ? Burst(v.At, "near", new Vector3(26, 7.6f, 24), new Vector3(20, 4.6f, 12)) : Burst(v.At, "the other side", new Vector3(8, 13, -24), new Vector3(18, 4, 6))).ToArray();
+            }
             var times_ = views.Where((v, i) => only < 0 || i >= only && i <= upTo).Select(v => v.At).Distinct().ToArray();
             var burst = !bursting ? null : new BurstScene(gpu, opt, times_, holed ? times_ : null);
             var versions = new List<Version>();
@@ -616,6 +648,7 @@ namespace FluidBox
                 foreach (var v in versions) Console.WriteLine($"  {v.Label}: {v.Reflection.Size}");
                 var rows = new List<Image>();
                 double[] total = new double[versions.Count], totalEye = new double[versions.Count];
+                int brokenViews = 0;
                 for (int n = 0; n < views.Length; n++)
                 {
                     if (only >= 0 && (n < only || n > upTo)) continue;
@@ -1050,7 +1083,7 @@ namespace FluidBox
                     var warm = System.Diagnostics.Stopwatch.StartNew();
                     for (int f = -1; f < frames; f++)
                     {
-                        if (f == 0 && warm.ElapsedMilliseconds < 800) f = -1;
+                        if (f == 0 && frames > 1 && warm.ElapsedMilliseconds < 800) f = -1;
                         if (f == 0) timer.Reset();
                         for (int i = 0; i < versions.Count; i++)
                         {
@@ -1075,8 +1108,11 @@ namespace FluidBox
                         QueryDataPipelineStatistics stats; ulong pixelsSeen;
                         while (!ctx.GetData(count, AsynchronousFlags.None, out stats)) { }
                         while (!ctx.GetData(seen, AsynchronousFlags.None, out pixelsSeen)) { }
+                        string broken = Broken(gpu, color, "the sea");
                         if (waterline && (!boats || versions[i].Over || AtWater(view))) DrawVolume(versions[i]);
                         if (covers > 0 && !wall) DrawGlass(versions[i]);
+                        if (broken == null) broken = Broken(gpu, color, "the water around the eye");
+                        if (broken != null) brokenViews++;
                         double Ms(string stage) => timer.TotalMs[stage] * versions.Count / timer.Frames;      // each turn counts as a frame there
                         double eye = waterline ? Ms(i + " eye") : 0, soft = versions[i].Bed != null ? Ms(i + " bed") : 0, ms = Ms(i.ToString()) + eye + soft;
                         totalEye[i] += eye;
@@ -1086,6 +1122,7 @@ namespace FluidBox
                         if (waterline) line += $"   the water around the eye {eye:0.00}";
                         if (soft > 0) line += $"   the seabed's shadows {soft:0.00}";
                         line += $"   {stats.PSInvocationCount / 1e6:0.00} M shaded, {pixelsSeen / 1e6:0.00} M drawn, {versions[i].Reflection.Slot["patches"]} patches";
+                        if (broken != null) line += "\n    BROKEN: " + broken;
                         if (pictures)
                         {
                             Fill(gpu, test, Bytes(k));
@@ -1110,6 +1147,7 @@ namespace FluidBox
                     }
                     rows.Add(picture);
                 }
+                Console.WriteLine(brokenViews > 0 ? $"  FAIL {brokenViews} pictures with broken pixels" : "  OK   no broken pixel in any picture");
                 Console.WriteLine("  all views: " + string.Join(", ", versions.Select((v, i) => $"{v.Label} {total[i]:0.00} ms" + (waterline ? $", {totalEye[i]:0.00} of it the water around the eye" : ""))));
                 if (pictures)
                     for (int i = 0; i < rows.Count; i++)

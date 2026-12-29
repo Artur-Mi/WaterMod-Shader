@@ -906,4 +906,11 @@ from inside and through the window from outside; two rooms with a door between; 
   - The run-out ended after 2 s instead of 6.5: until the grid was read again (half a second) the level by hand was up and the calming had begun, which then went on. Now it goes back to the rushing water and stays there its 4 s.
   - The foam was one closed white sheet, cut off straight at the box's sides, and stayed so for 5 s after the water had calmed (its map fades with 7 s, but the pattern only opens under a half). Around a wreck it now fades out over the last 4 m to all sides,
     lets a little water through at its thickest, and opens into a web while the sea calms (`HullFluidCS.hlsl`, `K_FOAM`). Drawn offline (`--wreck 2 --view 9 --upto 15`): thick for 4 s after the hull is gone, a web after 6, traces after 12, gone after 16.
-  - The scene goes on now until the foam is gone and fails when it is not. **Not played yet.**
+  - The scene goes on now until the foam is gone and fails when it is not.
+- 2026-12-29, **`blast` a sixth time** (same settings, 38 to 56 fps): 12 blocks, then 161, she broke in two and sank. The run-out lasts its 6.5 s, and the foam fades: closed for 4 s, a web by the time the sea is calm, barely a trace 10 s after that (the share
+  left at each picture: 0.90, 0.65, 0.47, 0.34, 0.25, 0.18, 0.13, 0.10, 0.07; the scene stops below 0.07, where it covers nothing).
+  - One picture, 0.07 s after the hold was gone, has a **black octagon** of 276 x 280 pixels over the wreck; the next, 0.2 s later, has not. The game's glow makes that of a pixel that holds no number. None of the 405 pictures of all scenes kept has another.
+  - Where it came from is **not found**: `fluid.py surface` counts such pixels now, and in 108 moments of a blast and a break-up, 66 of them with eight strong lamps around the wreck (an explosion is a lamp), there was none; the game's own explosion is not in those.
+    What the sea, the water around the eye, the spray and the mirror put out is now held to numbers (`Whole` in `WaterPS.hlsl`), so none of ours can start it, nor pass one on that was there before. Two planted broken pixels stay two dark pixels; the picture is otherwise the same to the bit, at
+    no cost that shows. If the game's explosion makes one beside our water, this does not help. Every scene fails now when a picture has a black patch.
+  - The pale churned water under the foam still ended in a straight line at the box's sides: it thins out there like the foam. Offline only.

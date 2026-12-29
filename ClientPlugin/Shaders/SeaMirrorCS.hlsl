@@ -58,7 +58,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         if (depth[k] <= 0 || MapUp.w + up + (far2 - up * up) * MapFrom.y < MapFrom.x || far2 < MapFrom.z * MapFrom.z || far2 > most2)
             continue;
         things += float2(1, 1 / depth[k]);
-        light += min(ScreenColor.Load(int3(p, 0)).rgb, 1000);
+        light += min(max(ScreenColor.Load(int3(p, 0)).rgb, 0), 1000);        // max: a pixel that holds no number is dark, not 1000
     }
     things *= shows;
     light *= shows;

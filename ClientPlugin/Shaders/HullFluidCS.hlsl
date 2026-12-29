@@ -1820,7 +1820,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float2 t = float2(dot(FoamBoxU.xyz, m), dot(FoamBoxV.xyz, m)) - 0.5;
     float depth = BoxSize.w - d.PosLife.y * Dx;
     float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
-    if (foam) a *= ToSides(d.PosLife.xz * Dx);
+    if (foam || RoomPlane.z > 0) a *= ToSides(d.PosLife.xz * Dx);      // around a wreck the bubbles, too
     float r = foam ? 1.0 + 1.1 * ((FoamHash(id.x * 7 + 3) & 0xffffff) / 16777216.0) : 2.2 + 1.5 * saturate(depth);
     // A texel is larger than a fleck of foam: share its area (r in eighths of a metre) between the four around it
     int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256;
