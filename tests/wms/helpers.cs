@@ -170,7 +170,7 @@ class Filmer : MySessionComponentBase
         MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, middle + at.Value + up * low - (side * Math.Cos(turn) + level * Math.Sin(turn)) * far);
         MySpectatorCameraController.Static.SetTarget(middle + at.Value + up * aim, up);
         int now = MySession.Static.GameplayFrameCounter; long frame = (long)Frame.GetValue(null);
-        if (now - last < 2 || frame < drawn + 2) return;
+        if (Folder == "" || now - last < 2 || frame < drawn + 2) return;      // no folder: only to be watched
         VRageRender.MyRenderProxy.TakeScreenshot(new Vector2(0.8f), Folder + "/" + now + ".jpg", false, true, false); last = now; drawn = frame; Taken++;
     }
 }

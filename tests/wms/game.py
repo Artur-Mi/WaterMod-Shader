@@ -1169,13 +1169,16 @@ def _hole(mcp, blast, hold):
     return mcp.run(HOLE, timeout=30, at=(x, y, 0))
 
 
+WATCHED = False        # run.py --watch: the films' camera, but no film
+
+
 def _film(mcp, scene, folder):
     """(faults, numbers): the ship of `sinking` or `blast` goes down in one shot, tests/out/<scene>/<scene>.mp4 at the game's speed. Judges nothing but that she went under."""
     wrong, at = _afloat(mcp)
     if wrong: return wrong, {"afloat": at}
     frames = folder / "frames"
     frames.mkdir()
-    mcp.run(FILMER, timeout=20, folder=str(frames), dives=scene.film == "dives")
+    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=scene.film == "dives")
     try:
         mcp.run(WAIT, timeout=30, ticks=120)
         _hole(mcp, scene.blast, "fore")
@@ -1187,10 +1190,10 @@ def _film(mcp, scene, folder):
             mcp.run(WAIT, timeout=30, ticks=30)
             at = _told(mcp, FERRY_LIES)
             # From above until the foam she leaves is gone, too
-            if float(at["height"]) < -34 or scene.film != "dives" and float(at["height"]) < -20 and float(mcp.run(FOAM, timeout=20)) < 0.07: break
+            if float(at["height"]) < -34 if scene.film == "dives" else float(at["height"]) < -20 and float(mcp.run(FOAM, timeout=20)) < 0.07: break
     finally:
         taken = int(mcp.run(FILMED, timeout=30))
-    seconds = _video(frames, folder / f"{scene.name}.mp4")
+    seconds = 0 if WATCHED else _video(frames, folder / f"{scene.name}.mp4")
     now = {"pictures": taken, "seconds": seconds, "sank": at["height"]}
     return ([] if float(at["height"]) < -20 else [f"she did not go under ({at['height']} m)"]), now
 

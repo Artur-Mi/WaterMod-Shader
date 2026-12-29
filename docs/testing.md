@@ -57,7 +57,9 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   the simulation goes on once she has no room any more, and `foam` follows the foam over her until it is gone: it fails when that does not fade. Played six times 2026-12-29: passes; the foam goes. One picture of
   the fifth run had a black patch, which was no fault then and is now, in every scene; the sixth has none.
 - `filmsinking` and `filmblast` (group `film`, not in `all`) film the ship of `sinking` and of `blast` in one shot at the game's speed, `tests/out/<scene>/<scene>.mp4`: in the first the camera goes under water with her, in the second it stays
-  above until her foam is gone. They need ffmpeg. The camera is `Filmer` in `tests/wms/helpers.cs`. They fail only when she does not go down. Not played yet.
+  above until her foam is gone. They need ffmpeg. With `--watch` nothing is recorded and the game
+  opens in view, to look on. The camera is `Filmer` in `tests/wms/helpers.cs`. They fail only when she does not go down. Both
+  played 2026-12-29 with `--watch`, for the user to look on; the second then stopped at 34 m depth, before the foam was gone (put right since). The recording is not tried yet.
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
   it is found (red), and the frame rate on each: the levels take turns every
   second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.

@@ -208,7 +208,8 @@ def in_game(a):
     except ImportError:
         sys.exit("needs Pillow: uv venv .venv && uv pip install -p .venv pillow, then .venv/bin/python tests/run.py game")
     scenes, bad = chosen(a.scenes), 0
-    behind = None if a.visible or fluid.WINDOWS else world.Behind()
+    game.WATCHED = a.watch
+    behind = None if a.visible or a.watch or fluid.WINDOWS else world.Behind()
     if behind and not world.running():
         behind.start()
     mcp, started = connect(a.wait)
@@ -252,6 +253,7 @@ def main():
     p.add_argument("--wait", type=float, default=0, metavar="MINUTES", help="wait this long for you to leave your world")
     p.add_argument("--keep", action="store_true", help="leave the test world open to look around")
     p.add_argument("--visible", action="store_true", help="do not start the game behind the other windows")
+    p.add_argument("--watch", action="store_true", help="for the scenes of the group film: play them in view, without a film")
     p.add_argument("-v", "--verbose", action="store_true", help="also what is well, and the numbers of scenes that pass")
     a = p.parse_args()
     if a.what == "list":
