@@ -58,7 +58,10 @@ line here.
   side in and with its dark side in. The user has not judged it yet.
 - **A gap between the sea and the water of a flooding room** (2026-12-29, reported by the user, [M8, D25](milestones/m8-hull-water.md#progress-log)): played in the game the same day (scene `waterhole`: a stationary grid with
   a hole at the waterline, from inside and outside, while the sea runs in and once it is calm). The sea and the jet met in the middle; flat pale panels were left at the hole's sides during the burst, over the whole hole while it
-  calmed, and a flat band under a sharp line once it was calm. The first two are fixed offline, not played yet; the band has to be looked at in that run, as its cause is not known.
+  calmed, and a flat band under a sharp line once it was calm. The first two are gone in the second run. The band is the
+  shadow of the wall on the water: worked out from the sun and the wall's height, its edge lies on the line in the picture. Not a fault.
+- **Foam in the shade is too dark** (2026-12-29, seen in the shadow of `waterhole`'s wall): darker than the water around it and purple, where foam should be paler than water in any light. It takes the sky's light from the game's
+  map of it, times the game's factor for that; the water mirrors the sky at the strength one sees it. Not fixed.
 - **Inside the hold of a ship that sinks** (2026-12-29, scene `sinking`, [M8](milestones/m8-hull-water.md#progress-log)): the dry floor under a black ceiling is gone in the second run. That run showed the full hold turn from dark to bright
   at once and the sky in the water's underside: both gone in the third run. That one showed a full hold dry for some seconds once the simulation had ended, and still the jagged teal piece over the hole:
   both gone in the fourth run. Still there: up through a hold's churned water bright plates show several times over, in torn layers. Cause not known.

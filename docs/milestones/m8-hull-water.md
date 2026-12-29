@@ -913,4 +913,9 @@ from inside and through the window from outside; two rooms with a door between; 
   - Where it came from is **not found**: `fluid.py surface` counts such pixels now, and in 108 moments of a blast and a break-up, 66 of them with eight strong lamps around the wreck (an explosion is a lamp), there was none; the game's own explosion is not in those.
     What the sea, the water around the eye, the spray and the mirror put out is now held to numbers (`Whole` in `WaterPS.hlsl`), so none of ours can start it, nor pass one on that was there before. Two planted broken pixels stay two dark pixels; the picture is otherwise the same to the bit, at
     no cost that shows. If the game's explosion makes one beside our water, this does not help. Every scene fails now when a picture has a black patch.
-  - The pale churned water under the foam still ended in a straight line at the box's sides: it thins out there like the foam. Offline only.
+  - The pale churned water under the foam still ended in a straight line at the box's sides: it thins out there like the foam. Played in the run below.
+- 2026-12-29, **`blast` a seventh time and `waterhole` a second time** (High, 47 to 57 fps, 36 at the least as the big hole opens): both pass.
+  - `blast`: 13 blocks, then 160, in two. No black patch, no straight edge in the foam or under it; the foam fades as in the run before (0.07 left at the last picture).
+  - `waterhole`: the sea and the room's water meet in the hole, from outside and from inside, without panels at its sides, while it bursts and once it is calm; 0 to 183 m³ in 24 readings, the simulation shown in 19.
+  - The flat band under a sharp line in front of the wall is the **wall's shadow**: with the sun of the test (0.3, 1, 0.2) and the wall's top 6.25 m over the grid's middle its edge falls on that line all along the picture.
+  - In that shadow the foam is darker than the water and purple: see [known issues](../known-issues.md).

@@ -147,3 +147,30 @@ class Flooder : MySessionComponentBase
         Grid.Physics.AddForce(MyPhysicsForceType.APPLY_WORLD_FORCE, (Vector3)(-Grid.Physics.Gravity * (float)(Lift * density)), at / Lift, null);
     }
 }
+// A camera that goes with the test ship and keeps every second picture or so, named by the game's tick. Dives: it goes down after her once she is under
+[MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
+class Filmer : MySessionComponentBase
+{
+    public MyCubeGrid Grid; public string Folder; public bool Dives; public int Taken; public double Top;
+    static readonly PropertyInfo Frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
+    int ticks, last; long drawn; double low = 6, far = 27, aim = -1; Vector3D? at; Vector3D ahead;
+    public Filmer() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
+    public override void UpdateAfterSimulation()
+    {
+        if (Folder == null || Grid == null || Grid.MarkedForClose) return;
+        var middle = Arena.PositionComp.GetPosition(); double radius = (double)Get(Sea, "Radius"); var m = Grid.WorldMatrix;
+        var p = Vector3D.Transform(new Vector3D(12.5, 5, 5), m) - middle; var up = Vector3D.Normalize(p); double height = p.Length() - radius;
+        if (at == null) { at = up * radius; ahead = Vector3D.Normalize(Vector3D.Reject(m.Right, up)); }
+        var corners = new Vector3D[8]; ((BoundingBoxD)Grid.PositionComp.LocalAABB).GetCorners(corners); Top = corners.Max(c => (Vector3D.Transform(c, m) - middle).Length()) - radius;
+        double under = Dives ? MathHelper.Clamp((2 - Top) / 5, 0, 1) : 0; under *= under * (3 - 2 * under);
+        // Softly: she rolls and pitches, the camera does not
+        at = at.Value + (up * radius - at.Value) * 0.02; low += (MathHelper.Lerp(6, Top - 4, under) - low) * 0.025; far += (MathHelper.Lerp(27, 21, under) - far) * 0.02;
+        aim += (MathHelper.Lerp(Math.Max(height, -2), height + 2, under) - aim) * 0.03;
+        double turn = 0.15 - 0.00012 * ticks++; var level = Vector3D.Normalize(Vector3D.Reject(ahead, up)); var side = Vector3D.Cross(level, up);
+        MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, middle + at.Value + up * low - (side * Math.Cos(turn) + level * Math.Sin(turn)) * far);
+        MySpectatorCameraController.Static.SetTarget(middle + at.Value + up * aim, up);
+        int now = MySession.Static.GameplayFrameCounter; long frame = (long)Frame.GetValue(null);
+        if (now - last < 2 || frame < drawn + 2) return;
+        VRageRender.MyRenderProxy.TakeScreenshot(new Vector2(0.8f), Folder + "/" + now + ".jpg", false, true, false); last = now; drawn = frame; Taken++;
+    }
+}

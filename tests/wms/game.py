@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -212,6 +213,15 @@ Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap
 """
 
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
+# A film of the ship (Filmer, helpers.cs), from now on until FILMED
+FILMER = """
+var filmer = new Filmer { Grid = Boat, Folder = $folder$, Dives = $dives$ }; MySession.Static.RegisterComponent(filmer, MyUpdateOrder.AfterSimulation, 0); AppDomain.CurrentDomain.SetData("wms-filmer", filmer);
+"""
+
+FILMED = """
+var f = AppDomain.CurrentDomain.GetData("wms-filmer"); Set(f, "Folder", null); for (int i = 0; i < 60; i++) yield return null; Console.Write(Get(f, "Taken"));
+"""
+
 FOAM = """
 Console.Write((bool)Static("Render.HullFluid", "foamShown") ? N(((Vector4)Get(Get(Static("Render.HullFluid", "box"), "H"), "FoamParams")).X) : "0");
 """
@@ -1132,25 +1142,78 @@ def _white(picture):
     return 100 * sum(grey.histogram()[130:]) / (grey.size[0] * grey.size[1])
 
 
+def _told(mcp, script):
+    return dict(x.split("=", 1) for x in mcp.run(script, timeout=20).split("|"))
+
+
+def _afloat(mcp):
+    """(faults, how she lies): waits until the ship floats by herself, her holds dry and sealed."""
+    for _ in range(25):                                      # as in _flooding
+        state, at = _told(mcp, FLOOD), _told(mcp, FERRY_LIES)
+        if state["dry"] == "True" and at["sealed"] == "True,True" or state["flood_failed"] == "True":
+            break
+        mcp.run(WAIT, timeout=60, ticks=120)
+    if state["dry"] != "True" or at["sealed"] != "True,True":
+        return [f"its holds are not dry and sealed at first ({state}, {at})"], at
+    mcp.run(WAIT, timeout=90, ticks=600)
+    at = _told(mcp, FERRY_LIES)
+    return [f"it does not float with its middle near the waterline ({at})"] if abs(float(at["height"])) > 2 or abs(float(at["bow"])) > 10 else [], at
+
+
+def _hole(mcp, blast, hold):
+    """Breaks the block at the waterline of this hold, or lets an explosion do it."""
+    x = 8 if hold == "fore" else 5 if blast else 3
+    y = int(mcp.run(AT_SEA, timeout=20, x=8 if hold == "fore" else 3).split()[0])
+    if blast:
+        return mcp.run(BLAST, timeout=30, at=(x, y, 0 if hold == "fore" else 2), radius=4 if hold == "fore" else 9, damage=8000 if hold == "fore" else 200000)
+    return mcp.run(HOLE, timeout=30, at=(x, y, 0))
+
+
+def _film(mcp, scene, folder):
+    """(faults, numbers): the ship of `sinking` or `blast` goes down in one shot, tests/out/<scene>/<scene>.mp4 at the game's speed. Judges nothing but that she went under."""
+    wrong, at = _afloat(mcp)
+    if wrong: return wrong, {"afloat": at}
+    frames = folder / "frames"
+    frames.mkdir()
+    mcp.run(FILMER, timeout=20, folder=str(frames), dives=scene.film == "dives")
+    try:
+        mcp.run(WAIT, timeout=30, ticks=120)
+        _hole(mcp, scene.blast, "fore")
+        for _ in range(90):
+            mcp.run(WAIT, timeout=30, ticks=30)
+            if float((at := _told(mcp, FERRY_LIES))["fore"]) > (0.25 if scene.blast else 0.9): break
+        _hole(mcp, scene.blast, "aft")
+        for n in range(120):
+            mcp.run(WAIT, timeout=30, ticks=30)
+            at = _told(mcp, FERRY_LIES)
+            # From above until the foam she leaves is gone, too
+            if float(at["height"]) < -34 or scene.film != "dives" and float(at["height"]) < -20 and float(mcp.run(FOAM, timeout=20)) < 0.07: break
+    finally:
+        taken = int(mcp.run(FILMED, timeout=30))
+    seconds = _video(frames, folder / f"{scene.name}.mp4")
+    now = {"pictures": taken, "seconds": seconds, "sank": at["height"]}
+    return ([] if float(at["height"]) < -20 else [f"she did not go under ({at['height']} m)"]), now
+
+
+def _video(frames, out):
+    """Pictures named by the game's tick, as a film at the game's speed. Its length (s)."""
+    import subprocess
+    ticks = sorted(int(f.stem) for f in frames.glob("*.jpg"))
+    rows = [f"file '{a}.jpg'\nduration {min(b - a, 20) / 60:.4f}\n" for a, b in zip(ticks, ticks[1:] + [ticks[-1] + 6])]
+    (frames / "list.txt").write_text("".join(rows) + f"file '{ticks[-1]}.jpg'\n")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(frames / "list.txt"), "-vf", "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                    "-c:v", "libx264", "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)], check=True)
+    return round((ticks[-1] - ticks[0]) / 60, 1)
+
+
 def _sinking(mcp, scene, folder):
     """(faults, numbers): a ship that floats by itself, holed at the waterline ahead, then aft: it floods, goes down by the bow and sinks. The mod leaves out
     the water in it, the test adds that (Flooder). With scene.blast explosions make the holes: one beside the bow hold, then a larger one amidships that may break
     her in two. Pictures from outside, from near the hole and from in the hold; how they look is judged by eye."""
     faults, now, dry, wrecks = [], {}, [], 0
-    flood = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
-    lies = lambda: dict(x.split("=", 1) for x in mcp.run(FERRY_LIES, timeout=20).split("|"))
-    for _ in range(25):                                      # as in _flooding
-        state = flood()
-        if state["dry"] == "True" and lies()["sealed"] == "True,True" or state["flood_failed"] == "True":
-            break
-        mcp.run(WAIT, timeout=60, ticks=120)
-    now["afloat"] = at = lies()
-    if state["dry"] != "True" or at["sealed"] != "True,True":
-        return [f"its holds are not dry and sealed at first ({state}, {at})"], now
-    mcp.run(WAIT, timeout=90, ticks=600)
-    now["afloat"] = at = lies()
-    if abs(float(at["height"])) > 2 or abs(float(at["bow"])) > 10:
-        return [f"it does not float with its middle near the waterline ({at})"], now
+    flood, lies = lambda: _told(mcp, FLOOD), lambda: _told(mcp, FERRY_LIES)
+    wrong, now["afloat"] = _afloat(mcp)
+    if wrong: return wrong, now
 
     def shot(name, x):
         """x: of the hole, m from the ship's middle"""
@@ -1211,7 +1274,7 @@ def run(mcp, scene, log):
     folder = OUT / scene.name
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.iterdir():
-        old.unlink()
+        shutil.rmtree(old) if old.is_dir() else old.unlink()
     size, faults = log.stat().st_size, []
     try:
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
@@ -1307,7 +1370,7 @@ def run(mcp, scene, log):
             faults += wrong
             now.update(numbers)
         if scene.sinking:
-            wrong, numbers = _sinking(mcp, scene, folder)
+            wrong, numbers = (_film if scene.film else _sinking)(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.open_boat:

@@ -6,7 +6,7 @@
     python3 tests/run.py setup              adds this folder to Pulsar's plugins (game closed; keeps copies of its files)
     .venv/bin/python tests/run.py game      a quick look in the running game, or in one it starts: 5 scenes
     .venv/bin/python tests/run.py game surface night      groups and scenes
-    .venv/bin/python tests/run.py game all  every scene
+    .venv/bin/python tests/run.py game all  every scene but the films
     python3 tests/run.py list               the groups and their scenes
 
 It never touches a world of yours: while one is open it stops, or waits for you to leave it with --wait MINUTES.
@@ -172,7 +172,7 @@ def doctor():
 
 def chosen(names):
     if "all" in names:
-        return SCENES
+        return [s for s in SCENES if not s.film]
     names = names or ["quick"]
     if unknown := [n for n in names if n not in GROUPS and n not in {s.name for s in SCENES}]:
         sys.exit("no scene or group called " + ", ".join(unknown))
