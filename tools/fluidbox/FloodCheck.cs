@@ -43,7 +43,7 @@ namespace FluidBox
             var holed = Again(Box(n, null, hole), up, sea, tight);
             var burst = holed.Flood?.Burst;
             if (burst == null || holed.Flood.BurstNumber != Flood.FirstNumber) { say("burst: the holed room is one for the simulation", 1, 0, "wrong"); return; }
-            // By the blocks: shut, the room and its hole are solid; open, both are not
+            // By the blocks: shut, the room is solid and its hole the sea's, where that is drawn; open, both are not
             int wrong = 0, seen = 0;
             var rnd = new Random(4);
             for (int i = 0; i < 20000; i++)
@@ -53,10 +53,11 @@ namespace FluidBox
                 Vector3 c = p / Block, edge = new Vector3(Math.Abs(c.X - (float)Math.Round(c.X)), Math.Abs(c.Y - (float)Math.Round(c.Y)), Math.Abs(c.Z - (float)Math.Round(c.Z)));
                 if (edge.X > 0.3f || edge.Y > 0.3f || edge.Z > 0.3f) continue;          // well inside a block
                 var b = Vector3I.Round(c);
+                if (b == hole && c.X - b.X > 0.15f) continue;         // the room's cells begin a quarter of a block before the hole's end
                 bool inside = b.X >= 0 && b.Y >= 0 && b.Z >= 0 && b.X < 3 && b.Y < 3 && b.Z < 3 || b == hole;
                 bool hull = b.X >= -1 && b.Y >= -1 && b.Z >= -1 && b.X <= 3 && b.Y <= 3 && b.Z <= 3;
                 seen++;
-                if (burst.Shut.At(p) < 0 != hull || burst.Open.At(p) < 0 != (hull && !inside)) wrong++;
+                if (burst.Shut.At(p) < 0 != (hull && b != hole) || burst.Open.At(p) < 0 != (hull && !inside)) wrong++;
             }
             say($"burst: walls, room and hole at {seen} places", wrong + (seen < 1000 ? 1 : 0), 0, "wrong");
             say("burst: sea before the hole, walls elsewhere", Math.Abs(burst.RoomLow.X - burst.Low.X - 6.875f) + Math.Abs(burst.High.X - burst.RoomHigh.X - 2.5f) + Math.Abs(burst.RoomLow.X + 3.75f), 0.01, "");
@@ -172,10 +173,10 @@ namespace FluidBox
             // The hole's own block was steel, a quarter of which counted as the room's
             say("flooding: what the test room holds, by hand", Math.Abs(room.Total / (volume + area * Block / 4) - 1), 0.01, "");
             say("flooding: how large its hole is", Math.Abs(room.Openings.Where(o => o.To == 0).Sum(o => o.Area) / area - 1), 0.01, "");
-            // Where the drawing joins its water to the sea's (FloodLay.LayMouths): one hole, half a metre into the wall
+            // Where the drawing joins its water to the sea's (FloodLay.LayMouths): one hole, at the wall's end
             var mouth = room.Mouths.Length == 1 ? room.Mouths[0] : default;
             var there = new Vector3(-1.875f, 2.5f, 2.5f);
-            say("flooding: where its hole is", room.Mouths.Length != 1 ? 99 : Math.Max(Vector3.Distance(mouth.At, there), Vector3.Distance(room.Door, there)), 0.35, "m");
+            say("flooding: where its hole is", room.Mouths.Length != 1 ? 99 : Math.Max(Vector3.Distance(mouth.At, new Vector3(-1.25f, 2.5f, 2.5f)), Vector3.Distance(room.Door, there) - 0.35), 0.01, "m");
             say("flooding: how wide and high that is", Math.Abs(2 * mouth.Along.Length() * (mouth.High - mouth.Low) / area - 1), 0.01, "");
             say("flooding: which way it leads in", Vector3.Distance(mouth.In, Vector3.Right) + Math.Abs(mouth.Along.X) + Math.Abs(mouth.Along.Y) + mouth.To, 1e-4, "");
             int Joined(float level, float seaThere)

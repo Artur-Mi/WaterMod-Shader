@@ -274,11 +274,11 @@ public static class HullFluid
         }
     }
 
-    private static void RunIn(MyRenderContext rc, Kernel kernel, IUavBindable u0, ISrvBindable t0, ISrvBindable t1 = null)
+    private static void RunIn(MyRenderContext rc, Kernel kernel, IUavBindable u0, ISrvBindable t0, ISrvBindable t1 = null, ISrvBindable t2 = null)
     {
         var cs = rc.ComputeShader;
         cs.SetUav(0, null); cs.SetUav(1, null); cs.SetUav(2, null);
-        cs.SetSrv(0, t0); cs.SetSrv(1, t1); cs.SetSrv(2, null); cs.SetSrv(3, null); cs.SetSrv(4, null);
+        cs.SetSrv(0, t0); cs.SetSrv(1, t1); cs.SetSrv(2, t2); cs.SetSrv(3, null); cs.SetSrv(4, null);
         cs.SetUav(0, u0);
         cs.Set(shaders[(int)kernel]);
         rc.Dispatch((2 * k.Nx + 3) / 4, (2 * k.Ny + 3) / 4, (2 * k.Nz + 3) / 4);
@@ -300,7 +300,7 @@ public static class HullFluid
     private static void BlendSurface(MyRenderContext rc)
     {
         BeginHalf(rc);
-        RunIn(rc, Kernel.RoomBlend, surfaces[4], surfaces[5 - surfaceNow], surfaces[surfaceNow]);
+        RunIn(rc, Kernel.RoomBlend, surfaces[4], surfaces[5 - surfaceNow], surfaces[surfaceNow], patches[4]);
     }
 
     /// <summary>For <see cref="BurstSurface"/>: this frame's surface, and the room as one solid piece. False: none.</summary>

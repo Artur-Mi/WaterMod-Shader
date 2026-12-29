@@ -157,6 +157,7 @@ namespace FluidBox
             Hole(0.35f, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
             Hole(-0.35f, "eye under both", new Vector3(8.4f, 4, 7), new Vector3(8.75f, 5.4f, 15)),
             Hole(-1.5f, "from inside", new Vector3(8.4f, 7, 5), new Vector3(8.75f, 4.4f, 15)),
+            Hole(-4, "from inside", new Vector3(8.4f, 7, 5), new Vector3(8.75f, 4.4f, 15)),
         };
         // --high 1: water bursts in through that hole
         static readonly View[] HighBurst =

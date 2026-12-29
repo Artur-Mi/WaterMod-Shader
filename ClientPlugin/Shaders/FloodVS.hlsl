@@ -29,8 +29,8 @@ FloodVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
         }
         RoomMouth m = HoleOf(FirstHole(instanceId) + hole);
         float2 c = corners[cell % 6] * 0.5 + 0.5 + float2(cell / 6 % PATCH_X, cell / (6 * PATCH_X));
-        // From a hand behind the hole, closer together near it
-        float along = (c.x / PATCH_X * 2 - 1) * (m.Half + m.Reach), into = c.y < 0.5 ? -0.1 : m.Reach * pow((c.y - 1) / (PATCH_Y - 1), 1.5);
+        // From behind the wall's end, where the room's cells begin (a quarter of a block at most), closer together near it
+        float along = (c.x / PATCH_X * 2 - 1) * (m.Half + m.Reach), into = c.y < 0.5 ? -0.75 : m.Reach * pow((c.y - 1) / (PATCH_Y - 1), 1.5);
         // The other way round where the hole's two axes are left-handed
         if (dot(cross(m.Along, m.In), o.Up) < 0) along = -along;
         float3 p = m.At + m.Along * along;

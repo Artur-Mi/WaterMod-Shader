@@ -49,6 +49,7 @@ float3 HullFoamRelief(float2 w, float footprint)
 }
 // How much of a point foam covers: thick foam is closed, thinning foam opens into cells and then threads. w: metres, fixed in
 // the world; footprint: a pixel's size there (m)
+static const float HULL_FOAM_LEAST = 0.10 / 1.45;       // up to here it covers nothing
 float HullFoamCover(float2 w, float amount, float footprint)
 {
     amount = saturate(amount * 1.45 - 0.10);  // the map spreads a fleck over half a metre: draw its edge in again

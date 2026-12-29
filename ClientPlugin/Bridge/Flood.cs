@@ -54,7 +54,7 @@ public struct FloodMouth
 {
     /// <summary>The number of the room behind it, 0: the sea.</summary>
     public int To;
-    /// <summary>Its middle, into the room (length 1), and from its middle to its side: grid frame (m).</summary>
+    /// <summary>Its middle, where the wall ends at the room, into the room (length 1), and from its middle to its side: grid frame (m).</summary>
     public Vector3 At, In, Along;
     /// <summary>Its sill and its top, along <see cref="Flood.Up"/>.</summary>
     public float Low, High;
@@ -645,7 +645,8 @@ public sealed class Flood
                 {
                     var mouth = new FloodMouth { To = f.Key.To };
                     Vector3 at = g.Origin, side = Vector3.Zero, high = Vector3.Zero;
-                    at.SetDim(f.Key.Axis, at.GetDim(f.Key.Axis) + (f.Key.At + (f.Key.Sign > 0 ? 1 : 0)) * cell);
+                    // The room's cells begin one into the wall. Up to its end the water stands on the hole's sill, and falls from there
+                    at.SetDim(f.Key.Axis, at.GetDim(f.Key.Axis) + (f.Key.At + (f.Key.Sign > 0 ? 0 : 1)) * cell);
                     at.SetDim(across, at.GetDim(across) + 0.5f * (m4.X + m4.Y + 1) * cell);
                     at.SetDim(upwards, at.GetDim(upwards) + 0.5f * (m4.Z + m4.W + 1) * cell);
                     side.SetDim(across, 0.5f * (m4.Y - m4.X + 1) * cell);

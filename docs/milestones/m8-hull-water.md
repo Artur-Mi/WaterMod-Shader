@@ -833,3 +833,16 @@ from inside and through the window from outside; two rooms with a door between; 
     were handed on from the vertices to each pixel, which now reads them itself (b13). The simulation's sea before the hole: 0.3 ms a step, 30 steps a second at most, so under 1 fps.
   - Without flooding nothing changes: 25 views of the sea, the waterline and dry rooms are the same to the pixel. A room that fills with no hole at the waterline (`--waterline 4`) differs on at most 15 pixels.
   - `python3 tools/fluid.py field` checks where the test room's hole is found, how large, which way it leads, and when it is joined.
+- 2026-12-29, **the same hole in the game** (GTX 1050 Ti, 1440 × 900, High; the scenes `waterhole`, new, and `flooding`). Both pass: one hole known, the simulation shown in 19 of 24 readings, nothing switched itself off, no shader compiled.
+  - From outside the sea sinks and runs in; in the middle of the hole it meets the jet. **But** the pictures show flat pale panels: at the hole's two sides during the burst, over all of the hole while the simulation hands over to the level, and
+    a flat band under a sharp line once the water is calm. In a dark room under a bright sea they are far plainer than offline.
+  - `flooding`: full level with the sea, the simulation shown in 15 of 17 readings, 50.6 fps at the window when full. It was 48.4 in the last run before this change and 57.3 on 2026-12-28; what took those is not known.
+- 2026-12-29, **the hole's sides, the calming, and the sea before it** (the user on the pictures: "The sea outside still looks a little flat, no? Considering it's volumetric water"). Built, checked offline, **not played in the game yet**.
+  - *Sides and calming, one cause:* the drawn sea ends where the room's cells begin, a quarter of a block at most into the wall, and a jet has left the hole's sides by then, so one saw that cut. Now each frame's surface (`K_ROOMBLEND`) fills
+    the hole there up to the sea's height as it is drawn, and draws in from the sides over the next two metres until it is the jet. The same while the burst calms, whose level alone was flat.
+    The room as one solid piece (`BurstRoom.Shut`) no longer takes in its hole, which is the sea's; the slope of a room's level starts where the wall ends, on the sill, not at the cells.
+  - *The flat sea:* measured, 6 s after the hole is made, 2 m of water over its sill: the simulated sea stands 0.8 m lower at the wall's inner end, 0.2 m at its outer face, and is level again 2 m out. The drawing left out some
+    centimetres only (now none: `CalmLow`, `CalmHigh`, `EdgeFade`, and the trough is as deep as the water runs in), so height was not what was missing but movement. Water that begins to run towards the hole now sheds flecks of
+    foam (`SeaTorn`, in patches), which the simulated current carries in. They live 0.4 times as long as other foam, or they wander off over the still sea.
+  - Cost offline: 0.09 ms a frame for the hole (0.07 → 0.16), and the foam 1.3 ms with the hole close before the eye, 0.6 to 0.8 ms from further away: 50 fps would become 47 and 48. The first try cost 2.1 to 2.7 ms: foam too thin to cover
+    anything went through its whole pattern to be multiplied by 0. That is left out now, for ships' foam too (0.3 to 0.6 ms in these views); the pictures are the same to the pixel.

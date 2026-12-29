@@ -73,8 +73,7 @@ public sealed class BurstRoom
         foreach (int h in holes) all += h;
         if (all * g.Cell * g.Cell < LeastHole) return null;
 
-        // A hole is as deep as its plate was thick, and the numbers end a little way into it: the water's surface goes on in there
-        var throat = new HashSet<int>();
+        // A hole is as deep as its plate was thick, and the numbers end a little way into it. All of it belongs in the box, and the sea before it
         bool Closed(Vector3I c, int along)
         {
             int walls = 0;
@@ -112,7 +111,6 @@ public sealed class BurstRoom
                     if (c[a] < 0 || c[a] >= m[a]) break;
                     int j = c.X + step[1] * c.Y + step[2] * c.Z;
                     if (!sea(j) || !Closed(c, a)) break;
-                    throat.Add(j);
                     lo = Vector3I.Min(lo, c);
                     hi = Vector3I.Max(hi, c);
                 }
@@ -135,7 +133,7 @@ public sealed class BurstRoom
             Low = g.Origin + new Vector3(low) * g.Cell, High = g.Origin + new Vector3(high + 1) * g.Cell,
         };
         Vector3I n = room.size;
-        // 0 sea, 1 a flooding room and its hole, 2 solid: walls, dry rooms, and what is hollow in a machine
+        // 0 sea, up to where the drawn sea ends a little way into the hole; 1 a flooding room, 2 solid: walls, dry rooms, and what is hollow in a machine
         var kinds = room.solid = new byte[n.X * n.Y * n.Z];
         for (int z = 0, i = 0; z < n.Z; z++)
         for (int y = 0; y < n.Y; y++)
@@ -147,7 +145,7 @@ public sealed class BurstRoom
             // A room next door that goes on beyond the box ends there at a wall: outside the box all is sea
             bool rim = x == 0 || y == 0 || z == 0 || x == n.X - 1 || y == n.Y - 1 || z == n.Z - 1;
             int its = numbers[j];
-            kinds[i] = (byte)(wall(j) ? 2 : throat.Contains(j) ? 1 : sea(j) ? 0 : its >= Flood.FirstNumber && !rim && !flood.Rooms[its - Flood.FirstNumber].Shut ? 1 : 2);
+            kinds[i] = (byte)(wall(j) ? 2 : sea(j) ? 0 : its >= Flood.FirstNumber && !rim && !flood.Rooms[its - Flood.FirstNumber].Shut ? 1 : 2);
         }
         if (before != null && before.Same(room))
             return before;

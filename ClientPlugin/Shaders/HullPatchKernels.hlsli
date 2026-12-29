@@ -121,7 +121,14 @@ RWTexture2D<float4> Out : register(u0);           // height over the sea (m), it
 float Steady(int2 c) { c = clamp(c, 0, PN - 1); return lerp(Before[c].w, In[c].x, Fresh); }
 // Water stays low, only spray and foam fly (the user, 2026-12-27): what the bow throws up is a thin sheet that falls back at once,
 // but a height over the whole column under it makes it a hill of sea. So a height nears PATCH_MOST, which goes by the ship's width, and a trough twice that.
-float Low(float h) { float most = h > 0 ? PATCH_MOST : 2 * PATCH_MOST; return sign(h) * most * (1 - exp(-abs(h) / most)); }
+// Before a room's hole the trough is as deep as the water runs in.
+float Low(float h)
+{
+#if defined(PATCH_ROOM)
+    if (PATCH_ROOM && h < 0) return max(h, -2.5);
+#endif
+    float most = h > 0 ? PATCH_MOST : 2 * PATCH_MOST; return sign(h) * most * (1 - exp(-abs(h) / most));
+}
 float Over(int2 c)
 {
     c = clamp(c, 0, PN - 1);

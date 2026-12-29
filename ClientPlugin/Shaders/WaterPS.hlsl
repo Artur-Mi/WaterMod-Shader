@@ -1118,6 +1118,14 @@ float4 WaterSurfacePS(float4 position)
 #ifndef NO_SHIP
     [branch] if (any(hullFoam > 0.002) && debugView != DEBUG_LIGHTING)
     {
+        float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
+        float3 skyE = SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
+        float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
+        shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
+        // Thinner than this it covers nothing, and its pattern is most of what foam costs
+        [branch] if (hullFoam.x > HULL_FOAM_LEAST)
+        {
         float cover = HullFoamCover(foamAt, hullFoam.x, footprint) * saturate(DetailParams.y);
         // Foam is a thick layer: it shades itself
         float2 here = HullFoamTexel(P);
@@ -1136,16 +1144,12 @@ float4 WaterSurfacePS(float4 position)
             relief.x = 0.6 + 0.4 * relief.x;
 #endif
         float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14);
-        float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
-        float3 skyE = SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
-        // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
-        float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
-        shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
         // Closed foam is wet: less white than a thread on dark water, its hollows more so, with some of the water's blue
         float3 tone = lerp(1, lerp(float3(0.35, 0.40, 0.42), 0.88, relief.x), heap);
         float3 white = ShadingParams.z * grain * tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
         shaded = lerp(shaded, white, cover);
         foam = max(foam, cover);
+        }
     }
 #endif
 

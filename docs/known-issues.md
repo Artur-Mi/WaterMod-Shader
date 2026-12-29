@@ -56,8 +56,10 @@ line here.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game, `flooding` passes; the dark shapes over the sky at the top of a
   window that water splashes up were gone in the last runs, with the window's clear
   side in and with its dark side in. The user has not judged it yet.
-- **A gap between the sea and the water of a flooding room** (2026-12-29, reported by the user, [M8, D25](milestones/m8-hull-water.md#progress-log)): fixed offline, not played yet. The scene `waterhole` shows it: a stationary grid with
-  a hole at the waterline, from inside and outside, while the sea runs in and once it is calm.
+- **A gap between the sea and the water of a flooding room** (2026-12-29, reported by the user, [M8, D25](milestones/m8-hull-water.md#progress-log)): played in the game the same day (scene `waterhole`: a stationary grid with
+  a hole at the waterline, from inside and outside, while the sea runs in and once it is calm). The sea and the jet met in the middle; flat pale panels were left at the hole's sides during the burst, over the whole hole while it
+  calmed, and a flat band under a sharp line once it was calm. The first two are fixed offline, not played yet; the band has to be looked at in that run, as its cause is not known.
+- **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is
   full to the sea's level, and a pale slab on its water when the window's dark side is in, were gone in the last run. Not looked at in the game since: a flooded room that is open to the sky (its water must stay bright).

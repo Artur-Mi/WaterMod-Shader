@@ -33,8 +33,12 @@ namespace FluidBox
         }
 
         // The simulation's kernels are the plugin's (M8): one source for both. There its constants are at b11 and b12.
+        /// <summary>--kernels FOLDER (as Wine sees it, Z:...): older kernels, to compare with.</summary>
+        public string Kernels;
+
         string Find(string file)
         {
+            if (Kernels != null && File.Exists(Path.Combine(Kernels, file))) return Path.Combine(Kernels, file);
             string own = Path.Combine(shaderDir, file);
             return File.Exists(own) ? own : Path.Combine(shaderDir, "..", "..", "..", "ClientPlugin", "Shaders", file);
         }

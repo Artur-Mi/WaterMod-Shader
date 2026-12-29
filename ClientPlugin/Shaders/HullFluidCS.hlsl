@@ -1609,7 +1609,7 @@ RWStructuredBuffer<uint> WCounter : register(u1);
 RWStructuredBuffer<float4> Pot : register(u2);
 #endif
 static const float CollarWide = 2.5, CollarRate = 70;     // cells; new particles per cell and second
-static const float RoomTorn = 0.16;
+static const float RoomTorn = 0.16, SeaTorn = 0.10;
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1640,7 +1640,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // The collar: at the waterline the hull shoves the water aside and it breaks along it, long before the water itself is
     // fast enough for the potentials below (3.2 m/s; at 9 m/s a small boat's bow wave is slower). By how fast the hull comes at
     // the water, and a little by how fast it slides along it.
-    float collar = 0;
+    float collar = 0, short_ = 1;
     if (NumPrims > 0 && ni.w > 0 && !airUnder && abs(c.y + 0.5 - RestY) < 3)
     {
         float3 pm = ((float3)c + 0.5) * Dx;
@@ -1667,6 +1667,15 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         uint patch = (uint)(c.x / 2) * 73856093u ^ (uint)(c.z / 2) * 19349663u ^ (uint)(Frame / 8) * 83492791u;
         float torn = Rand(patch);
         collar = RoomTorn * saturate((length(vi) - 3) / 5) * (0.15 + 2.2 * torn * torn);
+        // The sea before the hole sinks within two metres of it only and would look asleep: flecks of foam where it begins to run show
+        // the pull, as the water carries them in. In larger patches that last longer. In the room, water so high up is the jet, or still
+        [branch] if (abs(c.y + 1 - RestY) < 2.5)
+        {
+            patch = (uint)(c.x / 3) * 73856093u ^ (uint)(c.z / 3) * 19349663u ^ (uint)(Frame / 24) * 83492791u;
+            torn = Rand(patch);
+            float atSea = SeaTorn * smoothstep(0.2, 1.0, length(vi.xz)) * (0.1 + 2.4 * torn * torn);
+            if (atSea > collar) { collar = atSea; short_ = 0.4; }       // soon in the room, or it would wander off over the still sea
+        }
     }
 #endif
     if (phiK <= 0 && collar <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
@@ -1722,7 +1731,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         float3 v = WaterVelocity(Vel, Open, x);
         float3 rnd = float3(Rand(s + 4), Rand(s + 5), Rand(s + 6)) * 2 - 1;
         v += rnd * WhiteK.w * length(v);
-        float life = lerp(WhiteTauB.z, WhiteTauB.w, Rand(s + 7));
+        float life = lerp(WhiteTauB.z, WhiteTauB.w, Rand(s + 7)) * short_;
         Diffuse dd;
         dd.PosLife = float4(x, life);
         dd.VelKind = float4(v, KindAt(x));
@@ -1747,8 +1756,13 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 static const float Thin = 1.5, Full = 8;                // cells; particles: fewer than that behind a height lower it
 static const float PatchBias = 0.74 * Dx;               // m: the highest particle lies that much over the true level
 static const float BallR = 0.9 * Dx;                    // m
-static const float CalmLow = 0.02, CalmHigh = 0.14;     // m: the particles' grain on calm water is no wave
-static const float EdgeFade = 5;                        // m: the patch ends in the calm sea
+#ifdef PATCH_ROOM
+#define CalmLow (PATCH_ROOM ? 0.01 : 0.02)              // m: the particles' grain on calm water is no wave. Before a hole all that
+#define CalmHigh (PATCH_ROOM ? 0.07 : 0.14)             // moves is little, and seen from close by
+#define EdgeFade (PATCH_ROOM ? 3.0 : 5.0)               // m: the patch ends in the calm sea; around a room there are 7 m of it
+#else
+static const float CalmLow = 0.02, CalmHigh = 0.14, EdgeFade = 5;
+#endif
 static const float Fresh = 1 - exp(-Dt / 0.2);          // averaged over 0.2 s in the ship's frame
 #include "HullPatchKernels.hlsli"
 #endif
@@ -1978,16 +1992,37 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
 
 #if defined(K_ROOMBLEND)
-// Once per frame: between the last two steps, and at last the level
+// Once per frame: between the last two steps, and at last the level. And in the hole it meets the sea: that is drawn as far as the room's cells and ends
+// there as if cut, while a jet has left the hole's sides by then, so one saw that cut beside it. There the water fills the hole up to the sea's height
+// and draws in from its sides from there on, until it is the jet; and nothing stands higher than the sea.
 Texture3D<float> Before : register(t0);
 Texture3D<float> Now : register(t1);
+Texture2D<float4> Patch : register(t2);         // the sea's height this frame (K_PBLEND)
 RWTexture3D<float> Out : register(u0);
 [numthreads(4, 4, 4)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if (any((int3)id >= RN)) return;
     float d = lerp(Before[id], Now[id], PatchParams.x), still = (id.y + 0.5) * RH - RoomPlane.x;
-    Out[id] = lerp(d, clamp(still, -2 * RH, 2 * RH), RoomHigh.w);
+    d = lerp(d, clamp(still, -2 * RH, 2 * RH), RoomHigh.w);
+    // As it is drawn, all of it is lifted by the swell at the room's middle (BurstPS)
+    float3 at = (id + 0.5) * RH, up = float3(0, RoomLow.w, 0);
+    float in_ = -ShutSdf(at + up);              // m into the room from where the sea ends; from its other walls much more, as they are solid here
+    [branch] if (in_ > -1 && in_ < 2)
+    {
+        float clear = HullSdf(at + up - float3(0, SwellAt(at.xz).x, 0));
+        [branch] if (in_ < clear + 0.5)
+        {
+            const float e = 0.3;
+            float2 way = float2(ShutSdf(at + up + float3(e, 0, 0)) - ShutSdf(at + up - float3(e, 0, 0)), ShutSdf(at + up + float3(0, 0, e)) - ShutSdf(at + up - float3(0, 0, e)));
+            float2 there = at.xz + way / max(length(way), 0.1) * (max(in_, 0) + 0.3);
+            float over = at.y - (BoxSize.w + SwellAt(there).x - RoomLow.w + Patch.SampleLevel(HullSampler, there / (N.xz * Dx), 0).x);
+            float fill = 0.75 * max(in_ - 0.2 - 0.8 * clear, over + 0.3 * max(in_, 0)), h = saturate(0.5 + 2.5 * (fill - d));
+            d = lerp(fill, d, h) - 0.2 * h * (1 - h);
+            d = max(d, over - 0.8 * max(in_, 0) - 10 * smoothstep(0.2, 0.5, in_ - clear));
+        }
+    }
+    Out[id] = clamp(d, -2 * RH, 2 * RH);
 }
 #endif
 
