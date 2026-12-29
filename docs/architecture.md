@@ -208,7 +208,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   there the plain sea stands in. What is missing starts on a thread of its own (three at once), and the mod
   draws its sea until then. After a change of settings another shadow filter stands in (`ShaderSet.Resolve`).
 - **Compiled shaders ship** in `ClientPlugin/Shaders/Compiled`, written by `tools/compile_shaders.py`: one file each, named
-  by a hash of the source with the game's headers, profile and macros (`ShaderText.Key`). `ShippedShaders.Offer` works out the
+  by a hash of the source with the game's headers, profile and macros (`ShaderText.Key`). `ShippedShaders.Offer`, called right
+  before the shader it is for is made (the next one made on that thread takes the file, whatever it is), works out the
   same name with the player's own headers; when the game then finds nothing in its own cache, a postfix on
   `MyShaderCache.TryFetch` hands it the file and stores it there. When the game's
   headers or our source differ, the name does not fit and the game compiles. The files hold machine code only, no source and

@@ -34,6 +34,13 @@ PLUGIN_ID = re.search(r"<Id>([^<]+)</Id>", (REPO / "WaterModShader.xml").read_te
 # ---- without the game: each returns what is wrong
 
 def shaders():
+    # The next shader a thread makes takes the file offered last: two offers in a row give the first shader the second's code
+    wrong = [f"{f.name}:{n + 1}: a shader is offered, and the next line does not make it"
+             for f in sorted((REPO / "ClientPlugin/Render").glob("*.cs"))
+             for lines in [f.read_text(encoding="utf-8-sig").splitlines()]
+             for n, line in enumerate(lines) if "ShippedShaders.Offer(" in line and "Shaders.Create(" not in "".join(lines[n + 1:n + 2])]
+    if wrong:
+        return wrong
     done = subprocess.run([sys.executable, str(REPO / "tools/compile_shaders.py")], cwd=REPO, capture_output=True, text=True)
     return [] if done.returncode == 0 else [x for x in (done.stdout + done.stderr).splitlines() if not x.startswith("OK")]
 

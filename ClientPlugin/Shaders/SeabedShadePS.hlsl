@@ -120,7 +120,7 @@ float __pixel_shader(float4 position : SV_Position) : SV_Target0
         height += min(h, way);
     }
 #ifdef SEABED_EDGES
-    return near > 0 && near < 7;
+    return near > 0 && near < 7 ? 1 : 0;
 #else
     [branch] if (near < 1 || near > 6)
         return old;

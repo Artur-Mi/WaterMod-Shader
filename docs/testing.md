@@ -39,7 +39,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   the waterline from outside (`tinted`, the light against the same picture without it, at most 0.93), pictures from eight places, and the fps with and without the tint and dry rooms. Played 2026-12-29: passes.
 - `shipshadow` hangs a ship with wings 9 m over 5, 8 and 14 m of water and over the deep sea, and lets it swim in 5 m: twice as it is, a second apart (`..._later`), once with a hard edge on the seabed (`..._hard`), and once without the shade in the water (`..._off`);
   then the same from under water (`diver`). There must be one shadow, not several shifted ones, with a soft edge on the seabed that has moved after a second; that is judged by eye. It fails when one of the two steps is not there. The fps with the soft edge and without take turns as in
-  `boatwindow`. Played 2026-12-29 before the soft edge: passes; since then not.
+  `boatwindow`. Played 2026-12-29: passes, and passed with the hard edge, too, when the first step ran the wrong shader: look at the pictures.
 - `flooding` (M8 step 7b) opens the door of `dryroom`'s room under water: the water must come in bit by bit and drain once the door is shut;
   then a block is broken out and it must fill up to the sea. Played 2026-12-28 with the rising level: passes. Since then the simulation must show
   the water that comes in (`..._burst`): played the same day, it did, but the test failed on its own rule for "full", which now compares the room's level with the sea's; played again: passes. Without the game: `python3 tools/fluid.py field` (the

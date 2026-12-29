@@ -61,7 +61,7 @@ line here.
   full to the sea's level, and a pale slab on its water when the window's dark side is in, were gone in the last run. Not looked at in the game since: a flooded room that is open to the sky (its water must stay bright).
 - **A ship's shadow on the sea was several shifted copies of itself** (2026-12-29, reported by the user, [sea-surface](milestones/sea-surface.md#one-shadow-of-a-ship-2026-12-29)): fixed; one shadow in the scene `shipshadow`
   (2026-12-29). Left: the user's word on it. Its sharp, still edge on the seabed (the user, 2026-12-29) is soft now and moves with the waves ([sea-surface](milestones/sea-surface.md#a-soft-shadow-on-the-seabed-2026-12-29)):
-  checked offline only, to be played in the game. On the floor of a dry hold below the sea's level the edge of the sunlight moves a little, too, which it should not.
+  played in the game 2026-12-29, left: the user's word on it. On the floor of a dry hold below the sea's level the edge of the sunlight moves a little, too, which it should not.
 - **The sea's underside ended in a straight edge** 20 to 30 m off, with the eye about 2 m under water (2026-12-28, [M8](milestones/m8-hull-water.md#progress-log)): fixed, checked offline only. Look at it from 1 to 5 m under.
 - **M1:** the 30-minute soak with no exceptions.
 - **M2:** smooth wave motion at low frame rates; waves freezing on pause; a small grid floating on the drawn surface.

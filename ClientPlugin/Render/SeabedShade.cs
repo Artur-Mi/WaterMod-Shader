@@ -62,9 +62,10 @@ public static class SeabedShade
         try
         {
             string ps = ShaderSet.FlatFile("SeabedShadePS.hlsl"), folder = ShaderSet.SourceDirectory();
+            // Each right before its own: the next shader made takes what was offered last
             ShippedShaders.Offer(folder, ps, MyShaderProfile.ps_5_0, EdgesMacros);
-            ShippedShaders.Offer(folder, ps, MyShaderProfile.ps_5_0, null);
             edgesShader = MyPixelShaders.Create(ps, EdgesMacros);
+            ShippedShaders.Offer(folder, ps, MyShaderProfile.ps_5_0, null);
             shader = MyPixelShaders.Create(ps);
             state = edgesShader == MyPixelShaders.Id.NULL || shader == MyPixelShaders.Id.NULL ? 3 : 2;
         }
