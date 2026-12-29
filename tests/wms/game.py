@@ -213,12 +213,12 @@ Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap
 
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
 FLOOD = """
-string text = "rooms=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
+string text = "rooms=0|holes=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
 foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
 {
     var flood = Get(Get(g, "Volume"), "Flood"); if (flood == null) { text = text.Replace("dry=False", "dry=True"); break; }
     var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
-    text = "rooms=" + rooms.Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False"; sea = N(Convert.ToSingle(Get(r, "Sea")));
+    text = "rooms=" + rooms.Length + "|holes=" + ((Array)Get(r, "Mouths")).Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False"; sea = N(Convert.ToSingle(Get(r, "Sea")));
 }
 Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
 """
@@ -1010,6 +1010,46 @@ def _flooding(mcp, scene, folder):
     return faults, now
 
 
+def _water_hole(mcp, scene, folder):
+    """(faults, numbers): a block breaks across the waterline. Pictures from inside and outside while the sea runs in and after that; whether there is
+    a gap between the two is judged by eye. Fails when no water bursts in, or the drawing knows of no hole in the wall."""
+    faults, now = [], {}
+    read = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
+    for _ in range(25):                                      # as in _flooding
+        now = read()
+        if now["dry"] == "True" or now["flood_failed"] == "True":
+            break
+        mcp.run(WAIT, timeout=60, ticks=120)
+    if now["dry"] != "True":
+        return ["the room was not found, or it is not dry at first"], now
+    mcp.run(WAIT, timeout=90, ticks=900)
+    views = {"in": (scene.eye, scene.target), "out": ((-14, 2.6, 4.5), (-5, -0.3, 0)), "near": ((-10, 1.9, -2.2), (-4.5, -0.8, 0))}
+
+    def shot(name):
+        for view, (eye, target) in views.items():
+            mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+            (folder / f"{name}_{view}.jpg").write_bytes(mcp.picture())
+
+    shot("before")
+    if mcp.run(HOLE, timeout=30, at=scene.hole).strip() != "True":
+        return ["the block did not break"], now
+    seen, bursts, holes = [], 0, 0
+    for n in range(24):
+        state = read()
+        seen.append(f"{float(state['level']):.2f}/{float(state['sea']):.2f}")
+        bursts += state["burst"] == "True"
+        holes = max(holes, int(state["holes"]))
+        shot(f"{n:02}_{'burst' if state['burst'] == 'True' else 'calm'}")
+        if state["flood_failed"] == "True":
+            break
+        mcp.run(WAIT, timeout=30, ticks=60)
+    now = {**state, "level_and_sea": seen, "bursts": f"{bursts} of {len(seen)} readings", "holes": holes}
+    if state["flood_failed"] == "True": faults.append("the flooding switched itself off")
+    if not bursts: faults.append("the simulation did not show the water that came in")
+    if not holes: faults.append("the room's hole was not found: nothing joins its water to the sea's")
+    return faults, now
+
+
 def run(mcp, scene, log):
     """(faults, numbers). Leaves tests/out/<scene>/."""
     folder = OUT / scene.name
@@ -1021,7 +1061,7 @@ def run(mcp, scene, log):
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
             mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave)
-        if scene.dry_room or scene.flooding:
+        if scene.dry_room or scene.flooding or scene.water_hole:
             mcp.run(ROOM, timeout=60, place=scene.place)
         # the shaders come when the sea is first drawn, beside the game (13 s when none are shipped); the timer reports every 5 s
         began, slowest = time.monotonic(), 0
@@ -1102,6 +1142,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.flooding:
             wrong, numbers = _flooding(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.water_hole:
+            wrong, numbers = _water_hole(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.open_boat:

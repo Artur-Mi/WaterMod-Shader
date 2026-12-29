@@ -45,6 +45,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   the water that comes in (`..._burst`): played the same day, it did, but the test failed on its own rule for "full", which now compares the room's level with the sea's; played again: passes. Without the game: `python3 tools/fluid.py field` (the
   volumes, the rates, the drawn cells, the burst's walls and box), `python3 tools/fluid.py surface --waterline 4` (pictures of a room filling) and `--waterline 5` (`--roof 1` with a deck and a window, `--until 36` for the cost as it fills, `--high 1` with the hole at the waterline; water bursting
   into the hold of a big ship, with the volume beside the sum by hand and the cost) and `--waterline 7` (a hole at the waterline, the room's water lower than the sea, as high and higher).
+- `waterhole` (M8 step 7b, D25) breaks a block of the same room right at the waterline and takes pictures from inside and from outside while the sea runs in and after that: the sea and the room's water must meet in the
+  hole, without a dark strip or a flat blue panel between them. That is judged by eye; it fails when no water bursts in or the drawing knows of no hole. Not played yet.
 - `reflections` looks low over the test beach: ground and trees in the sea's mirror, each view on every level of `Reflections`, without, and where
   it is found (red), and the frame rate on each: the levels take turns every
   second for a minute, as one view's frame rate wanders by more than they differ (`openboat` and `bowwave` measure the same). `openboat` takes two such views of the boat. Played 2026-12-28.

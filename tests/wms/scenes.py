@@ -31,6 +31,7 @@ class Scene:
     ship_shadow: bool = False          # the shadow of a ship in the air on shallow and deep water, and of a boat beside it
     flooding: bool = False             # M8 step 7b: the same room, holed: it fills bit by bit, and drains when it is tight again
     hole: tuple = (0, 1, 2)            # the block of the room that breaks then
+    water_hole: bool = False           # M8 step 7b: the same room with a hole across the waterline: the sea and the room's water must meet in it
     mirrors: bool = False              # what the sea mirrors of ground and trees, and what that costs
     groups: tuple = field(default=())
 
@@ -52,6 +53,7 @@ SCENES = [
     Scene("bowwave", "a boat under way pushes the sea (M8 step 5)", (-16, 7, 17), (4, 0, 0), boat=True, settings="HullWater=true", bow_wave=True, groups=("hull", "ships")),
     Scene("dryroom", "a watertight room half under water: its window, its door (M8 step 4)", (-2.5, 0.3, 0), (6, 0.3, 0), dry_room=True, groups=("hull", "underwater")),
     Scene("flooding", "a room that fills through its door, drains, and fills when a block breaks (M8 step 7b)", (-2.5, 1.2, 0), (6, -1.2, 0), settings="HullWater=true", flooding=True, groups=("hull", "underwater")),
+    Scene("waterhole", "a room with a hole at the waterline: the sea runs in without a gap (M8 step 7b)", (1.5, 1.4, 0.8), (-6, -0.5, 0), settings="HullWater=true", water_hole=True, hole=(0, 2, 2), groups=("hull", "underwater")),
     Scene("boatwindow", "an open boat's windows in shallow water, from over its hold and from outside (M8 step 7b)", (0, 8, -35), (0, -2, 30), place="shore", boat_windows=True, groups=("hull", "underwater")),
     Scene("shipshadow", "the shadow of a hovering ship on shallow and on deep water, and a boat's", (0, 8, -35), (0, -2, 30), place="shore", sun=(0.6, 1, 0.3), ship_shadow=True, groups=("surface", "ships")),
     Scene("openboat", "an open boat: the sea stays outside its rail (M8 step 4)", (-11, 7, 11), (0, 0, 0), open_boat=True, groups=("hull", "ships")),
