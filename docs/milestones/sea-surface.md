@@ -414,6 +414,22 @@ The user saw doubled shadows on the sea, on High. Built and measured offline (`p
 - **Cost in the game** (GTX 1050 Ti, 1440 × 900), against no such map at all, taking turns every second: 55.1 → 54.5 fps over 5 m of water, 73.6 → 72.4 over the deep sea, 58.1 → 57.6 beside a hull, 65.6 → 63.7 at the test boat with its lamps on; +0.17 to +0.38 ms of the sea's GPU time. The five looks it replaces cost
   about as much offline, and more in a hill's shade; that was not measured in the game.
 
+### A soft shadow on the seabed (2026-12-29)
+
+The user found the ship's shadow in clear shallows unrealistic: on the seabed its edge was cut out sharp and stood still. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --scatter 4`), **not played in the game yet**.
+
+- **Why it was sharp:** the game draws that shadow, as if there were no water. In a real sea every wave the light comes through bends it by about a quarter of the wave's slope. So the edge lies off by a quarter of the slope times the way through
+  the water: waves longer than that patch of the surface shift it to and fro, shorter ones spread it.
+- **Where it is done:** in the game's mask of the sun's shadows, before the game lights the scene with it (`SeabedShade.cs`, `SeabedShadePS.hlsl`). So the seabed's own texture stays sharp, and hulls and wrecks under water get it, too.
+- **How:** for each pixel under the sea the FFT waves are read where its sunlight comes in, at the size of that patch: their slope is the shift, what they leave out is the spread. 20 looks at the shadow map in a round heap of that width make the edge. Seven looks before that say how far
+  up the thing is that shades the place: a pillar's shadow is sharp at its foot and soft at its end, and a wreck's stays joined to it. Where the edge would be less than a pixel wide, and where no edge is near, the game's mask stays.
+- **Cheap by looking only where edges are:** a first step finds them for squares of 8 × 8 pixels. All seven looks for every pixel cost 1.0 to 1.2 ms, with that step 0.3 to 0.6 with a ship's shadow in view and 0.2 without.
+- **The light patterns on the seabed take their shadow from the same mask.** With a look of their own they ended at the old, hard edge, inside the soft one.
+- **It goes with the setting `Caustics`** (High and Ultra): both are what waves do to the light on the seabed. Off, everything is as it was: not one pixel changes in the seven usual views and in 53 at the waterline, through windows and at boats.
+- **Cost** (GTX 1050 Ti, 1440 × 900): seven usual views +0.1 to +0.4 ms, about 1 fps at 60; seven views with shadows on the seabed up to +0.6 ms, 2 fps at 60. That time is in the game's light pass, so the sea's own timer does not show it.
+- **The look:** over 6 m of water a band of some 30 cm in a calm sea, wider in a rough one, which ripples and sways by about as much; sharp over 2 m.
+- **Not right:** the floor of a dry hold below the sea's level counts as under water, so the edge of the sunlight on it gets a few centimetres softer and moves. Without the FFT waves (setting `SeaWaves` off) the edge is soft but stands still.
+
 ## Still open
 
 - The band in the window: fixed, seen in the scene `dryroom` (2026-12-27): 0.96 at the line, 0.68 before, 1 is no strip. The user has yet to judge it. The pane is not the cause. The view without it

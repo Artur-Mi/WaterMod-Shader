@@ -81,6 +81,7 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
 }
 
 #ifdef TEST_SCENE
+Texture2D<float> Mask : register(t0);       // of the sun's shadows: the game's, or what the plugin made of it
 struct Seen { float4 Color : SV_Target0; float Depth : SV_Depth; };
 Seen __pixel_shader(Corner i)
 {
@@ -89,13 +90,8 @@ Seen __pixel_shader(Corner i)
     Seen o;
     float3 sun = float3(dot(Sun.xyz, East.xyz), dot(Sun.xyz, Top.xyz), dot(Sun.xyz, North.xyz));
     float lit = saturate(dot(n, sun));
-    [branch] if (North.w > 0 && t < 200 && lit > 0)
-    {
-        float3 l = float3(dot(d, East.xyz), dot(d, Top.xyz), dot(d, North.xyz)), n2, paint2;
-        bool on = OnBox;
-        lit *= Hit(float3(0, East.w, 0) + l * t + n * 0.03, sun, 60, n2, paint2) >= 60;
-        OnBox = on;
-    }
+    if (North.w > 0)
+        lit *= lerp(0.05, 1, Mask.Load(int3(i.Position.xy, 0)));        // as Lighting/LightDir.hlsl, with the tool's shadowFadeout
     o.Color = float4(paint * (OnBox && PaneHi.w > 0 ? 0.5 * PaneHi.w : lit * 3 + 0.5), 1);
     if (t >= 9000 && BoxHi[0].w > 0) o.Color.rgb = lerp(float3(0.75, 0.85, 1), float3(0.16, 0.33, 0.75), sqrt(saturate(dot(d, Top.xyz)))) * (BoxHi[0].w > 1 ? 0.002 : 0.9);      // as TEST_AIR
     o.Depth = t < 9000 ? Ahead.w / (t * dot(d, Ahead.xyz)) : 0;

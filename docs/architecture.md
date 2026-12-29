@@ -124,6 +124,7 @@ ClientPlugin/
     BurstSurface.cs          M8 step 7b: the simulated water in a room, drawn in the sea's first step after FloodSurfaces. Fails alone
     GlassMap.cs              M8 step 7b: where the game's glass is on the screen, as a depth map. Fails alone
     SeaShade.cs              the shade in the water, a small map drawn between the sea's two steps. Fails alone
+    SeabedShade.cs           softens the sun's shadows on the seabed, in the game's mask of them, before the game lights the scene. Fails alone
     FloodLay.cs              M8 step 7b: how the square for it lies in a room. Arithmetic only
     SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water, lamps, neither. Arithmetic only
     CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
@@ -151,6 +152,7 @@ ClientPlugin/
     SeaPlacePS.hlsl          the sea's first step: how far off it is and its swell, for each pixel that shows it
     PaneTintPS.hlsl          M8, D23: between the two steps, dark glass under the sea into the scene copies
     SeaShadePS.hlsl          between the two steps, too: how much sun gets into the water under each 8 x 8 pixels
+    SeabedShadePS.hlsl       in the game's light pass: the game's mask of the sun's shadows, with soft, swaying edges under the sea
     SunBeside.hlsli          one look at the sun's shadow maps some metres beside a place, for it and for the seabed
     WaterPS.hlsl             the light, from those: pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
     UnderwaterVS.hlsl        full-screen triangle, for the sea's second step and the volume pass
@@ -190,9 +192,12 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
 - **The shade in the water** (`SeaShade`, with refraction and shadows on) is drawn between those two steps, from the first one's depth, into a map of one texel for 8 × 8 pixels. The sea takes the
   light it scatters itself from there. Its mirror and glitter keep the shadow on the surface, the seabed has its own ([why](milestones/sea-surface.md#one-shadow-of-a-ship-2026-12-29)).
+- **Shadows on the seabed** (`SeabedShade`, with `Caustics`, refraction and shadows on, up to 250 m over the sea, by day) are the game's own work, and so is their light. The plugin only hands the game another mask: a prefix on
+  `MyLightsRendering.RenderDirectionalEnvironmentLight` draws it from the game's and puts it in place of that. It runs on the lighting job, **before** the sea's pass of the same frame and at the same time as that on the CPU. So the sea's pass arms it for the next frame, all it needs is copied
+  at frame start (`BeginFrame`, render thread), and the FFT waves it reads are the last frame's. The light patterns on the seabed take their shadow from the same mask ([why](milestones/sea-surface.md#a-soft-shadow-on-the-seabed-2026-12-29)).
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, `RoomLightVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`, `PaneTintPS` and `SeaShadePS`. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. 107 in all, of which a game makes 8 to 17. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, `RoomLightVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`, `PaneTintPS` and `SeaShadePS`, and `SeabedShadePS` in two forms. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. 109 in all, of which a game makes 8 to 19. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -230,6 +235,8 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t22 | the main depth, with the sea in it | `DrawVolume` | volume |
 | t4, t22 (pixel stage) | the sea's first step: how far ahead it is (R32F, 0: no sea, less than 0: seen from below), the swell's slope and height (RGBA16F); only while the second step draws | `DrawSea` | surface |
 | t3 (pixel stage) | the shade in the water (RG8, an eighth of the screen a side: share of the sun's light times how much sea there is, and that), with refraction and shadows; only while the second step draws | `SeaShade.Draw`, `Unbind` | surface |
+| b8, b4, t0, t16, t18, t20, t21, s0–s5, s15 (pixel stage, in the game's light pass) | the sea, its tide and waves (176 bytes); the game's cascades, G-buffer depth and shadow maps; the last frame's FFT waves; the game's mask of the sun's shadows; where edges are near (R8, an eighth of the screen a side). Ours unbound at once; the blend state is set back to what that pass expects | `SeabedShade.Draw` | the game's light pass |
+| t2 (surface), t6 (volume) (pixel stage) | that mask as we made it (R8, as large as the screen), for the light patterns on the seabed; only on frames that have one | `SeabedShade.Bind`, `Unbind` | surface, volume |
 | t18 (pixel stage) | the first of those two maps again, of the sea the camera is at: which side of it is seen, and where | `DrawVolume` | volume |
 | t14 (pixel stage) | the noise of the light on the seabed, 128³ (R16_SNORM), repeating; with `Caustics` | `BindLighting`, `UnbindCommon` | surface, volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
@@ -300,6 +307,7 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | `SeaAir`, or its shader does not compile | The sea mirrors the game's sky maps for the session |
 | `SeaMirrorMap`, or its shader does not compile | The sea mirrors only the sky for the session |
 | `SeaWaves`, or its kernels do not compile | Only the FFT waves are off for the session: the eight simple waves and the ripples are back |
+| `SeabedShade`, or its shaders do not compile | Shadows on the seabed keep the game's hard edge for the session |
 | `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays |
 
 ## Files written at run time

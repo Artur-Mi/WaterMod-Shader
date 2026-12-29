@@ -198,10 +198,11 @@ for (int i = 0; i < 90; i++) yield return null;
 Console.Write(N(ground));
 """
 
-# The map of the shade in the water, off and on again as if it had failed: then the water has the surface's own shadow
+# One of the two steps for shadows under the sea, off and on again as if it had failed. SeaShade: then the water has the surface's own shadow.
+# SeabedShade: then the one on the seabed has a hard, still edge
 SHADE = """
-Of("Render.SeaShade").GetField("failed", BF).SetValue(null, !$on$); yield return null; yield return null; yield return null;
-Console.Write(Static("Render.SeaShade", "state") + " " + Static("Render.SeaShade", "failed"));
+var part = "Render." + $part$; Of(part).GetField("failed", BF).SetValue(null, !$on$); for (int i = 0; i < 20; i++) yield return null;
+Console.Write(Static(part, "state") + " " + Static(part, "failed"));
 """
 
 # The tint of glass under the sea, off and on again as if it had failed
@@ -654,7 +655,7 @@ foreach (var how in $order$.Split(','))
 WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
 
 
-SHADE_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.SeaShade").GetField("failed", BF).SetValue(null, how == "off"); for (int i = 0; i < 20;')
+SHADE_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.SeabedShade").GetField("failed", BF).SetValue(null, how == "off"); for (int i = 0; i < 20;')
 
 
 def _light(picture, left, top, right, bottom):
@@ -890,7 +891,8 @@ def _boat_windows(mcp, scene, folder):
 
 
 def _ship_shadow(mcp, scene, folder):
-    """(faults, numbers): pictures of a ship's shadow over more and more water, with the map of the shade in the water and without; its cost."""
+    """(faults, numbers): pictures of a ship's shadow over more and more water, and what the soft edge on the seabed costs: with everything (and once more
+    a second later: the edge must have moved), with that edge hard, and with the surface's own shadow in the water, too."""
     faults, now = [], {}
 
     def shot(name, eye, target):
@@ -902,20 +904,25 @@ def _ship_shadow(mcp, scene, folder):
 
     mean = lambda values: sum(values) / len(values)
     over = ((-8, 24, -32), (-5, 0, -2))                      # the sun's glitter out of the way
-    for name, spot, view in (("shallow", 18790, over), ("middle", 20113, over), ("low", 0, over), ("deep", -1, over), ("beside", 18790, ((-6, 13, -24), (-3, 0, -4)))):
+    for name, spot, view in (("shallow", 18790, over), ("middle", 20113, over), ("low", 0, over), ("deep", -1, over), ("beside", 18790, ((-6, 13, -24), (-3, 0, -4))), ("diver", 20113, ((-14, -2.5, -18), (-2, -7, 0)))):
         now[name + "_ground"] = mcp.run(SHIP, timeout=60, spot=spot, height=-0.25 if name == "beside" else 9).strip()
         mcp.run(SETTLE, timeout=30, sun=scene.sun)
         mcp.run(AIM, timeout=20, place="ship", eye=view[0], target=view[1])
         mcp.run(WAIT, timeout=60, ticks=720)                 # until the ground there has its shape: at first it is a hill where the sea should be
         shot(name, *view)
-        state = mcp.run(SHADE, timeout=20, on=True).strip()
-        if state != "2 False":
-            faults.append(f"the map of the shade in the water is not there ({state})")
+        states = [mcp.run(SHADE, timeout=20, part=part, on=True).strip() for part in ("SeaShade", "SeabedShade")]
+        if states != ["2 False"] * 2:
+            faults.append(f"the shade in the water or the one on the seabed is not there ({states})")
             break
-        mcp.run(SHADE, timeout=20, on=False)
-        shot(name + "_off", *view)
-        mcp.run(SHADE, timeout=20, on=True)
-        if name not in ("shallow", "deep", "beside"): continue
+        shot(name + "_later", *view)
+        mcp.run(SHADE, timeout=20, part="SeabedShade", on=False)
+        shot(name + "_hard", *view)
+        if name != "diver":
+            mcp.run(SHADE, timeout=20, part="SeaShade", on=False)
+            shot(name + "_off", *view)
+            mcp.run(SHADE, timeout=20, part="SeaShade", on=True)
+        mcp.run(SHADE, timeout=20, part="SeabedShade", on=True)
+        if name not in ("shallow", "middle", "deep", "diver"): continue
         mcp.run(FPS, fps=1000)
         try:                                                 # they take turns, as in _each_level
             rounds = []
@@ -930,7 +937,7 @@ def _ship_shadow(mcp, scene, folder):
                 now[f"{name}_{what}_ms_more"] = f"{mean(more):+.2f} ±{error:.2f}"
         finally:
             mcp.run(FPS, fps=60)
-            state = mcp.run(SHADE, timeout=20, on=True).strip()
+            mcp.run(SHADE, timeout=20, part="SeabedShade", on=True)
     return faults, now
 
 

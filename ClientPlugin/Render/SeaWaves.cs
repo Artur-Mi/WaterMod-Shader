@@ -41,6 +41,10 @@ public static class SeaWaves
     /// <summary>The map of this frame is there: the surface shader may read it.</summary>
     public static bool Shown { get; private set; }
 
+    /// <summary>For the light pass of the next frame (<see cref="SeabedShade"/>), with <see cref="Write"/>: the map, and where the camera was.</summary>
+    internal static MipMap Map => map;
+    public static Vector3D Camera { get; private set; }
+
     public static void ResetForSession()
     {
         failed = false;
@@ -93,6 +97,7 @@ public static class SeaWaves
                 placement.Forget();
             centre = planet;
             placement.Move(camera - planet);
+            Camera = camera;
 
             clock[0].X = (float)(seconds / SeaSpectrum.Period - Math.Floor(seconds / SeaSpectrum.Period));
             for (int i = 0; i < SeaSpectrum.Tiles; i++)

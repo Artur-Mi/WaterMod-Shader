@@ -166,6 +166,7 @@ public static class WaterRenderer
         BurstSurface.ResetForSession();
         GlassMap.ResetForSession();
         SeaShade.ResetForSession();
+        SeabedShade.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -224,6 +225,7 @@ public static class WaterRenderer
 
         var planets = handled;
         LocalLightSplit.WantedNext = false; // armed again below when a sea is drawn and the camera is near it (M7)
+        SeabedShade.Disarm();               // and so is this
         if (planets.Length == 0 || !Config.Current.Enabled)
             return;
         if (MyGBuffer.Main == null || MyGBuffer.Main.SamplesCount > 1)
@@ -392,6 +394,8 @@ public static class WaterRenderer
             if (volumePending && !begun)
             {
                 GpuTimer.Begin(rc);
+                if (settings.Caustics)
+                    SeaWaves.Update(rc, planets[nearest].Center, cameraPos, detailTime);     // for the shadows on the seabed
                 SeaAir.Update(rc, planets[nearest].Center, cameraPos);
                 Begin(rc, Drawable(ShaderSet.Variant(true, settings.Preset)), null, default);
                 begun = true;
@@ -404,6 +408,8 @@ public static class WaterRenderer
                 volumeViewProj = viewProj;
                 volumeVariant = Drawable(volumeSet);
             }
+            if (begun && refraction && settings.Caustics && volumeSet % ShaderSet.ShadowVariants != 0)
+                SeabedShade.Arm(planets[nearest], cameraPos, cameraStates[nearest].Height, Config.Current.DetailWaves * (float)Math.Sqrt(SeaState(cameraStates[nearest].Amplitude)));
         }
         catch
         {
@@ -628,6 +634,7 @@ public static class WaterRenderer
         else
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         HullFluid.BindView(rc, volumeCamera);
+        SeabedShade.Bind(rc, true);     // where that has the foam map, which this pass does not read
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, volumeOver ? MyGBuffer.Main.DepthStencil.SrvDepth : sceneDepthCopy.SrvDepth);     // where it draws there is no sea, so both are the same
@@ -658,6 +665,7 @@ public static class WaterRenderer
         rc.PixelShader.SetSrv(MainDepthSlot, null);
         rc.PixelShader.SetSrv(SeaSideSlot, null);
         HullFluid.UnbindView(rc);
+        SeabedShade.Unbind(rc, true);
         if (dryFrame)
             DryWater.Unbind(rc);
         UnbindCommon(rc);
@@ -782,6 +790,7 @@ public static class WaterRenderer
             if (paneDepth != null)
                 rc.PixelShader.SetSrv(PaneSlot, paneDepth.SrvDepth);
             SeaMirrorMap.Bind(rc);
+            SeabedShade.Bind(rc, false);
         }
         WaterLights.Bind(rc, false);
     }
@@ -906,6 +915,7 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(InstancesSlot, null);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, null);
         UnbindCommon(rc);
+        SeabedShade.Unbind(rc, false);
         seaDepth?.Release();
         seaDepth = null;
         seaSwell?.Release();
@@ -981,7 +991,7 @@ public static class WaterRenderer
             WaveParams = new Vector4((float)amplitude, (float)(water.Radius * noisePerMetre), (float)noisePerMetre, waves ? 1f : 0f),
         };
 
-        float seaState = MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
+        float seaState = SeaState(amplitude);
         g.DetailParams = new Vector4(config.DetailWaves, config.Foam, (float)config.DebugView, seaState);
         float own = MathHelper.Lerp(1f, BodyLight, MathHelper.Clamp((float)st.Height / BodyLightFrom, 0f, 1f));
         g.ShadingParams = new Vector4(0.3f * own, 1.5e-3f, 0.75f, (float)(detailTime % ShoreClockWrap));
@@ -992,7 +1002,7 @@ public static class WaterRenderer
         WriteWaterOptics(ref g, fog, config);
         WriteDetailVectors(cameraPos - water.Center, seaState);
         SeaWaves.Write(detailVectors, DetailVectorCount - SeaWaves.VectorCount - 3);
-        detailVectors[DetailVectorCount - 3] = new Vector4(mirror.Z, 0, own, 0);
+        detailVectors[DetailVectorCount - 3] = new Vector4(mirror.Z, SeabedShade.ThisFrame ? 1 : 0, own, 0);
         detailVectors[DetailVectorCount - 2] = SeaAir.Up;
         detailVectors[DetailVectorCount - 1] = SeaMirrorMap.Place;
 
@@ -1004,6 +1014,9 @@ public static class WaterRenderer
         rc.DeviceContext.VertexShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
         rc.DeviceContext.PixelShader.SetConstantBuffer(GlobalsSlot, cb.Buffer);
     }
+
+    /// <summary>How rough the small waves are, by the height of the swell.</summary>
+    private static float SeaState(double amplitude) => MathHelper.Clamp(0.3f + 0.7f * (float)amplitude, 0.3f, 2f);
 
     /// <summary>
     /// The light from the water itself, seen from above, of what <see cref="WaterOptics.ScatterColor"/> says. That alone hid the waves:

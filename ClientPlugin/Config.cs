@@ -178,7 +178,7 @@ public class Config : INotifyPropertyChanged
         set => SetDriven(ref refraction, value);
     }
 
-    [Checkbox(description: "Animated light patterns on the sunlit seabed seen through shallow water. Needs Refraction.")]
+    [Checkbox(description: "What waves do to the sunlight on the seabed: moving light patterns, and shadows with a soft edge that sways. Needs Refraction.")]
     public bool Caustics
     {
         get => caustics;

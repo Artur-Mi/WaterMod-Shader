@@ -122,6 +122,8 @@ def permutations():
     yield "BurstPS.hlsl", "ps_5_0", []
     yield "PaneTintPS.hlsl", "ps_5_0", []                                                # GlassMap.Tint
     yield "SeaShadePS.hlsl", "ps_5_0", []                                                # SeaShade
+    yield "SeabedShadePS.hlsl", "ps_5_0", []                                             # SeabedShade
+    yield "SeabedShadePS.hlsl", "ps_5_0", [("SEABED_EDGES", "1")]
     yield "SeaPlacePS.hlsl", "ps_5_0", []                                                # ShaderSet.Place
     yield "SeaPlacePS.hlsl", "ps_5_0", [("DRY_ROOMS", None)]
     for shadow in SHADOW_VARIANTS:

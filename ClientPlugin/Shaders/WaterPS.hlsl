@@ -254,6 +254,15 @@ float ChopSlopeAmp(uint i)
 #define CAUSTIC_CELLS 16
 Texture3D<float> CausticNoise : register(t14);
 
+#ifndef NO_SHADOWS
+// The game's mask of the sun's shadows as SeabedShadePS.hlsl softened it, when SkyParams.y is 1
+#ifdef WATER_VOLUME
+Texture2D<float> SunMask : register(t6);
+#else
+Texture2D<float> SunMask : register(t2);
+#endif
+#endif
+
 // Caustics: two drifting layers of noise; light focuses where both pass through zero.
 float CausticPattern(float3 q)
 {
@@ -861,7 +870,14 @@ float4 WaterSurfacePS(float4 position)
             // Shadowed only by the seabed's own shadow lookup: its sun ray is what reaches the bed. The shadow
             // at the viewed surface point is on a different ray and drew a second, offset silhouette (M5 fix).
             [branch] if (caustic > 0.01)
-                caustic *= SunShadowBeside(bed, shadowMap);
+            {
+#ifndef NO_SHADOWS
+                [branch] if (SkyParams.y > 0)
+                    caustic *= (reject ? SunMask.Load(int3(pixel, 0)) : SunMask.SampleLevel(LinearSampler, CopyUv(saturate(uv0 + shift)), 0));
+                else
+#endif
+                    caustic *= SunShadowBeside(bed, shadowMap);
+            }
             refracted *= 1 + caustic * 1.5;
         }
 
@@ -1373,7 +1389,14 @@ VolumeOut UnderwaterVolumePS(float4 position)
             float3 entry = q + toSun * (zPoint / max(sunUp, 0.2));
             caustic = CausticPattern(entry) * exp(-zPoint / 5) * saturate(zPoint / 0.3) * saturate(1 - path / 300) * sunUp;
             [branch] if (caustic > 0.01)
-                caustic *= SunShadow(q, pixel);
+            {
+#ifndef NO_SHADOWS
+                [branch] if (SkyParams.y > 0)
+                    caustic *= SunMask.Load(int3(pixel, 0));
+                else
+#endif
+                    caustic *= SunShadow(q, pixel);
+            }
             transmit *= 1 + caustic * 1.5;
         }
 

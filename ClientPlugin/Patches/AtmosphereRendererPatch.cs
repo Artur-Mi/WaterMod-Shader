@@ -50,5 +50,6 @@ public static class TransparentConsumeWorkPatch
         GpuTimer.Collect();
         // M7: the local-light copy was only needed by the transparent stage's volume pass.
         LocalLightSplit.EndFrame();
+        SeabedShade.EndFrame();
     }
 }

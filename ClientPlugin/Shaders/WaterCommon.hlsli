@@ -51,7 +51,7 @@ cbuffer WaterGlobals : register(b8)
     float4 SeaRows[6];                 // per tile two: metres from the camera to tiles, dot(xyz, P) + w
     float4 SeaTile;                    // xyz metres per tile, w 1 = they are there, 0 = ChopK and the ripples instead
     float4 SeaRough;                   // xyz slope variance per tile at sea state 1, w that of the waves too short to draw
-    float4 SkyParams;                  // x the mirror's looks at the image, z share of the water body's own light
+    float4 SkyParams;                  // x the mirror's looks at the image, y 1 = SunMask is there, z share of the water body's own light
     float4 AirUp;                      // the map of the air (SeaAir.hlsli): xyz up where it was made; w 1 there, 0 no air here, -1 take the game's sky maps
     float4 MirrorPlace;                // the small copy for the mirror (SeaMirror.hlsli): xy the rendered area in its texels, zw the part of it that this fills
 };

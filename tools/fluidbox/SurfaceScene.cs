@@ -32,6 +32,7 @@ namespace FluidBox
             public double Height, Pitch, Heading, Sun = 50, SunHeading = 140;
             public float Swell = 1, Shore = 1e6f, Steep = 0.12f, Hill = 0;
             public bool Boat, Wake;
+            public bool Wreck;                      // on the seabed: a wreck, and a pillar from there up over the sea
             public float Ship = float.NaN;          // a ship hovers this far ahead (m), 3 m over the sea, and casts its shadow on that and on the seabed
             public double Level = double.NaN;       // a flooding room around the eye: its water stands this far over the eye (m)
             public float Churn;
@@ -63,6 +64,7 @@ namespace FluidBox
             new View { Name = "ship over deep water", Height = 9, Pitch = -30, Ship = 14, Swell = 0.25f, Sun = 45, SunHeading = 60 },
             new View { Name = "ship 45 m off, 6 m of water", Height = 14, Pitch = -20, Ship = 40, Shore = 60, Steep = 0.1f, Swell = 0.25f, Sun = 40, SunHeading = 60 },
             new View { Name = "a boat, 6 m of water", Height = 9, Pitch = -30, Boat = true, Shore = 60, Steep = 0.1f, Swell = 0.25f, Sun = 35, SunHeading = 60 },
+            new View { Name = "a wreck in 6 m of water", Height = 9, Pitch = -30, Wreck = true, Shore = 60, Steep = 0.1f, Swell = 0.25f, Sun = 45, SunHeading = 60 },
         };
 
         static readonly View[] Waterline =
@@ -184,6 +186,11 @@ namespace FluidBox
             public bool Panes;                  // knows of the game's glass (GlassMap.cs)
             public PixelShader Shade;           // the shade in the water, a map between the two steps (SeaShadePS.hlsl)
             public Reflected ShadeReflection;
+            public PixelShader BedEdges, Bed;   // soften the sun's shadows on the seabed, in the game's mask of them (SeabedShadePS.hlsl)
+            public Reflected BedReflection;
+            public Texture2D Soft;              // the mask it made
+            public ShaderResourceView SoftIn;
+            public Texture2D Scene;             // with --shade 1: the scene in the light that mask leaves
             public PixelShader Tint;            // puts dark glass under the sea into the scene's copies (PaneTintPS.hlsl)
             public bool Over;                   // draws the water behind a boat's window for an eye over it, too
             public PixelShader Glass;           // the water before that (WATER_GLASS)
@@ -233,8 +240,11 @@ namespace FluidBox
             public void Set(string path, Matrix m) => Set(path, m.M11, m.M21, m.M31, m.M41, m.M12, m.M22, m.M32, m.M42, m.M13, m.M23, m.M33, m.M43, m.M14, m.M24, m.M34, m.M44);
         }
 
+        /// <summary>Of the game's own shader for its mask of the sun's shadows (Shadows/Shadows.hlsl).</summary>
+        static Reflected gameMask;
+
         static IEnumerable<(string, Reflected)> Stages(Version v) =>
-            new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection), ("volume ", v.VolumeReflection), ("shade ", v.ShadeReflection), ("glass ", v.GlassReflection), ("corner ", v.CornerReflection) }.Where(x => x.Item2 != null);
+            new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection), ("volume ", v.VolumeReflection), ("shade ", v.ShadeReflection), ("bed ", v.BedReflection), ("mask ", gameMask), ("glass ", v.GlassReflection), ("corner ", v.CornerReflection) }.Where(x => x.Item2 != null);
 
         static float Bits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
         static Vector4 Cell(Vector3D p, double units, out Vector4 frac, float w)
@@ -323,6 +333,12 @@ namespace FluidBox
             var burst = bursting ? new BurstScene(gpu, opt, views.Where((v, i) => only < 0 || i == only).Select(v => v.At).Distinct().ToArray()) : null;
             var versions = new List<Version>();
             var wanted = (opt.TryGetValue("of", out var of) ? of : "now").Split(',');
+            ComputeShader maskCs = null;
+            if (!waterline && shadows > 0)
+            {
+                var code = gpu.Bytecode(ShaderText.Flatten(Path.Combine(gameShaders, "Shadows", "Shadows.hlsl"), gameShaders), "__compute_shader", "cs_5_0", ShaderFlags.None, ShadowMacros[shadows]);
+                maskCs = new ComputeShader(gpu.Device, code); gameMask = new Reflected(code);
+            }
             var compiled = new (byte[] vs, byte[] ps, byte[] place, byte[] volume)[wanted.Length];
             System.Threading.Tasks.Parallel.For(0, wanted.Length, i =>
             {
@@ -352,6 +368,13 @@ namespace FluidBox
                     var code = gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "SeaShadePS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None);
                     v.Shade = new PixelShader(gpu.Device, code); v.ShadeReflection = new Reflected(code);
                 }
+                if (!waterline && shadows > 0 && File.Exists(Path.Combine(home, "SeabedShadePS.hlsl")))
+                {
+                    var code = gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "SeabedShadePS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None);
+                    v.Bed = new PixelShader(gpu.Device, code); v.BedReflection = new Reflected(code);
+                    v.BedEdges = new PixelShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "SeabedShadePS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None, ("SEABED_EDGES", "1")));
+                }
+                if (shade) v.Scene = Target(gpu, W, H, Format.R11G11B10_Float, BindFlags.ShaderResource);
                 if (covers > 0 && !wall && File.Exists(Path.Combine(home, "PaneTintPS.hlsl")))
                     v.Tint = new PixelShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "PaneTintPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None));
                 v.Over = File.ReadAllText(Path.Combine(home, "WaterPS.hlsl")).Contains("DryHead.w");
@@ -408,6 +431,9 @@ namespace FluidBox
             using (var airIn = new ShaderResourceView(gpu.Device, air)) using (var airOut = new RenderTargetView(gpu.Device, air))
             using (var colorIn = new ShaderResourceView(gpu.Device, color)) using (var colorOut = new RenderTargetView(gpu.Device, color)) using (var copyIn = new ShaderResourceView(gpu.Device, colorCopy))
             using (var shadeMap = Target(gpu, (W + Shade - 1) / Shade, (H + Shade - 1) / Shade, Format.R8G8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var shadeIn = new ShaderResourceView(gpu.Device, shadeMap)) using (var shadeOut = new RenderTargetView(gpu.Device, shadeMap))
+            using (var mask = Target(gpu, W, H, Format.R8_UNorm, BindFlags.UnorderedAccess | BindFlags.ShaderResource)) using (var maskIn = new ShaderResourceView(gpu.Device, mask)) using (var maskOut = new UnorderedAccessView(gpu.Device, mask))
+            using (var edges = Target(gpu, (W + Shade - 1) / Shade, (H + Shade - 1) / Shade, Format.R8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var edgesIn = new ShaderResourceView(gpu.Device, edges)) using (var edgesOut = new RenderTargetView(gpu.Device, edges))
+            using (var softMask = Target(gpu, W, H, Format.R8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var softIn = new ShaderResourceView(gpu.Device, softMask)) using (var softOut = new RenderTargetView(gpu.Device, softMask))
             using (var tinted = Target(gpu, W, H, hdr, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var tintedIn = new ShaderResourceView(gpu.Device, tinted)) using (var tintedOut = new RenderTargetView(gpu.Device, tinted))
             using (var tintedDepth = Target(gpu, W, H, Format.R32G8X24_Typeless, BindFlags.DepthStencil | BindFlags.ShaderResource)) using (var tintedDepthIn = new ShaderResourceView(gpu.Device, tintedDepth, depthView)) using (var tintedDepthOut = new DepthStencilView(gpu.Device, tintedDepth, depthTarget))
             using (var bare = Target(gpu, W, H, hdr, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var bareIn = new ShaderResourceView(gpu.Device, bare))
@@ -493,7 +519,7 @@ namespace FluidBox
                 var lut = new ushort[64 * 64 * 2];
                 for (int i = 0; i < 64 * 64; i++) { lut[2 * i] = Half(1 - i % 64 / 90f); lut[2 * i + 1] = Half(0.05f); }
                 ctx.UpdateSubresource(lut, brdf, 0, 64 * 4);
-                sea.Update(100);
+                sea.Update(100 + Program.F(opt, "later", 0));
                 ctx.UpdateSubresource(CausticNoise.Build(), noiseMap, 0, CausticNoise.Size * 2, CausticNoise.Size * CausticNoise.Size * 2);
 
                 // A ship's water: waves off both sides and foam behind it, in the same places as the plugin's maps
@@ -554,6 +580,7 @@ namespace FluidBox
                 {
                     if (only >= 0 && n != only) continue;
                     var view = views[n];
+                    view.Swell = Program.F(opt, "swell", view.Swell);
                     // The place: somewhere between the planet's poles, with its own level axes
                     Vector3 up = Vector3.Normalize(face == 0 ? new Vector3(0.25f, 0.85f, -0.46f) : face == 1 ? new Vector3(0.3f, -0.9f, 0.2f) : face == 2 ? new Vector3(0.8f, 0.3f, 0.4f) : face == 3 ? new Vector3(-0.8f, 0.2f, -0.3f) : face == 4 ? new Vector3(0.3f, 0.35f, 0.8f) : new Vector3(-0.2f, -0.3f, -0.8f)), east = Vector3.Normalize(Vector3.Cross(new Vector3(0, 0, 1), up)), north = Vector3.Cross(up, east);
                     Vector3 World(double heading, double pitch)
@@ -564,7 +591,8 @@ namespace FluidBox
                     Vector3 ahead = World(view.Heading, view.Pitch), side = Vector3.Normalize(Vector3.Cross(ahead, up)), over = Vector3.Cross(side, ahead), toSun = World(view.SunHeading, view.Sun);
                     float tall = (float)Math.Tan(35 * Math.PI / 180), wide = tall * W / H;
                     Vector3D place = (Vector3D)up; place.Normalize();
-                    const double timerNow = 1234.5, waveScale = 3, t = 100;
+                    const double timerNow = 1234.5, waveScale = 3;
+                    double t = 100 + Program.F(opt, "later", 0);
                     WaveNoiseMirror.Split(place, Radius, timerNow, waveScale, out var cell, out var offset);
                     if (!double.IsNaN(view.Under)) view.Height = WaveNoiseMirror.NoiseGrad(cell, offset).W * view.Swell - view.Under;
                     Vector3D camera = place * (Radius + view.Height);
@@ -601,6 +629,8 @@ namespace FluidBox
                     if (room) { }
                     else if (view.Ship > 0)       // a hull, a wing across it and a tower
                         boxes.AddRange(new[] { (new Vector3(-2, 3, view.Ship), new Vector3(2, 5, view.Ship + 12)), (new Vector3(-7, 3.5f, view.Ship + 5), new Vector3(7, 4, view.Ship + 7)), (new Vector3(-0.5f, 5, view.Ship + 9), new Vector3(0.5f, 8, view.Ship + 10)) });
+                    else if (view.Wreck)
+                        boxes.AddRange(new[] { (new Vector3(-5, -8, 14), new Vector3(1, -3, 20)), (new Vector3(4, -8, 13), new Vector3(5, 3, 14)), (new Vector3(-6, -8, 10), new Vector3(-5, -4.2f, 11)) });
                     else if (view.Boat)
                         boxes.AddRange(new[] { (new Vector3(1, -1, 4), new Vector3(6, 1.6f, 26)), (new Vector3(1.6f, 1.6f, 9), new Vector3(5.4f, 4.2f, 14)), (new Vector3(3.3f, 1.6f, 15), new Vector3(3.6f, 9, 15.3f)) });
                     else
@@ -707,9 +737,14 @@ namespace FluidBox
                             r.Set(g + "ChopK", chop); r.Set(g + "ChopSlope", 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root);
                             r.Set(g + "RippleCell", ripple); r.Set(g + "RippleFrac", rippleAt); r.Set(g + "CausticCell", caustic); r.Set(g + "CausticFrac", causticAt); r.Set(g + "ShoreCell", shore); r.Set(g + "ShoreFrac", shoreAt);
                             r.Set(g + "SeaRows", placement.Rows); r.Set(g + "SeaTile", (float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], 1);
+                            const string bed = "SeabedShade.";
+                            r.Set(bed + "Sea", new Vector4((Vector3)(-camera), (float)Radius)); r.Set(bed + "Tide", new Vector4(0, 1, 0, 0)); r.Set(bed + "Rows", placement.Rows);
+                            r.Set(bed + "Waves", root, 1, SeaSpectrum.Variance.Sum() + SeaSpectrum.Unresolved, 4.6f / Math.Min(sigma.X, Math.Min(sigma.Y, sigma.Z)));
+                            r.Set(bed + "Tile", (float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], 1);
+                            r.Set(bed + "Rough", SeaSpectrum.Variance[0], SeaSpectrum.Variance[1], SeaSpectrum.Variance[2], SeaSpectrum.Unresolved);
                             r.Set(g + "SeaRough", SeaSpectrum.Variance[0], SeaSpectrum.Variance[1], SeaSpectrum.Variance[2], SeaSpectrum.Unresolved);
                             // What the plugin works out for whole frames (0.8 as in the shader's foam)
-                            r.Set(g + "SkyParams", 0, 0, 0.6f, 0); r.Set(g + "AirUp", new Vector4(up, 1)); r.Set(g + "MirrorPlace", 1, 1, 1, 1);
+                            r.Set(g + "SkyParams", 0, v.Bed != null && shade ? 1 : 0, 0.6f, 0); r.Set(g + "AirUp", new Vector4(up, 1)); r.Set(g + "MirrorPlace", 1, 1, 1, 1);
                             if (room)
                             {
                                 r.Set("WaterLights.LightParams", 0, 0, 0, 1); r.Set("Frame.frame_.Post.BloomEmissiveness", 1);       // LocalLights = Full, no lamp near
@@ -765,7 +800,7 @@ namespace FluidBox
                     {
                         ["AmbientBRDFTex"] = brdfIn, ["SkyboxTex"] = box, ["SkyboxIBLFarTex"] = probe, ["SkyboxIBLCloseTex"] = nearProbe, ["CSM"] = mapsIn, ["SeaSlopes"] = sea.Srv, ["SeaAirMap"] = airIn,
                         ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["DryCells"] = roomCells,
-                        ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["PaneDepth"] = paneIn,      // as many and as large as the game's
+                        ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["SunMask"] = null, ["PaneDepth"] = paneIn,      // as many and as large as the game's
                     };
                     if (bursting) inputs["HullFoamMap"] = moment.Foam;
                     if (flooded)
@@ -778,7 +813,7 @@ namespace FluidBox
                         squares[3] = new Vector4(Turned(new Vector3(0, (float)view.Level, 3)), 0);
                         Fill(gpu, floodSquares, Bytes(squares));
                     }
-                    ShaderResourceView Its(Version v, string name, ShaderResourceView usual) => name == "DryCells" && v.OldCells ? oldCells : name == "SceneColor" && v.Tint != null ? tintedIn : name == "SceneDepth" && v.Tint != null ? tintedDepthIn : usual;
+                    ShaderResourceView Its(Version v, string name, ShaderResourceView usual) => name == "SunMask" ? v.SoftIn : name == "DryCells" && v.OldCells ? oldCells : name == "SceneColor" && v.Tint != null ? tintedIn : name == "SceneDepth" && v.Tint != null ? tintedDepthIn : usual;
                     // As GlassMap.Tint, between the sea's two steps
                     void Tint(Version v)
                     {
@@ -902,6 +937,47 @@ namespace FluidBox
                         ctx.PixelShader.SetShaderResource(v.Reflection.Slot["SeaDepth"], null);
                         ctx.PixelShader.SetShaderResource(v.Reflection.Slot["SeaSwell"], null);
                     }
+                    // As SeabedShade.Draw: before the game lights the scene
+                    void Bed(Version v)
+                    {
+                        var r = v.BedReflection;
+                        ctx.InputAssembler.InputLayout = null; ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                        ctx.VertexShader.Set(corner); ctx.PixelShader.Set(v.BedEdges);
+                        ctx.Rasterizer.State = bothSides; ctx.Rasterizer.SetViewport(0, 0, (W + Shade - 1) / Shade, (H + Shade - 1) / Shade);
+                        ctx.OutputMerger.SetDepthStencilState(null); ctx.OutputMerger.SetTargets((DepthStencilView)null, edgesOut);
+                        foreach (var b in r.Data.Keys) ctx.PixelShader.SetConstantBuffer(r.BufferSlot[b], v.Buffers["bed " + b]);
+                        foreach (var i in inputs) if (r.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, i.Value);
+                        foreach (var s in samplers) if (r.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
+                        ctx.PixelShader.SetShaderResource(r.Slot["Depth"], depthCopyIn);
+                        ctx.Draw(3, 0);
+                        ctx.PixelShader.Set(v.Bed); ctx.Rasterizer.SetViewport(0, 0, W, H); ctx.OutputMerger.SetTargets((DepthStencilView)null, softOut);
+                        ctx.PixelShader.SetShaderResource(r.Slot["Edges"], edgesIn); ctx.PixelShader.SetShaderResource(r.Slot["Mask"], maskIn);
+                        ctx.Draw(3, 0);
+                        ctx.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null);
+                        for (int slot = 0; slot < 32; slot++) ctx.PixelShader.SetShaderResource(slot, null);
+                    }
+                    if (maskCs != null)
+                    {
+                        // As the game: its mask first, for the whole screen
+                        var r = gameMask;
+                        ctx.ComputeShader.Set(maskCs);
+                        foreach (var b in r.Data.Keys) ctx.ComputeShader.SetConstantBuffer(r.BufferSlot[b], versions[0].Buffers["mask " + b]);
+                        foreach (var i in inputs) if (r.Slot.TryGetValue(i.Key, out int slot)) ctx.ComputeShader.SetShaderResource(slot, i.Value);
+                        foreach (var s in samplers) if (r.Slot.TryGetValue(s.Key, out int slot)) ctx.ComputeShader.SetSampler(slot, s.Value);
+                        ctx.ComputeShader.SetUnorderedAccessView(0, maskOut);
+                        ctx.Dispatch((W + 15) / 16, (H + 15) / 16, 1);
+                        ctx.ComputeShader.SetUnorderedAccessView(0, null);
+                        for (int slot = 0; slot < 32; slot++) ctx.ComputeShader.SetShaderResource(slot, null);
+                        if (shade)
+                            foreach (var v in versions)
+                            {
+                                if (v.Bed != null) { Bed(v); v.Soft = Target(gpu, W, H, Format.R8_UNorm, BindFlags.ShaderResource); ctx.CopyResource(softMask, v.Soft); v.SoftIn = new ShaderResourceView(gpu.Device, v.Soft); }
+                                Fill(gpu, test, Bytes(eyes));
+                                Screen(scenePs, colorOut, depthOut, W, H, v.Bed != null ? softIn : maskIn);
+                                ctx.CopyResource(color, v.Scene);
+                            }
+                    }
+                    void Lit(Version v) { if (v.Scene != null) { ctx.CopyResource(v.Scene, colorCopy); ctx.CopyResource(v.Scene, bare); } Clean(); }
                     void Clean() { ctx.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null); ctx.CopyResource(colorCopy, color); ctx.CopyResource(depthCopy, depth); ctx.CopyResource(bare, tinted); ctx.CopyResource(depthCopy, tintedDepth); }
 
                     // Taking turns, the first ones untimed, until the GPU runs at its full speed
@@ -913,8 +989,9 @@ namespace FluidBox
                         if (f == 0) timer.Reset();
                         for (int i = 0; i < versions.Count; i++)
                         {
-                            Clean();
+                            Lit(versions[i]);
                             timer.Begin();
+                            if (versions[i].Bed != null) { Bed(versions[i]); timer.Mark(i + " bed"); }
                             Draw(versions[i]);
                             timer.Mark(i.ToString());
                             if (waterline) { if (!boats || versions[i].Over || AtWater(view)) DrawVolume(versions[i]); if (covers > 0 && !wall) DrawGlass(versions[i]); timer.Mark(i + " eye"); }
@@ -926,7 +1003,7 @@ namespace FluidBox
                     double first = 0;
                     for (int i = 0; i < versions.Count; i++)
                     {
-                        Clean();
+                        Lit(versions[i]);
                         ctx.Begin(count); ctx.Begin(seen);
                         Draw(versions[i]);
                         ctx.End(seen); ctx.End(count);
@@ -936,12 +1013,13 @@ namespace FluidBox
                         if (waterline && (!boats || versions[i].Over || AtWater(view))) DrawVolume(versions[i]);
                         if (covers > 0 && !wall) DrawGlass(versions[i]);
                         double Ms(string stage) => timer.TotalMs[stage] * versions.Count / timer.Frames;      // each turn counts as a frame there
-                        double eye = waterline ? Ms(i + " eye") : 0, ms = Ms(i.ToString()) + eye;
+                        double eye = waterline ? Ms(i + " eye") : 0, soft = versions[i].Bed != null ? Ms(i + " bed") : 0, ms = Ms(i.ToString()) + eye + soft;
                         totalEye[i] += eye;
                         total[i] += ms;
                         if (i == 0) first = ms;
                         string line = $"  {(i == 0 ? view.Name : ""),-28} {versions[i].Label,-26} {ms,6:0.00} ms" + (i == 0 ? "         " : $"  {ms - first,+6:+0.00;-0.00}");
                         if (waterline) line += $"   the water around the eye {eye:0.00}";
+                        if (soft > 0) line += $"   the seabed's shadows {soft:0.00}";
                         line += $"   {stats.PSInvocationCount / 1e6:0.00} M shaded, {pixelsSeen / 1e6:0.00} M drawn, {versions[i].Reflection.Slot["patches"]} patches";
                         if (pictures)
                         {
