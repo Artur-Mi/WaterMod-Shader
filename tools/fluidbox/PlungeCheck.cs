@@ -29,7 +29,7 @@ namespace FluidBox
                 Vector3 turn = Plunge.Turning(new Vector3(0, 0, spin), up);
                 float rise = (float)((now.height - last.height) / Tick) - Vector3.Dot(turn, middle);
                 bool ran = plunge.Running;
-                plunge.Next(field.Upper, up, height, rise, turn, (float)now.speed, Tick);
+                plunge.Next(field.Upper, up, height, rise, turn, (float)now.speed, Tick, Plunge.Boils(field.Max - field.Min));
                 if (plunge.Running && !ran) starts++;
                 if (plunge.Running) to = -1;
                 if (plunge.Running && from < 0) from = t;
@@ -84,13 +84,50 @@ namespace FluidBox
             // Awash, it stays so: the sea calms and it costs nothing more
             var stays = Follow(field, t => (Deck(1 - 1.2 * Math.Min(t, 2)), 0, 0), 30);
             say($"sinks: one that stays awash, from {stays.from:0.0} s to {stays.to:0.0} s", stays.from > 0 && stays.to > 0 && stays.to < 12 ? 0 : 1, 0, "wrong");
-            // The foam she has left, or a burst in her, lies on in the same place when the box is another one
+            // A ship of 200 m, the way it went down in the game on 2026-12-29: the sea boils for longer, the box stays over her while her stern swings up, and foam lies on all of it
+            var large = SinkScene.Field(null, true);
+            {
+                double closed = 0;
+                var r = Follow(large, SinkScene.Way(large, SinkScene.Long), 80, (t, plunge) =>
+                {
+                    var (h, p) = SinkScene.At(SinkScene.Long, t);
+                    if (closed == 0 && h + 100 * Math.Abs(Math.Sin(p)) + 8.75 * Math.Cos(p) < 0) closed = t;
+                });
+                say($"sinks: one of 200 m, simulated from {r.from:0.0} s to {r.to:0.0} s, all of it under after {closed:0.0} s", r.starts == 1 && r.from > 3 && r.from < 7 && r.to > closed + 9 && r.to < closed + 18 ? 0 : 1, 0, "wrong");
+                say("sinks: her air boils up from deeper than a small one's", Math.Abs(Plunge.Boils(field.Max - field.Min) - 9) + Math.Abs(Plunge.Boils(large.Max - large.Min) - 24), 0.01, "m");
+                var world = MatrixD.CreateTranslation(0, 60000 - BurstScene.Sea, 0);
+                var water = SinkScene.Calm(60000);
+                var box = new HullBox();
+                HullState At(double t) => SinkScene.Ship(large, SinkScene.Long, t, world, 1 / 25f);
+                box.LayOutSinking(At(r.from), water, At(r.from).World, false);
+                double strays = 0;
+                for (double t = r.from; t < closed; t += 1 / 25.0)
+                {
+                    var ship = At(t);
+                    box.PlaceSinking(ship, water, ship.World, 1 / 25f);
+                    Vector3D way = box.Corner + (box.X * box.Nx + box.Z * box.Nz) * (0.5 * box.Dx) - Vector3D.Transform((large.Min + large.Max) / 2, ship.World);
+                    strays = Math.Max(strays, Math.Max(Math.Abs(Vector3D.Dot(way, box.X)), Math.Abs(Vector3D.Dot(way, box.Z))));
+                }
+                say("sinks: its box stays over its middle", strays, 1.5, "m");
+                box.Step(At(closed), water, At(closed).World, 0);
+                box.PlaceFoam(1 / 25f);
+                double beyond = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    float x = (i & 1) * box.Nx * box.Dx, z = (i >> 1) * box.Nz * box.Dx;
+                    foreach (float at in new[] { x * box.H.FoamBoxU.X + z * box.H.FoamBoxU.Y + box.H.FoamBoxU.Z, x * box.H.FoamBoxV.X + z * box.H.FoamBoxV.Y + box.H.FoamBoxV.Z })
+                        beyond = Math.Max(beyond, Math.Max(-at, at - HullBox.FoamN));
+                }
+                say($"sinks: the foam map, texels of {box.FoamTexel} m, reaches over all of its box", beyond, 0, "texels");
+            }
+            // The foam she has left, or a burst in her, lies on in the same place when the box is another one, also in a map with larger texels
+            foreach (var its in new[] { field, large })
             {
                 const double radius = 60000;
                 var water = SinkScene.Calm(radius);
                 var turned = MatrixD.CreateRotationZ(-0.3) * MatrixD.CreateRotationY(0.7);
                 turned.Translation = new Vector3D(0, radius - 5, 0);
-                var ship = new HullState(1, 1, field, 0, turned, new Vector3(0, -1.5f, 0), Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                var ship = new HullState(1, 1, its, 0, turned, new Vector3(0, -1.5f, 0), Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
                 var box = new HullBox();
                 box.LayOut(ship, water, turned, false, out _, out _, out _);
                 box.Place(ship, water, turned);
@@ -103,13 +140,17 @@ namespace FluidBox
                     var p = new Vector4((Vector3)(fleck - eye), 1);
                     return new Vector2(Vector4.Dot(p, box.H.FoamAxisU), Vector4.Dot(p, box.H.FoamAxisV));
                 }
-                Vector2 was = Texel();
+                Vector2 was = Texel(), mark = was * box.FoamTexel + new Vector2(box.H.FoamParams.Y, box.H.FoamParams.Z);
                 box.LayOutSinking(ship, water, turned, false);
                 box.PlaceSinking(ship, water, turned, 0);
                 box.Step(ship, water, turned, 0);
                 box.PlaceFoam(1 / 30f);
                 Vector2 moved = new Vector2(box.H.FoamBoxU.W, box.H.FoamBoxV.W);
-                say($"sinks: foam from before lies on where it was (the map moves by {moved.X:0}, {moved.Y:0} texels)", Math.Max(Math.Abs(moved.X), Math.Abs(moved.Y)) < HullBox.FoamN / 2 ? (Texel() + moved - was).Length() * HullBox.FoamTexel : 9, 0.02, "m");
+                // As K_FOAM looks for it
+                float before = 0.25f * (box.H.SwellCell.W >> 8);
+                say($"sinks: foam from before lies on where it was (texels of {box.FoamTexel} m, the map moves by {moved.X:0}, {moved.Y:0})", moved.X < HullBox.FoamN && moved.Y < HullBox.FoamN && 0.25f * (box.H.SwellCell.W & 255) == box.FoamTexel
+                    ? (Texel() * (box.FoamTexel / before) + moved - was).Length() * before : 9, 0.02, "m");
+                say("sinks: and so does its pattern", (Texel() * box.FoamTexel + new Vector2(box.H.FoamParams.Y, box.H.FoamParams.Z) - mark).Length(), 0.02, "m");
             }
             // The box around a hold that was blown open lies turned against the one that takes its water over, and has gone down with the ship
             {

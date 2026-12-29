@@ -802,7 +802,7 @@ public static class HullFluid
                 laidOutRoom = null;     // as in PrepareShip
             // A hold of hers, or of the half that broke off, was blown open and the sea still runs in: the same water goes on in the new box
             bool goesOn = particles?.Buffer != null && !particles.Buffer.IsDisposed && shutTexture != null && !starting && roomSteps > 0 && roomLast > 0.05f && ship.SinksBy(box.Last.Middle, box.Last.Reach);
-            sinkShown = goesOn ? roomLast : ship.Sinks;
+            sinkShown = goesOn ? roomLast : 0;      // it may come late, with her deck under the calm sea already: that does not jump back then
             if (goesOn)
                 TakeWater();
             else

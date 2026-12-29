@@ -166,8 +166,10 @@ public static class HullShape
         MatrixD back = MatrixD.Transpose(world);
         Vector3 localUp = (Vector3)Vector3D.TransformNormal(seaUp, back), localSpin = (Vector3)Vector3D.TransformNormal(spin, back);
         bool before = plunge.Running;
+        // Along the sea goes its middle: the grid's origin, at one end of it, swings round as that end stands up
+        Vector3 along = velocity + (Vector3)Vector3D.Cross(spin, Vector3D.TransformNormal((field.Min + field.Max) / 2, world));
         plunge.Next(up.X + up.Y + up.Z > 0 ? field.Upper : field.Lower, localUp, (float)height, rise - rate, Plunge.Turning(localSpin, localUp),
-            (velocity - (Vector3)seaUp * rise).Length(), 1f / MyEngineConstants.UPDATE_STEPS_PER_SECOND);
+            (along - (Vector3)seaUp * Vector3.Dot(along, (Vector3)seaUp)).Length(), 1f / MyEngineConstants.UPDATE_STEPS_PER_SECOND, Plunge.Boils(field.Max - field.Min));
         if (plunge.Running == before)
             return;
         if (plunge.Running) plunges++;

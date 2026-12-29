@@ -24,22 +24,23 @@ cbuffer HullField : register(HULL_REG)
     float4 SwellX;      // xyz: a metre along the box's x in the swell noise's space; w: wave height (m, 0: no swell)
     float4 SwellZ;      // the same along z; w: how fast the noise point moves along each axis (1/s)
     float4 SwellFrac;   // xyz: the noise point at the box's low corner, from the lattice cell; w: 1 / the sea's diameter (1/m)
-    int4 SwellCell;     // xyz: the lattice cell
+    int4 SwellCell;     // xyz: the lattice cell; w: the foam map's texel in quarters of a metre, and over 256 the last map's (HullBox.FoamSizes)
     float4 BoxAxisX;    // for the sea: world metres from the camera to box metres, as the ship is drawn this frame
     float4 BoxAxisY;
     float4 BoxAxisZ;
     float4 PatchParams; // the height patch (step 5): x: from the last step but one (0) to the last (1); y: strength, 0: none; w: how fast the box runs ahead of a ship that brakes (m/s); z: time between them (s)
-    float4 FoamBoxU;    // the foam map (step 6), for its kernels: box metres to texels, x * x + y * z + z; w: texels it moved on by
+    float4 FoamBoxU;    // the foam map (step 6), for its kernels: box metres to texels, x * x + y * z + z; w: how far it moved on, in texels of the last map
     float4 FoamBoxV;
     float4 FoamAxisU;   // for the sea: world metres from the camera to texels
     float4 FoamAxisV;
     float4 FoamParams;  // x: what is left of the map's foam since it was written, 0: none; yz: the map's corner (m), so that patterns stay put; w: time since the last map (s)
     float4 RoomLow;     // a room the water bursts into (HullRoom.hlsli): its low and high corner, box metres; w: how high the swell lifts the box's sea now (m)
     float4 RoomHigh;    // w: 0 the simulation's water, 1 the level it has calmed down to
-    float4 RoomPlane;   // x: that level (m over the box's floor); y: the room's number in DryCells, or for how long a ship has been going under (s); z: over 0: the box is around a room, 1 where its sea is the real one, less the further it has gone down with the room; 0: around a ship, -1: where one goes under, -2: that box took over a room's water; w: the box's height (m)
+    float4 RoomPlane;   // x: that level (m over the box's floor), or from how deep a sinking ship's air boils up (m); y: the room's number in DryCells, or for how long a ship has been going under (s); z: over 0: the box is around a room, 1 where its sea is the real one, less the further it has gone down with the room; 0: around a ship, -1: where one goes under, -2: that box took over a room's water; w: the box's height (m)
 };
 #define FOAM_N 512      // texels each way
-#define FOAM_TEXEL 0.25 // m
+#define FOAM_TEXEL (0.25 * (SwellCell.w & 255))     // m: 0.25, and larger around a long ship that goes under
+#define FOAM_BEFORE (0.25 * (SwellCell.w >> 8))
 
 // Per column of the box: the swell's height over the box's calm level (m), its slope along x and z, how fast it rises (m/s).
 StructuredBuffer<float4> SwellMap : register(t8);

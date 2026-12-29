@@ -308,7 +308,7 @@ namespace FluidBox
                     float v = seen[y * size + x];
                     // Back to box metres, as K_FOAM
                     float tu = x + 0.5f - box.H.FoamBoxU.Z, tv = y + 0.5f - box.H.FoamBoxV.Z;
-                    float bx = (box.H.FoamBoxU.X * tu + box.H.FoamBoxV.X * tv) * HullBox.FoamTexel * HullBox.FoamTexel, bz = (box.H.FoamBoxU.Y * tu + box.H.FoamBoxV.Y * tv) * HullBox.FoamTexel * HullBox.FoamTexel;
+                    float bx = (box.H.FoamBoxU.X * tu + box.H.FoamBoxV.X * tv) * box.FoamTexel * box.FoamTexel, bz = (box.H.FoamBoxU.Y * tu + box.H.FoamBoxV.Y * tv) * box.FoamTexel * box.FoamTexel;
                     float side = Math.Min(Math.Min(bx, s.Nx * s.Dx - bx), Math.Min(bz, s.Nz * s.Dx - bz));
                     if (side > 2) { inside += v; nIn++; }
                     if (side > 0 && side < 1) { edge += v; nEdge++; }

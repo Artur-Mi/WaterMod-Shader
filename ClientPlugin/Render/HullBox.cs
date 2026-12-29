@@ -144,7 +144,7 @@ public sealed class HullBox
     /// <summary>The box lies still where a ship goes under, and lets it go down through its floor.</summary>
     public bool Sinks;
     private Vector3D sinkMiddle, sinkAlong;
-    private float sinkSeconds;
+    private float sinkSeconds, boils;
     /// <summary>How deep a box that takes water over has particles (m): deeper than the hole in the sea is drawn.</summary>
     public const float TakenDeep = 4;
 
@@ -189,6 +189,7 @@ public sealed class HullBox
         Lead = default;
         Shift = 0;
         sinkMiddle = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world);
+        boils = Plunge.Boils(ship.Field.Max - ship.Field.Min);
         Y = Vector3D.Normalize(sinkMiddle - water.Center);
         // Along the ship; standing on end, along whichever way its deck looks
         X = Vector3D.TransformNormal(new Vector3(ship.Ahead), world);
@@ -241,7 +242,7 @@ public sealed class HullBox
             Ny = rest + Cells(SinkAir, dx);
             Nz = Cells(beam, dx);
             H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
-            H.RoomPlane = new Vector4(0, 0, -1, Ny * dx);
+            H.RoomPlane = new Vector4(boils, 0, -1, Ny * dx);
             if ((long)Nx * Ny * Nz <= (fine ? MaxFineCells : MaxCells))
                 return true;
         }
@@ -253,7 +254,9 @@ public sealed class HullBox
     public void PlaceSinking(HullState ship, WaterSnapshot water, in MatrixD world, float seconds)
     {
         Y = Vector3D.Normalize(sinkMiddle - water.Center);
-        Vector3D v = ship.Velocity, at = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world) - water.Center;
+        // The speed of its middle. That of the grid's origin, at one end of a long ship, swings round as that end stands up: the box ran 25 m away from under her
+        Vector3D at = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world) - water.Center;
+        Vector3D v = (Vector3D)ship.Velocity + Vector3D.Cross(ship.Spin, at + water.Center - world.Translation);
         Vector3 half = (ship.Field.Max - ship.Field.Min) / 2;
         double highest = at.Length() - water.Radius - Vector3D.Dot(Y, water.TideDirection) * water.TideHeight
             + Math.Abs(Vector3D.Dot(world.Right, Y)) * half.X + Math.Abs(Vector3D.Dot(world.Up, Y)) * half.Y + Math.Abs(Vector3D.Dot(world.Backward, Y)) * half.Z;
@@ -389,7 +392,7 @@ public sealed class HullBox
         H.SwellX = new Vector4((Vector3)(X * apart), waves ? water.WaveHeight * water.WaveHeightMultiplier : 0);
         H.SwellZ = new Vector4((Vector3)(Z * apart), (float)(water.WaveSpeed * TicksPerSecond * perMetre));
         H.SwellFrac = new Vector4(frac, (float)(0.5 / water.Radius));
-        H.SwellCell = new Vector4I(cell.X, cell.Y, cell.Z, 0);
+        H.SwellCell = new Vector4I(cell.X, cell.Y, cell.Z, FoamSizes);
 
         if (!haveLast)
         {
@@ -477,10 +480,15 @@ public sealed class HullBox
 
     // ---- the foam map (step 6)
 
-    public const int FoamN = 512;               // FOAM_N, FOAM_TEXEL (HullField.hlsli)
-    public const float FoamTexel = 0.25f;
+    public const int FoamN = 512;               // FOAM_N (HullField.hlsli)
+    private const float FineTexel = 0.25f;
+    /// <summary>The map's texel (m): larger where a ship goes under that is longer than the map would be (<see cref="PlaceFoam"/>).</summary>
+    public float FoamTexel { get; private set; } = FineTexel;
+    private float foamTexelLast = FineTexel;
+    // For the shaders, in the unused w of SwellCell: that and the last map's (FOAM_TEXEL, FOAM_BEFORE), in quarters of a metre
+    private int FoamSizes => (int)(FoamTexel / FineTexel) | (int)(foamTexelLast / FineTexel) << 8;
     private const double FoamAhead = 3;         // m of map before the box: the rest lies behind, for the trail
-    private const int FoamFar = 1 << 16;        // texels (16 km): then the patterns start over, or floats would blur them
+    private const int FoamFar = 1 << 16;        // of the finest texels (16 km): then the patterns start over, or floats would blur them
     private Vector3D foamCorner, foamU, foamV;
     private int foamAtU, foamAtV;
     private bool haveFoam;
@@ -495,6 +503,11 @@ public sealed class HullBox
     /// </summary>
     public void PlaceFoam(float seconds)
     {
+        // Over all of a ship that goes under: her stern stood up a hundred metres from her middle, where there was no map and so no foam
+        foamTexelLast = FoamTexel;
+        FoamTexel = FineTexel;
+        while (Sinks && FoamN * FoamTexel < Math.Max(Nx, Nz) * Dx && FoamTexel < 4 * FineTexel) FoamTexel *= 2;
+        H.SwellCell.W = FoamSizes;
         double half = 0.5 * FoamN * FoamTexel, ahead = 0.5 * Nx * Dx;
         Vector3D middle = lastCorner + lastX * (ahead - Math.Max(0, half - ahead - FoamAhead)) + lastZ * (0.5 * Nz * Dx) + lastY * Rest;
         double du = 0, dv = 0;
@@ -503,10 +516,13 @@ public sealed class HullBox
             foamU = Vector3D.Normalize(foamU - lastY * Vector3D.Dot(foamU, lastY));
             foamV = Vector3D.Cross(foamU, lastY);
             Vector3D way = middle - (foamU + foamV) * half - foamCorner;
-            du = Math.Floor(Vector3D.Dot(way, foamU) / FoamTexel);
-            dv = Math.Floor(Vector3D.Dot(way, foamV) / FoamTexel);
-            foamCorner += (foamU * du + foamV * dv) * FoamTexel + lastY * Vector3D.Dot(way, lastY);
-            haveFoam = Math.Abs(du) < FoamN && Math.Abs(dv) < FoamN;      // else nothing of the old map is on the new one
+            // In the last map's texels
+            du = Math.Floor(Vector3D.Dot(way, foamU) / foamTexelLast);
+            dv = Math.Floor(Vector3D.Dot(way, foamV) / foamTexelLast);
+            foamCorner += (foamU * du + foamV * dv) * foamTexelLast + lastY * Vector3D.Dot(way, lastY);
+            // Else nothing of the old map is on the new one
+            double least = -FoamN * (FoamTexel / foamTexelLast);
+            haveFoam = du > least && dv > least && du < FoamN && dv < FoamN;
         }
         if (!haveFoam)
         {
@@ -519,13 +535,13 @@ public sealed class HullBox
         }
         else
         {
-            foamAtU = (foamAtU + (int)du) % FoamFar;
-            foamAtV = (foamAtV + (int)dv) % FoamFar;
+            foamAtU = (foamAtU + (int)du * (int)(foamTexelLast / FineTexel)) % FoamFar;
+            foamAtV = (foamAtV + (int)dv * (int)(foamTexelLast / FineTexel)) % FoamFar;
         }
         Vector3D from = lastCorner - foamCorner;
         H.FoamBoxU = new Vector4((Vector3)(new Vector3D(Vector3D.Dot(lastX, foamU), Vector3D.Dot(lastZ, foamU), Vector3D.Dot(from, foamU)) / FoamTexel), (float)du);
         H.FoamBoxV = new Vector4((Vector3)(new Vector3D(Vector3D.Dot(lastX, foamV), Vector3D.Dot(lastZ, foamV), Vector3D.Dot(from, foamV)) / FoamTexel), (float)dv);
-        H.FoamParams = new Vector4(1, foamAtU * FoamTexel, foamAtV * FoamTexel, seconds);
+        H.FoamParams = new Vector4(1, foamAtU * FineTexel, foamAtV * FineTexel, seconds);
     }
 
     /// <summary>Where the hull lies: the box's axes and low corner in the grid's frame.</summary>

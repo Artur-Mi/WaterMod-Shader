@@ -199,7 +199,7 @@ namespace FluidBox
             }
         }
 
-        // --plunge 1, 2: a ship goes under (SinkScene.cs). From where the game's test looks on, from low beside it, over its deck; at last from under water
+        // --plunge 1, 2, 3: a ship goes under (SinkScene.cs). From where the game's test looks on, from low beside it, over its deck; at last from under water
         static View[] Going(bool level)
         {
             View Out(float at) => Burst(at, "from outside", new Vector3(6.5f, 14.5f, -24), new Vector3(13.5f, 3.5f, 5));
@@ -208,6 +208,16 @@ namespace FluidBox
             View Below(float at) => Burst(at, "from under water", new Vector3(20, 1, -16), new Vector3(12, 2.5f, 5));
             return level ? new[] { Out(1), Out(2), Low(2), Over(2), Out(3), Over(3), Out(4), Low(4), Out(6), Out(9), Out(13), Below(3) }
                 : new[] { Out(1), Out(4), Low(4), Over(6), Out(8), Low(8), Out(11), Low(11), Out(14), Over(16), Out(19), Below(9) };
+        }
+        // The ship of 200 m: her fore deck as the box begins, her houses, and her stern as the last of her goes
+        static View[] GoingLong()
+        {
+            View See(float at, string what, float x, float up, float z, float tx, float tup) => Burst(at, what, new Vector3(x, BurstScene.Sea + up, z), new Vector3(tx, BurstScene.Sea + tup, 8.75f));
+            View Fore(float at) => See(at, "her fore deck", 205, 13, -22, 172, -1);
+            View Bridge(float at) => See(at, "along her fore deck", 147, 9, 8.75f, 185, -2);
+            View House(float at) => See(at, "her house", 82, 16, -30, 50, 1);
+            View Stern(float at) => See(at, "her stern", 62, 13, -42, 26, 0);
+            return new[] { Fore(6.5f), Fore(7), Fore(7.5f), Fore(8.5f), Bridge(7), Bridge(7.5f), Bridge(8.5f), Bridge(10), Fore(11), House(20), House(26), House(30), Stern(36), Stern(40), Stern(44), Stern(47), Stern(50), Stern(55) };
         }
         static View Wreck(float at) => Burst(at, "what is left of her", new Vector3(34, 15, 30), new Vector3(20, 5, 8));
         static View Hole(float level, string from, Vector3 eye, Vector3 target)
@@ -428,7 +438,7 @@ namespace FluidBox
                 }).ToArray();
             }
             bool plunge = bursting && opt.ContainsKey("plunge");
-            if (plunge) views = Going(Program.F(opt, "plunge", 1) > 1);
+            if (plunge) views = Program.F(opt, "plunge", 1) > 2 ? GoingLong() : Going(Program.F(opt, "plunge", 1) > 1);
             var times_ = views.Where((v, i) => only < 0 || i >= only && i <= upTo).Select(v => v.At).Distinct().ToArray();
             var burst = !bursting ? null : plunge ? new SinkScene(gpu, opt, times_) : new BurstScene(gpu, opt, times_, holed ? times_ : null);
             if (bursting && Program.F(opt, "sink", 0) > 0) return;      // numbers only
@@ -695,7 +705,8 @@ namespace FluidBox
                     Vector3 ahead = World(view.Heading, view.Pitch), side = Vector3.Normalize(Vector3.Cross(ahead, up)), over = Vector3.Cross(side, ahead), toSun = World(view.SunHeading, view.Sun);
                     float tall = (float)Math.Tan(35 * Math.PI / 180), wide = tall * W / H;
                     Vector3D place = (Vector3D)up; place.Normalize();
-                    const double timerNow = 1234.5, waveScale = 3;
+                    const double waveScale = 3;
+                    double timerNow = plunge ? SinkScene.Timer(view.At) : 1234.5;
                     double t = 100 + Program.F(opt, "later", 0);
                     WaveNoiseMirror.Split(place, Radius, timerNow, waveScale, out var cell, out var offset);
                     if (!double.IsNaN(view.Under)) view.Height = WaveNoiseMirror.NoiseGrad(cell, offset).W * view.Swell - view.Under;
@@ -712,9 +723,9 @@ namespace FluidBox
                     {
                         // Among the ship's blocks, about its middle
                         var (height, pitch) = sinks.At(view.At);
-                        Vector3 Here(Vector3 p) => new Vector3(p.X - SinkScene.Middle.X, p.Y - SinkScene.Middle.Y, view.Eye.Z - p.Z);
+                        Vector3 Here(Vector3 p) => new Vector3(p.X - sinks.Its.X, p.Y - sinks.Its.Y, view.Eye.Z - p.Z);
                         foreach (var b in burst.Solids) boxes.Add((Vector3.Min(Here(b.Min), Here(b.Max)), Vector3.Max(Here(b.Min), Here(b.Max))));
-                        k[11 + 2 * MostBoxes] = new Vector4((float)Math.Cos(pitch), (float)Math.Sin(pitch), SinkScene.Middle.X - view.Eye.X, (float)height);
+                        k[11 + 2 * MostBoxes] = new Vector4((float)Math.Cos(pitch), (float)Math.Sin(pitch), sinks.Its.X - view.Eye.X, (float)height);
                     }
                     else if (bursting)
                     {

@@ -51,8 +51,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
                 if (depth < 0) { dry = true; break; }
             }
         }
-        // How far under the sea that deck lies (m)
-        float under = PATCH_REST - ((at - 0.5) * Dx - depth);
+        // How far under the sea that deck lies (m) once this is shown: the heights are averaged over 0.2 s (Fresh) and lie between the last two steps. With the
+        // deck where it is now the sea came through a dry one that sinks fast, as white stains where the calm sea would meet it
+        float under = PATCH_REST - ((at - 0.5) * Dx - depth) + PATCH_FALLS(int3(c.x, at - 1, c.y)) * 0.35;
         Top[TIndex(c)] = wet || !dry ? at : under > 0 ? -DRY - (int)(under * TOPSCALE) : -1 - at;
         return;
     }
@@ -111,7 +112,13 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (any(c >= PN)) return;
     int top = Top[TIndex(c / 2)], high = High[2 * (c.x + PN.x * c.y)];
     // A few particles at a breaking edge are not a wall of water: the less there is, the lower
-    float y = high > 0 ? high / TOPSCALE - Thin * (1 - saturate(High[2 * (c.x + PN.x * c.y) + 1] / 256.0 / Full)) : top - 1;
+    float much = saturate(High[2 * (c.x + PN.x * c.y) + 1] / 256.0 / Full), lower = Thin * (1 - much);
+#if defined(PATCH_SINKS)
+    // But a sheet on a deck has no more than that: it stays on it, or the deck would fall dry under the water that lies there
+    [branch] if (PATCH_SINKS && high > 0 && lower > 0)
+        lower = min(lower, max(HullSdf(float3(c.x * 0.5 + 0.25, high / TOPSCALE - PatchBias / Dx, c.y * 0.5 + 0.25) * Dx) / Dx, 0) * lerp(1.5, 0.3, saturate(4 * much)));
+#endif
+    float y = high > 0 ? high / TOPSCALE - lower : top - 1;
 #if defined(PATCH_SINKS)
     // The sea is drawn a little under a dry deck, so that it hides it
     [branch] if (top <= -DRY) { float under = (-DRY - top) / TOPSCALE; Out[c] = float4(-under - 0.08 - 0.4 * saturate(2 * under), 1, 0, 0); return; }

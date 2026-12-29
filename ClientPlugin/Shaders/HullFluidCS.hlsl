@@ -1688,7 +1688,8 @@ RWStructuredBuffer<float4> Pot : register(u2);
 #endif
 static const float CollarWide = 2.5, CollarRate = 70;     // cells; new particles per cell and second
 static const float RoomTorn = 0.16, SeaTorn = 0.10;
-static const float WashTorn = 0.24, BoilTorn = 0.20, AirTorn = 0.10, BoilDepth = 9;     // m of water over the steel
+static const float WashTorn = 0.24, BoilTorn = 0.20, AirTorn = 0.10;
+#define BoilDepth RoomPlane.x      // m of water over a ship that goes under (Plunge.Boils)
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1770,7 +1771,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             float wash = Rand((uint)(c.x / 2) * 73856093u ^ (uint)(c.z / 2) * 19349663u ^ (uint)(Frame / 8) * 83492791u);
             wash = WashTorn * saturate(1.5 - away / (CollarWide * Dx)) * (0.25 + 0.75 * saturate((length(vi) - 1) / 3)) * (0.1 + 2.4 * wash * wash);
             float over = 0;
-            [unroll] for (int h = 1; h <= 6; h++) over = max(over, HullSdf(pm - float3(0, 1.5 * h, 0)) < 0 ? 1 - (1.5 * h - 1.5) / BoilDepth : 0);
+            [unroll] for (int h = 1; h <= 6; h++) over = max(over, HullSdf(pm - float3(0, BoilDepth / 6 * h, 0)) < 0 ? 1 - (h - 1) / 6.0 : 0);
             float boil = Rand((uint)(c.x / 3) * 73856093u ^ (uint)(c.z / 3) * 19349663u ^ (uint)(Frame / 20) * 83492791u);
             boil = BoilTorn * over * (0.05 + 2.6 * boil * boil * boil);
             collar = max(shoots > 0 ? collar : 0, falls * max(wash, boil));
@@ -1853,6 +1854,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define PATCH_SINKS (RoomPlane.z < 0)
 #define PATCH_DEPTH(c) HullSdf((float3(c) + 0.5) * Dx)
 #define PATCH_STEEL(c) (HullSdf((float3(c) + 0.5) * Dx) < 0)
+#define PATCH_FALLS(c) max(-HullVelAt((float3(c) + 0.5) * Dx).y, 0)     // m/s
 #else
 #define PATCH_MOST Dx
 #endif
@@ -1947,8 +1949,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // Around a wreck the bubbles, too. A box that has gone down with a room holds a sea of its own: none of that on the real one (HullBox.Place)
     if (foam || RoomPlane.z != 0) a *= ToSides(d.PosLife.xz * Dx) * (RoomPlane.z > 0 ? RoomPlane.z : 1);
     float r = foam ? 1.0 + 1.1 * ((FoamHash(id.x * 7 + 3) & 0xffffff) / 16777216.0) : 2.2 + 1.5 * saturate(depth);
-    // A texel is larger than a fleck of foam: share its area (r in eighths of a metre) between the four around it
-    int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256;
+    // A texel is larger than a fleck of foam: share its area (r in eighths of a metre, for texels of a quarter) between the four around it
+    int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256 * (0.0625 / (FOAM_TEXEL * FOAM_TEXEL));
     if (any(b < 0) || any(b >= FOAM_N - 1)) return;
     int at = 2 * (b.x + FOAM_N * b.y) + (foam ? 0 : 1);
     InterlockedAdd(FoamSum[at], (int)(a * (1 - f.x) * (1 - f.y)));
@@ -1976,7 +1978,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     int2 c = id.xy;
     if (any(c >= FOAM_N)) return;
-    int2 o = c + int2(FoamBoxU.w, FoamBoxV.w); float2 old = 0;
+    int2 o = (int2)floor((c + 0.5) * (FOAM_TEXEL / FOAM_BEFORE) + float2(FoamBoxU.w, FoamBoxV.w)); float2 old = 0;
     if (all(o >= 0) && all(o < FOAM_N)) old = Old[o];
     // Back to box metres: the two axes stand at right angles
     float2 t = c + 0.5 - float2(FoamBoxU.z, FoamBoxV.z);

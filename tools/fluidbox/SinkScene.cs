@@ -12,8 +12,9 @@ namespace FluidBox
     /// <summary>
     /// D26: the sea around a ship that goes under, as the plugin runs it (HullFluid.cs, HullBox.LayOutSinking). The ship of the game's scene
     /// "sinking", 27.5 x 12.5 m, with a house and two crates on its deck. SurfaceScene draws it with the sea's own shaders:
-    ///   FluidBox.exe surface --waterline 5 --plunge 1|2 [--still 1] [--band M] [--hz N] [--tag T]
-    /// plunge 1: by the bow, as in the game; 2: level, all of its deck at once. still 1: the plain sea, as it was before. band: m of water with particles in it; hz: steps a second.
+    ///   FluidBox.exe surface --waterline 5 --plunge 1|2|3 [--late S] [--swell M] [--still 1] [--band M] [--hz N] [--tag T]
+    /// plunge 1: by the bow, as in the game; 2: level, all of its deck at once; 3: the ship of "filmliner", 200 x 20 m, the way it went down in the game on 2026-12-29.
+    /// late: the box comes that much after the sea begins to close, as when a room still has it. swell: 0.3 m, in the game 1. still 1: the plain sea, as it was before. band: m of water with particles in it; hz: steps a second.
     /// </summary>
     sealed class SinkScene : BurstScene
     {
@@ -22,7 +23,14 @@ namespace FluidBox
         // s, its middle over the sea (m), the bow up (degrees)
         public static readonly double[,] Bow = { { 0, -2.7, -14 }, { 3, -3.5, -19 }, { 6, -4.5, -26 }, { 8, -5.6, -35 }, { 10, -7, -43 }, { 14, -12, -48 }, { 18, -19, -50 }, { 26, -34, -50 } };
         public static readonly double[,] Level = { { 0, -5.8, 0 }, { 1, -6.4, 0 }, { 2, -7.6, 0 }, { 26, -46, 0 } };
+        // The film's seconds less 20
+        public static readonly Vector3 LongMiddle = new Vector3(98.75f, 7.5f, 8.75f);
+        public static readonly double[,] Long = { { 0, -4.03, -2 }, { 2, -4.16, -2 }, { 4, -4.4, -2.7 }, { 6, -4.86, -3.2 }, { 8, -5.71, -5 }, { 10, -7.14, -6.7 }, { 12, -9.02, -9 }, { 14, -11.16, -11 }, { 16, -13.23, -13.5 }, { 18, -15.52, -16 },
+            { 20, -18.18, -18.5 }, { 22, -21.14, -21.5 }, { 24, -24.34, -24 }, { 26, -27.97, -27.5 }, { 28, -32.03, -30 }, { 30, -36.3, -33 }, { 32, -40.66, -36 }, { 34, -45.19, -38 }, { 36, -50.08, -39.5 }, { 38, -55.21, -41 },
+            { 40, -60.15, -42.5 }, { 42, -64.97, -44 }, { 44, -69.87, -45 }, { 46, -74.7, -46 }, { 50, -84.78, -46 }, { 58, -104.67, -46 } };
         readonly double[,] path;
+        /// <summary>The middle of this one.</summary>
+        public readonly Vector3 Its;
 
         /// <summary>How it lies then: its middle over the sea (m), the bow up (rad).</summary>
         public (double height, double pitch) At(double t) => At(path, t);
@@ -44,42 +52,50 @@ namespace FluidBox
         /// <summary>The same for the middle of all of it, with what stands on its deck (PlungeCheck).</summary>
         public static Func<double, (double, double, double)> Way(HullField field, double[,] path)
         {
-            double up = (field.Min.Y + field.Max.Y) / 2 - Middle.Y;
+            double up = (field.Min.Y + field.Max.Y) / 2 - (path == Long ? LongMiddle : Middle).Y;
             return t => { var (h, p) = At(path, t); return (h + up * Math.Cos(p), p, 0); };
         }
 
-        MatrixD Pose(double t, in MatrixD world)
+        static MatrixD Pose(double[,] path, double t, in MatrixD world)
         {
-            var (height, pitch) = At(t);
-            return MatrixD.CreateTranslation(-(Vector3D)Middle) * MatrixD.CreateRotationZ(pitch) * MatrixD.CreateTranslation(new Vector3D(Middle.X, Sea + height, Middle.Z)) * world;
+            var (height, pitch) = At(path, t);
+            Vector3 its = path == Long ? LongMiddle : Middle;
+            return MatrixD.CreateTranslation(-(Vector3D)its) * MatrixD.CreateRotationZ(pitch) * MatrixD.CreateTranslation(new Vector3D(its.X, Sea + height, its.Z)) * world;
         }
 
         readonly HullField field;
         readonly bool still;
         readonly Dictionary<Moment, float> shows = new Dictionary<Moment, float>();
         double starts;
+        readonly float waves;
+        /// <summary>The swell goes on, at the speed Calm says.</summary>
+        public static double Timer(double t) => 1234.5 + 0.04 * 60 * t;
         public override bool Gone => true;
 
-        HullState Ship(double t, in MatrixD world, float seconds)
+        HullState Ship(double t, in MatrixD world, float seconds) => Ship(field, path, t, world, seconds);
+        /// <summary>As the game hands it over: the speed is that of the grid's zero, which lies at her stern.</summary>
+        public static HullState Ship(HullField field, double[,] path, double t, in MatrixD world, float seconds)
         {
-            var now = Pose(t, world); var before = Pose(t - seconds, world);
-            var turn = MatrixD.Transpose(before.GetOrientation()) * now.GetOrientation();
-            var spin = Vector3D.TransformNormal(new Vector3D(0, 0, At(t).pitch - At(t - seconds).pitch) / seconds, world);
+            var now = Pose(path, t, world); var before = Pose(path, t - seconds, world);
+            var spin = Vector3D.TransformNormal(new Vector3D(0, 0, At(path, t).pitch - At(path, t - seconds).pitch) / seconds, world);
             return new HullState(1, 1, field, 0, now, (Vector3)((now.Translation - before.Translation) / seconds), (Vector3)spin, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
         }
 
         public SinkScene(Gpu gpu, Dictionary<string, string> o, float[] times)
         {
-            path = Program.F(o, "plunge", 1) > 1 ? Level : Bow;
+            float which = Program.F(o, "plunge", 1);
+            path = which > 2 ? Long : which > 1 ? Level : Bow;
+            Its = which > 2 ? LongMiddle : Middle;
             still = Program.F(o, "still", 0) > 0;
             Fine = Program.F(o, "fine", 0) > 0;
-            field = Field(Solids);
+            field = Field(Solids, which > 2);
+            waves = Program.F(o, "swell", 0.3f);
             foreach (float at in times) Moments.Add(new Moment { Time = at });
             if (still) return;
             Run(gpu, o, times);
         }
 
-        public static HullField Field(List<BoundingBox> solids = null)
+        public static HullField Field(List<BoundingBox> solids = null, bool large = false)
         {
             var blocks = new List<HullField.Block>();
             void Steel(int x0, int x1, int y0, int y1, int z0, int z1)
@@ -87,6 +103,16 @@ namespace FluidBox
                 for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++)
                     blocks.Add(new HullField.Block { Min = new Vector3I(x, y, z), Max = new Vector3I(x, y, z), Coverage = Enumerable.Repeat((byte)16, 64).ToArray() });
                 solids?.Add(new BoundingBox((new Vector3(x0, y0, z0) - 0.5f) * 2.5f, (new Vector3(x1, y1, z1) + 0.5f) * 2.5f));
+            }
+            if (large)
+            {
+                // LINER (tests/wms/game.py)
+                Steel(0, 71, 0, 6, 0, 7);
+                for (int s = 1; s < 4; s++) Steel(69 + 3 * s, Math.Min(71 + 3 * s, 79), 0, 6, s, 7 - s);
+                Steel(14, 25, 7, 8, 2, 5);
+                Steel(18, 23, 9, 10, 2, 5);
+                Steel(60, 63, 7, 7, 2, 5);
+                return new HullField(blocks, 2.5f, 4, 1);
             }
             Steel(0, 10, 0, 4, 0, 4);
             Steel(1, 2, 5, 6, 1, 3);
@@ -101,12 +127,14 @@ namespace FluidBox
             float step = 1 / Program.F(o, "hz", 25);
             var world = MatrixD.Identity;
             world.Translation = new Vector3D(0, radius - Sea, 0);
-            var water = Calm(radius);
+            var water = Calm(radius, waves);
             var box = new HullBox();
             // When the plugin would, and how much of it shows then (Plunge)
             var strength = new float[(int)(times.Max() * 60) + 60];
             starts = PlungeCheck.Follow(field, Way(field, path), times.Max() + 0.5, (t, plunge) => strength[(int)Math.Round(t * 60)] = plunge.Strength).from;
             if (starts < 0) throw new Exception("it does not go under");
+            double closes = starts;
+            starts += Program.F(o, "late", 0);
             var ship = Ship(starts, world, step);
             if (!box.LayOutSinking(ship, water, ship.World, Fine)) throw new Exception("too large a ship");
             float band = Program.F(o, "band", 2.5f);
@@ -153,18 +181,18 @@ namespace FluidBox
             void Flat(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1 = null) => Dispatch(cs, to, t0, t1, (2 * s.Nx + 7) / 8, (2 * s.Nz + 7) / 8);
 
             box.PlaceSinking(ship, water, ship.World, 0);
-            box.Step(ship, water, ship.World, 1234.5);
+            box.Step(ship, water, ship.World, Timer(starts));
             box.PlaceFoam(0);
             fluid.SendConstants();
             gpu.Field = null;
             gpu.Run(swell, fluid.SimCb, (s.Nx * s.Nz + 255) / 256, new GpuBuffer[0], new[] { its.Swell }, fluid.HullCb);
             gpu.Field = its;
             gpu.Run(fill, fluid.SimCb, (pool + 255) / 256, new GpuBuffer[0], new[] { fluid.Particles, fluid.Counter }, fluid.HullCb);
-            Console.WriteLine($"  a ship of 27.5 x 12.5 m goes under, simulated from {starts:0.0} s; box {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m, {pool} particle slots");
+            Console.WriteLine($"  a ship of {field.Max.X - field.Min.X:0.0} x {field.Max.Z - field.Min.Z:0.0} m goes under from {closes:0.0} s, simulated from {starts:0.0} s; box {s.Nx} x {s.Ny} x {s.Nz} cells of {s.Dx} m, {pool} particle slots");
 
             StageTimer stepping = new StageTimer(gpu), drawing = new StageTimer(gpu);
             foreach (var m in Moments)
-                shows[m] = strength[(int)Math.Round(m.Time * 60)];
+                shows[m] = (float)Math.Min(strength[(int)Math.Round(m.Time * 60)], Math.Max(4 * (m.Time - starts), 0));      // HullFluid.PrepareSinking
             foreach (var m in Moments.Where(x => x.Time <= starts))
             {
                 m.Patch = Patch(gpu, s).srv;
@@ -176,7 +204,7 @@ namespace FluidBox
                 double t = starts + n * step;
                 ship = Ship(t, world, step);
                 box.PlaceSinking(ship, water, ship.World, step);
-                box.Step(ship, water, ship.World, 1234.5);
+                box.Step(ship, water, ship.World, Timer(t));
                 box.PlaceFoam(step);
                 fluid.Step(stepping);
                 drawing.Begin();
@@ -229,12 +257,37 @@ namespace FluidBox
                     fastest = Math.Max(fastest, Math.Sqrt(p.Vx * p.Vx + p.Vy * p.Vy + p.Vz * p.Vz));
                 }
                 var h = Heights(gpu, patches[4].texture);
+                // Her deck: how much of it lies under the calm sea, how much of that the drawn sea covers, and how much it covers where no water is (stains)
+                var water_ = new HashSet<int>();
+                foreach (var p in parts)
+                    if (p.PadP > 0) for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) water_.Add((int)p.X + i + s.Nx * ((int)p.Z + j));
+                double under = 0, covered = 0, stains = 0, texel = s.Dx * s.Dx / 4, deep = 0;
+                Vector3D shipUp = Vector3D.TransformNormal(Vector3D.Up, ship.World);
+                float deck = path == Long ? 16.25f : 11.25f;
+                for (int z = 0; z < 2 * s.Nz; z++) for (int x = 0; x < 2 * s.Nx; x++)
+                {
+                    Vector3D on = box.Corner + box.X * ((x + 0.5) * s.Dx / 2) + box.Z * ((z + 0.5) * s.Dx / 2) + box.Y * box.Rest;     // on the calm sea
+                    if (waves > 0)
+                    {
+                        WaveNoiseMirror.Split(Vector3D.Normalize(on), radius, Timer(t), water.WaveScale, out var cell, out var frac);
+                        on += box.Y * (WaveNoiseMirror.NoiseGrad(cell, frac).W * waves);
+                    }
+                    double rise = (deck - Vector3D.TransformNormal(on - ship.World.Translation, back).Y) / Vector3D.Dot(box.Y, shipUp);    // up to the deck
+                    var local = (Vector3)Vector3D.TransformNormal(on + box.Y * rise - ship.World.Translation, back);
+                    if (rise > 1 || field.At(local - Vector3.Up * 0.6f) > 0 || field.At(local + Vector3.Up * 0.6f) < 0) continue;
+                    if (rise < 0) { under += texel; if (rise < -1.5) deep += texel; }
+                    if (h[x + 2 * s.Nx * z] < rise + 0.02) continue;
+                    covered += texel;
+                    if (!water_.Contains(x / 2 + s.Nx * (z / 2))) stains += texel;
+                }
+                double white = Heights(gpu, foams[foamNow].texture, 2).Count(x => x > 0.1f) * box.FoamTexel * box.FoamTexel;
+                Console.WriteLine($"    her deck: {under:0} m2 under the calm sea ({deep:0} deeper than 1.5 m), {covered:0} covered, {stains:0} of that without water; foam on {white:0} m2");
                 double lowest = h.Min(), highest = h.Max(), mean = h.Average();
                 Console.WriteLine($"  after {t:0.0} s: middle {At(t).height:0.0} m, {At(t).pitch * 180 / Math.PI:0} degrees; {alive} particles, {inSteel} in steel, fastest {fastest:0.0} m/s; the sea from {lowest:0.00} to {highest:+0.00;-0.00} m, {mean:+0.000;-0.000} on average; {fluid.WCounter.Read<int>()[0]} drops, foam and bubbles made");
             }
         }
 
-        public static WaterSnapshot Calm(double radius) => new WaterSnapshot(1, Vector3D.Zero, radius, 0, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
+        public static WaterSnapshot Calm(double radius, float swell = 0) => new WaterSnapshot(1, Vector3D.Zero, radius, swell, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
 
         internal static float[] Heights(Gpu gpu, Texture2D patch, int channels = 4)
         {
