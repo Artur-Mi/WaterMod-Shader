@@ -78,7 +78,7 @@ Later that day, seen from astern, with Ultra's foam as rich as High's: High 44 t
 level only. A step grew from 4.4 to 9.2 ms. Made cheaper and played again the same day: 5.4 to 5.6 ms a step all the way (offline 3.7 and 1.8 for the surface), 30 times a second; 48 fps when the water comes in, 37 at the
 least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 7.6 and 3.3 ms. Drawing: views into the room take 5 to 14 ms, 2.4 without the burst. A window seen from under water (D23), a quarter of the picture: 0.2 to 0.3 ms offline, without the game's part. For as long as the room fills, two minutes at most; nothing before or after.
 
-**The sea that closes over a ship** (D26, 2026-12-29), offline only, GTX 1050 Ti, a ship of 27.5 x 12.5 m: 3.4 ms a step, 25 steps a second. Worked out from this: about 5 fps of 60 for the 10 to 25 s it takes, as beside a ship under way; nothing before or after.
+**The sea that closes over a ship** (D26, 2026-12-29), offline, GTX 1050 Ti, a ship of 27.5 x 12.5 m: 3.4 ms a step, 25 steps a second. Worked out from this: about 5 fps of 60 for the 10 to 25 s it takes, as beside a ship under way; nothing before or after. In the game (`filmsinking`, the same day, 1440x900): 3.3 to 3.8 ms a step, 1.7 to 1.9 ms a frame, about 6 fps of 60; the game stayed at its limit of 60.
 
 ## Where the time goes, and what could cut it
 

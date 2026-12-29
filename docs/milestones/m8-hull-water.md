@@ -933,9 +933,16 @@ from inside and through the window from outside; two rooms with a door between; 
   - `waterhole`: the sea and the room's water meet in the hole, from outside and from inside, without panels at its sides, while it bursts and once it is calm; 0 to 183 m³ in 24 readings, the simulation shown in 19.
   - The flat band under a sharp line in front of the wall is the **wall's shadow**: with the sun of the test (0.3, 1, 0.2) and the wall's top 6.25 m over the grid's middle its edge falls on that line all along the picture.
   - In that shadow the foam is darker than the water and purple: see [known issues](../known-issues.md).
-- 2026-12-29, **the sea closes over a ship** (step 7c, D26; the user, after watching both sinkings in view: "hmm, not bad", then "Yes, build it"). Built and checked offline, **not played in the game yet**.
+- 2026-12-29, **the sea closes over a ship** (step 7c, D26; the user, after watching both sinkings in view: "hmm, not bad", then "Yes, build it"). Built and checked offline; played below.
   - Offline (`tools/fluid.py surface --waterline 5 --plunge 1|2`, the ship of the scene `sinking` with a house and two crates on deck): by the bow, as she went down in the game, it runs from 1.8 to 23.8 s, and she is all under after 17.3 s;
     level, from 0.9 to 12.4 s, under after 4.3 s. The sea runs in over the deck from all sides, stands off the last dry part by up to 3.3 m and closes, 0.7 m high at the most. No water in her steel, no broken pixel.
   - Cost there: 3.4 ms a step, 25 steps a second, about 1.4 ms a frame at 60 fps, as much as beside a ship under way: about 5 fps of 60 on the GTX 1050 Ti, and only while she goes under.
   - `fluid.py field` checks when it runs: not for a low raft in waves, a ship that sails under or one that is down long since; and that it comes and goes softly. The burst's own pictures (`--wreck 1`) differ from those with the kernels
     from before no more than two runs of the same kernels do.
+- 2026-12-29, **the closing sea in the game** (`filmsinking filmblast --watch`, in the user's view, no pictures; High, 1440x900). Both scenes pass, no error in the log. The look is the user's call, not given yet.
+  - `filmsinking` (flooded, by the bow): the sea around all of her was simulated from 2.5 s after her deck began to go under (the room's burst calms first) until she was down.
+  - fps: 58.9 to 60.1 while she floods and sinks (the game's own limit is 60), 55.8 in the 5 s of the explosion. The sinking box costs 1.7 to 1.9 ms a frame, about 6 fps of 60 where the graphics card is the limit; offline said 5.
+  - *Fault 1, by the log, not fixed:* it stopped half way and began again 0.3 s later in a new box. While the second hold filled she sank slower than 0.3 m/s for 4 s: `Plunge` counts that as calm, and once it fades it cannot come back even
+    if she falls again: the water starts anew from a flat sea.
+  - *Fault 2, by the log, not fixed:* in `filmblast` it came too late to see. The wreck's run-out (`FollowWreck`, 4 s and 2.5 s of fading) goes first and does not ask `GivesWay`: the deck began to go under at 16:43:13.9, the box around
+    her came at 16:43:20.8, about 2 s after all of her was 2.5 m down. What showed until then is the run-out's box, 36 x 18 x 22 m around the hold.
