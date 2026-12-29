@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
@@ -33,7 +34,7 @@ public static class DryRooms
 {
     private const double MaxDistance = 150;         // m from the camera
     private const int MaxLooked = 16, MaxShown = 4; // grids; DryRow and DrySize in DryRooms.hlsli
-    private const int LookEvery = 30, ReadEvery = 30, LeastBlocks = 6;
+    private const int LookEvery = 30, ReadEvery = 30, LeastBlocks = 6, LeastPart = 20;
 
     private static readonly DryGrid[] none = new DryGrid[0];
     private static volatile DryGrid[] current = none;
@@ -58,6 +59,8 @@ public static class DryRooms
         public Vector3 Up;
         public float Level;
         public double Above = double.NaN;       // m, the grid's middle over the sea, evened out
+        public Vector3 Middle;                  // that middle (grid frame, m), and the tick of both
+        public int AboveAt;
         public int SettledAt = int.MaxValue;    // tick from which on a change is a flood
     }
 
@@ -93,7 +96,9 @@ public static class DryRooms
 
     private static void Drop()
     {
+        foreach (var x in entries) x.Grid.OnGridSplit -= Broke;
         entries.Clear();
+        while (parts.TryDequeue(out _)) { }
         job = null;
         current = none;
         afloat = false;
@@ -118,6 +123,7 @@ public static class DryRooms
                 if (entries.Count > 0 || current.Length > 0) Drop();
                 return;
             }
+            TakeParts();
             if (tick % LookEvery == 1)
                 LookAround(camera.Position);
             Read();
@@ -149,16 +155,52 @@ public static class DryRooms
             foreach (var x in entries)
                 if (x.Grid == g) entry = x;
             if (entry == null)
+            {
                 entries.Add(entry = new Entry { Grid = g });
+                g.OnGridSplit += Broke;
+            }
             entry.Kept = true;
             entry.Distance = g.PositionComp.WorldAABB.DistanceSquared(eye);
             entry.RenderId = HullShape.RenderRoot(g);
         }
         found.Clear();
-        entries.RemoveAll(x => !x.Kept);
-        entries.Sort((a, b) => a.Distance.CompareTo(b.Distance));
-        if (entries.Count > MaxLooked)
-            entries.RemoveRange(MaxLooked, entries.Count - MaxLooked);
+        entries.Sort((a, b) => a.Kept != b.Kept ? b.Kept.CompareTo(a.Kept) : a.Distance.CompareTo(b.Distance));
+        while (entries.Count > 0 && (entries.Count > MaxLooked || !entries[entries.Count - 1].Kept))
+        {
+            entries[entries.Count - 1].Grid.OnGridSplit -= Broke;
+            entries.RemoveAt(entries.Count - 1);
+        }
+    }
+
+    // ---- a grid that breaks in two (an explosion)
+
+    private static readonly ConcurrentQueue<(MyCubeGrid From, MyCubeGrid Part)> parts = new ConcurrentQueue<(MyCubeGrid, MyCubeGrid)>();
+    private static void Broke(MyCubeGrid from, MyCubeGrid part) => parts.Enqueue((from, part));
+
+    /// <summary>
+    /// The game makes a new grid of the part that broke off, with its blocks where they were in the old one. Its rooms were dry until now, as the old one
+    /// knows: so they fill. As a grid that is only just met they would be the sea at once.
+    /// </summary>
+    private static void TakeParts()
+    {
+        while (parts.TryDequeue(out var p))
+        {
+            Entry from = null;
+            bool known = false;
+            foreach (var x in entries)
+            {
+                if (x.Grid == p.From) from = x;
+                known |= x.Grid == p.Part;
+            }
+            if (known || from?.Volume == null || p.Part.Closed || p.Part.BlocksCount < LeastPart || entries.Count >= MaxLooked)
+                continue;
+            var entry = new Entry { Grid = p.Part, Volume = from.Volume.Copy(), SettledAt = from.SettledAt, Distance = from.Distance, RenderId = HullShape.RenderRoot(p.Part) };
+            entry.Above = OverTheSea(p.Part, out _, out entry.Middle);
+            entry.AboveAt = tick;
+            entries.Add(entry);
+            p.Part.OnGridSplit += Broke;
+            Log.Info($"Flooding: '{p.Part.DisplayName}', {p.Part.BlocksCount} blocks, broke off '{p.From.DisplayName}'");
+        }
     }
 
     private static bool ReachesTheSea(MyCubeGrid g)
@@ -244,13 +286,24 @@ public static class DryRooms
 
     private const float Margin = 0.3f;          // m: a rail must be this far under before the hold floods, not at every wave
     private const double Evened = 0.35;         // share of a new height per reading: a boat bobs
+    private const double Bobs = 0.7;            // m/s: at more it goes up or down for good
 
     /// <summary>The sea's up and height in the grid's frame, kept while they change little. True: they are new.</summary>
     private static bool Afloat(Entry entry)
     {
         double above = OverTheSea(entry.Grid, out Vector3 localUp, out Vector3 localCentre);
+        double since = (tick - entry.AboveAt) / 60.0;
+        if (!double.IsNaN(entry.Above))
+        {
+            // Blocks that are gone move its middle, not the ship; and a ship that sinks is no boat that bobs
+            entry.Above += Vector3.Dot(localUp, localCentre - entry.Middle);
+            double rising = entry.Grid.Physics == null || entry.Grid.IsStatic ? 0 : Vector3.Dot(localUp, (Vector3)Vector3D.TransformNormal(entry.Grid.Physics.LinearVelocity, MatrixD.Transpose(entry.Grid.WorldMatrix)));
+            entry.Above += Math.Sign(rising) * Math.Max(Math.Abs(rising) - Bobs, 0) * since;
+        }
+        entry.Middle = localCentre;
+        entry.AboveAt = tick;
         // Put somewhere else at once: no evening out, and what is dry there is no flood
-        bool jumped = double.IsNaN(entry.Above) || Math.Abs(above - entry.Above) > 3;
+        bool jumped = double.IsNaN(entry.Above) || Math.Abs(above - entry.Above) > 3 + Bobs / Evened * since;
         if (jumped && entry.SettledAt != int.MaxValue) entry.SettledAt = tick + Settling;
         entry.Above = jumped ? above : entry.Above + (above - entry.Above) * Evened;
         bool turned = !entry.Afloat || Vector3.Dot(localUp, entry.Up) < 0.9994f;       // 2 degrees
@@ -323,6 +376,7 @@ public static class DryRooms
     private static BurstTime burstTime;
     private static Entry burstIn;
     private static BurstRoom burstRoom;
+    private static int burstNumber;             // of that room, in the grid's newest reading
 
     private static void EndBurst()
     {
@@ -337,14 +391,21 @@ public static class DryRooms
         if (burstTime.Running)
         {
             var flood = burstIn.Grid.Closed || !entries.Contains(burstIn) ? null : burstIn.Volume?.Flood;
-            // Its walls may have changed since: more holes, a door. With another box the water could not stay
-            if (!bursts || flood?.Burst == null || !flood.Burst.GoesOnFrom(burstRoom))
+            // Its walls may have changed since: more holes, a door. With another box the water could not stay. While little is in there it starts anew in that;
+            // later it calms down to the level in the walls it had
+            bool on = flood?.Burst != null && flood.Burst.GoesOnFrom(burstRoom);
+            FloodRoom room = null;
+            if (on) room = flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
+            else if (flood != null)
+                foreach (var r in flood.Rooms)
+                    if (r.Hold && room == null) room = r;
+            if (!bursts || room == null || !on && flood.Burst != null && room.Number == flood.BurstNumber && BurstTime.Starts(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, flood.Burst, eye)))
                 burstTime.Running = false;
             else
             {
-                burstRoom = flood.Burst;
-                var room = flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
-                burstTime.Next(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60);
+                if (on) burstRoom = flood.Burst;
+                burstNumber = room.Number;
+                burstTime.Next(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60, on);
             }
             if (!burstTime.Running) EndBurst();
         }
@@ -357,6 +418,7 @@ public static class DryRooms
                 burstTime.Start();
                 burstIn = x;
                 burstRoom = flood.Burst;
+                burstNumber = flood.BurstNumber;
                 Vector3 size = burstRoom.High - burstRoom.Low;
                 Log.Info($"Flooding: '{x.Grid.DisplayName}': the simulation takes over a room of {size.X:F0} x {size.Y:F0} x {size.Z:F0} m with what is around it");
                 break;
@@ -367,7 +429,7 @@ public static class DryRooms
             var flood = x.Volume?.Flood;
             if (flood == null) continue;
             for (int k = 0; k < flood.Rooms.Length; k++)
-                flood.Rooms[k].Hold = burstTime.Running && x == burstIn && k == flood.BurstNumber - Flood.FirstNumber;
+                flood.Rooms[k].Hold = burstTime.Running && x == burstIn && k == burstNumber - Flood.FirstNumber;
         }
         if (!burstTime.Running)
         {
@@ -390,7 +452,7 @@ public static class DryRooms
         burst = new BurstState
         {
             Ship = new HullState(grid.EntityId, planet, burstRoom.Open, burstIn.RenderId, grid.WorldMatrix, velocity, spin, ahead, up), Room = burstRoom,
-            Number = now.BurstNumber, Floats = !grid.IsStatic, Level = now.Rooms[now.BurstNumber - Flood.FirstNumber].Surface(now.Up, now.Cell).Middle, Calm = burstTime.Calm,
+            Number = burstNumber, Floats = !grid.IsStatic, Level = now.Rooms[burstNumber - Flood.FirstNumber].Surface(now.Up, now.Cell).Middle, Calm = burstTime.Calm,
         };
     }
 
@@ -424,7 +486,7 @@ public static class DryRooms
                 {
                     OverTheSea(x.Grid, out Vector3 up, out _);
                     list[n].Surfaces = x.Volume.Flood.Show(up, out list[n].Levels);
-                    list[n].Bursting = x == burstIn ? x.Volume.Flood.BurstNumber : 0;
+                    list[n].Bursting = x == burstIn ? burstNumber : 0;
                 }
                 n++;
             }

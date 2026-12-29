@@ -603,8 +603,9 @@ float4 WaterSurfacePS(float4 position)
                 }
             }
 #endif
-            // Water that curls over is drawn as a steep front here: it carries the foam of the crest it falls from
-            float steepWater = length(hullWater.yz);
+            // Water that curls over is drawn as a steep front here: it carries the foam of the crest it falls from. Not before a room's hole: there the
+            // sea is steep where it runs in smoothly, and was a white line along the hole's edge.
+            float steepWater = RoomPlane.z > 0 ? 0 : length(hullWater.yz);
             [branch] if (steepWater > 0.05)
             {
                 float3 uphill = (BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z) / steepWater;

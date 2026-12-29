@@ -64,12 +64,48 @@ namespace FluidBox
         /// <summary>17 x 4 x 7 blocks, open above, a bulkhead with a doorway, crates; two blocks of the starboard side are gone.</summary>
         bool Steel(Vector3I p, bool holed)
         {
+            // An explosion at its side: a round chunk of wall, floor, rail and what stands near
+            if (blast > 0 && holed && (new Vector3(p) - new Vector3(3.5f, 1.5f, 6.3f)).Length() < blast) return false;
             if (sink) return !(holed && p == new Vector3I(8, 2, 0)) && p.X >= 0 && p.X <= 10 && p.Y >= 0 && p.Y <= 4 && p.Z >= 0 && p.Z <= 4 && (p.X == 0 || p.X == 6 || p.X == 10 || p.Y % 4 == 0 || p.Z % 4 == 0);
             if (roof && p.Y == 4 && p.X >= 0 && p.X <= 9 && p.Z >= 0 && p.Z <= 6) return true;
             if (p.X < 0 || p.X > 16 || p.Y < 0 || p.Y > 3 || p.Z < 0 || p.Z > 6) return false;
             if (holed && (p.Y == 1 && !sill || high && p.Y == 2) && p.Z == 6 && (p.X == 3 || p.X == 4)) return false;
             return p.Y == 0 || p.X == 0 || p.X == 16 || p.Z == 0 || p.Z == 6 || p.X == 9 && p.Y < 3 && p.Z != 3 || Crates.Contains(p);
         }
+        /// <summary>--blast R: instead of the hole, all blocks within R blocks of a place at that side are gone.</summary>
+        float blast;
+        /// <summary>The blocks that are left, as few boxes as a greedy search finds.</summary>
+        void Rubble()
+        {
+            Solids.Clear();
+            var left = new HashSet<Vector3I>();
+            for (int z = 0; z <= 6; z++) for (int y = 0; y <= 3; y++) for (int x = 0; x <= 16; x++) if (Steel(new Vector3I(x, y, z), true)) left.Add(new Vector3I(x, y, z));
+            int all = left.Count;
+            while (left.Count > 0)
+            {
+                Vector3I from = Vector3I.Zero, to = Vector3I.Zero; int most = 0;
+                foreach (var a in left)
+                    foreach (var order in new[] { new Vector3I(0, 1, 2), new Vector3I(0, 2, 1), new Vector3I(1, 0, 2), new Vector3I(1, 2, 0), new Vector3I(2, 0, 1), new Vector3I(2, 1, 0) })
+                    {
+                        Vector3I hi = a;
+                        for (int k = 0; k < 3; k++)
+                            while (true)
+                            {
+                                Vector3I next = hi, low = a; next[order[k]]++; low[order[k]] = next[order[k]];
+                                bool full = true;
+                                for (int z = low.Z; z <= next.Z && full; z++) for (int y = low.Y; y <= next.Y && full; y++) for (int x = low.X; x <= next.X && full; x++) full = left.Contains(new Vector3I(x, y, z));
+                                if (!full) break;
+                                hi = next;
+                            }
+                        int size = (hi - a + 1).Volume();
+                        if (size > most) { most = size; from = a; to = hi; }
+                    }
+                Solid(from.X, to.X, from.Y, to.Y, from.Z, to.Z);
+                left.RemoveWhere(p => Vector3I.Min(p, from) == from && Vector3I.Max(p, to) == to);
+            }
+            Console.WriteLine($"  the blast took {17 * 4 * 7 - Empty() - all} blocks; {Solids.Count} boxes are left");
+        }
+        int Empty() { int n = 0; for (int z = 0; z <= 6; z++) for (int y = 0; y <= 3; y++) for (int x = 0; x <= 16; x++) if (!Steel(new Vector3I(x, y, z), false)) n++; return n; }
         static readonly Vector3I[] Crates = { new Vector3I(6, 1, 1), new Vector3I(7, 1, 2), new Vector3I(2, 1, 1), new Vector3I(12, 1, 4), new Vector3I(13, 1, 2) };
 
         void Solid(int x0, int x1, int y0, int y1, int z0, int z1) =>
@@ -86,6 +122,7 @@ namespace FluidBox
             sink = Program.F(o, "sink", 0) > 0;
             still[1] = Program.F(o, "heave", 1); still[2] = Program.F(o, "pitch", 1); lower[1] = -Program.F(o, "lower", 0);
             Fine = Program.F(o, "fine", 0) > 0;
+            blast = Program.F(o, "blast", 0);
             roof = Program.F(o, "roof", 0) > 0;
             Solid(0, 16, 0, 0, 0, 6);
             Solid(0, 0, 1, 3, 0, 6); Solid(16, 16, 1, 3, 0, 6);
@@ -96,6 +133,7 @@ namespace FluidBox
             else { Solid(5, 6, 3, 3, 6, 6); Solid(7, 15, 1, 3, 6, 6); Solid(0, 9, 4, 4, 0, 6); }
             Solid(9, 9, 1, 2, 1, 2); Solid(9, 9, 1, 2, 4, 5);
             foreach (var c in Crates) Solid(c.X, c.X, c.Y, c.Y, c.Z, c.Z);
+            if (blast > 0) Rubble();
 
             Vector3 up = Vector3.Up;
             DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, sink ? new Vector3I(10, 4, 4) : new Vector3I(16, roof ? 4 : 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
@@ -362,7 +400,22 @@ namespace FluidBox
                     ctx.CopyResource(foams[foamNow].texture, keptFoam.texture);
                     m.Foam = keptFoam.srv;
                     m.Patch = keptPatch.srv;
-                    if (Program.F(o, "profile", 0) > 0) Profile(patches[patchNow].texture, box, s);
+                    if (Program.F(o, "profile", 0) > 0)
+                    {
+                        Profile(patches[patchNow].texture, box, s);
+                        // And how high its loose particles stand there: the highest of each half metre with four of them or more over the one below
+                        foreach (float beside in new[] { -4f, 0f, 2.5f })
+                        {
+                            string high = "";
+                            for (float z = 12; z < 24; z += 0.5f)
+                            {
+                                var here = parts.Where(p => p.PadP > 0).Select(p => (Vector3)(box.Corner + box.X * (p.X * s.Dx) + box.Y * (p.Y * s.Dx) + box.Z * (p.Z * s.Dx) - new Vector3D(0, 60000 - Sea, 0)))
+                                    .Where(p => Math.Abs(p.X - 8.75f - beside) < 0.5f && Math.Abs(p.Z - z) < 0.25f).Select(p => p.Y).OrderByDescending(y => y).ToList();
+                                high += here.Count < 5 ? "      -" : $"{here[4] - Sea,7:0.00}";
+                            }
+                            Console.WriteLine($"      particles, {beside} m beside, from 12 m on {high}");
+                        }
+                    }
                     var spray = Spray();
                     m.Say = $"after {at} s: {there * cell:0} m3 in the room, by hand {its.Water:0} of {its.Total:0}; {parts.Count(p => p.PadP > 0)} particles in all, {inWall} in a wall, fastest {fastest:0.0} m/s; {fluid.WCounter.Read<int>()[0]} drops, foam and bubbles made; spray list {spray[0]}, with loose water {spray[1]}";
                     Console.WriteLine("  " + m.Say);
@@ -430,7 +483,7 @@ namespace FluidBox
             {
                 ctx.CopyResource(patch, t);
                 var map = ctx.MapSubresource(t, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                foreach (float beside in new[] { 0f, 2.5f })
+                foreach (float beside in new[] { -4f, 0f, 2.5f })
                 {
                     string real = "", drawn = "";
                     for (float z = 14; z < 24; z += 0.5f)

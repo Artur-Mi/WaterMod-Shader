@@ -62,6 +62,9 @@ line here.
 - **Inside the hold of a ship that sinks** (2026-12-29, seen in the scene `sinking`, [M8](milestones/m8-hull-water.md#progress-log)): a dry floor under a black ceiling though the eye was under water, as the ship had gone down out of the
   simulation's box. Fixed offline, not played yet. Jagged teal pieces at the hole's edge, one a metre over it: cause not known, to be looked at in that run.
 - **Holed ships do not sink in the Water Mod by how full they are**: a room that is not airtight loses all of its lift at once. That is the mod's physics, which this plugin leaves alone; the scene `sinking` adds it for the test only.
+- **An explosion that takes a large part of a ship** (2026-12-29, asked by the user, [M8](milestones/m8-hull-water.md#progress-log)): found by reading the code, fixed and checked offline, not played yet (scene `blast`): a part that
+  broke off, or a ship whose middle moved by more than 3 m, was full of sea at once; a second hit made the rushing water vanish in one frame. Left: after a later hit, a room that is more than an eighth full only rises; one room at a
+  time is simulated, the others only rise; parts of less than 20 blocks have no rooms. At the hole's edge the sea has thicker foam than the water inside.
 - **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is

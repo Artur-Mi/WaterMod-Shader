@@ -78,7 +78,8 @@ ClientPlugin/
     WaterModBridge.cs        the mod's API (message 50271) plus reflection for what it lacks; builds the WaterFrame
     WaterSnapshot.cs         immutable per-planet data for the render side
     DryRooms.cs              M8 step 4, game thread: finds the grids near the camera that keep the sea out and reads them again every
-                             0.5 s on another thread: airtight rules, the blocks' real shapes, how the grid lies in the sea
+                             0.5 s on another thread: airtight rules, the blocks' real shapes, how the grid lies in the sea. A part that breaks
+                             off a grid takes its rooms along
     DryShape.cs              M8 step 4: what holds water back in a grid, as numbers; triangles to cells
     DryVolume.cs             M8 step 4: pours the sea over a DryShape: its dry cells, and the walk of a ray through them. Numbers only: the prototype
                              checks it

@@ -46,6 +46,9 @@ public sealed class DryVolume
         Data = data;
     }
 
+    /// <summary>For a part that broke off the grid, whose blocks are where they were in it.</summary>
+    public DryVolume Copy() => new DryVolume(Size, Cell, Origin, Data, Flood?.Copy());
+
     // Room to work in, kept between builds. One build at a time.
     private static readonly object working = new object();
     private static byte[] kind = new byte[0];

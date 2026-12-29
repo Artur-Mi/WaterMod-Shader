@@ -277,6 +277,13 @@ HOLE = """
 var at = Vector3I.Round($at$); if (!Boat.CubeExists(at)) throw new Exception("no block there"); Boat.RazeBlock(at); for (int i = 0; i < 5; i++) yield return null; Console.Write(!Boat.CubeExists(at));
 """
 
+# An explosion as the game makes them. Written: blocks that are gone from the ship, and parts that broke off
+BLAST = """
+int had = Boat.BlocksCount, parts = 0; var grid = Boat; Action<MyCubeGrid, MyCubeGrid> broke = (from, part) => parts++; grid.OnGridSplit += broke;
+Sandbox.Game.MyVisualScriptLogicProvider.CreateExplosion(Vector3D.Transform($at$ * 2.5, grid.WorldMatrix), $radius$f, $damage$); for (int i = 0; i < 30; i++) yield return null;
+grid.OnGridSplit -= broke; Console.Write((had - grid.BlocksCount) + " " + parts);
+"""
+
 SHUT = """
 foreach (var d in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyDoor>()) if ($open$) d.OpenDoor(); else d.CloseDoor(); yield return null;
 """
@@ -1102,7 +1109,8 @@ def _water_hole(mcp, scene, folder):
 
 def _sinking(mcp, scene, folder):
     """(faults, numbers): a ship that floats by itself, holed at the waterline ahead, then aft: it floods, goes down by the bow and sinks. The mod leaves out
-    the water in it, the test adds that (Flooder). Pictures from outside, from near the hole and from in the hold; how they look is judged by eye."""
+    the water in it, the test adds that (Flooder). With scene.blast explosions make the holes: one beside the bow hold, then a larger one amidships that may break
+    her in two. Pictures from outside, from near the hole and from in the hold; how they look is judged by eye."""
     faults, now = [], {}
     flood = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
     lies = lambda: dict(x.split("=", 1) for x in mcp.run(FERRY_LIES, timeout=20).split("|"))
@@ -1128,7 +1136,13 @@ def _sinking(mcp, scene, folder):
     shot("before", 7.5)
     for hold, x, most in (("fore", 8, 45), ("aft", 3, 45)):
         y, off = mcp.run(AT_SEA, timeout=20, x=x).split()
-        if mcp.run(HOLE, timeout=30, at=(x, int(y), 0)).strip() != "True":
+        hole = f"row {y}, {off} m off the calm sea"
+        if scene.blast:
+            if hold == "aft": x = 5
+            lost, parts = map(int, mcp.run(BLAST, timeout=30, at=(x, int(y), 0 if hold == "fore" else 2), radius=6 if hold == "fore" else 9, damage=12000 if hold == "fore" else 40000).split())
+            hole += f", {lost} blocks gone, {parts} parts broke off"
+            if lost < 4: return faults + [f"{hold}: the explosion took {lost} blocks only"], now
+        elif mcp.run(HOLE, timeout=30, at=(x, int(y), 0)).strip() != "True":
             return faults + [f"{hold}: the block did not break"], now
         way, bursts, wet = [], 0, []
         for n in range(most):
@@ -1140,8 +1154,8 @@ def _sinking(mcp, scene, folder):
             if state["flood_failed"] == "True" or float(at["height"]) < -20 or wet[-1] > 0.98 and n > 5 and wet[-4] > 0.98:
                 break
             mcp.run(WAIT, timeout=30, ticks=45)
-        now[hold] = {"hole": f"row {y}, {off} m off the calm sea", "way": way, "bursts": f"{bursts} of {len(way)} readings"}
-        if not bursts: faults.append(f"{hold}: the simulation did not show the water that came in")
+        now[hold] = {"hole": hole, "way": way, "bursts": f"{bursts} of {len(way)} readings"}
+        if not bursts and not (scene.blast and hold == "aft"): faults.append(f"{hold}: the simulation did not show the water that came in")
         if max(wet) < 0.5: faults.append(f"{hold}: it did not flood ({max(wet) * 100:.0f} %)")
         if state["flood_failed"] == "True": faults.append("the flooding switched itself off"); break
         if float(at["height"]) < -20: break

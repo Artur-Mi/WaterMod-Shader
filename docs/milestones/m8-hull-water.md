@@ -862,3 +862,13 @@ from inside and through the window from outside; two rooms with a door between; 
   - Now what is in the hold is what came through the hole. It is full after 12 s, by the level after 15: water goes through a hole that is wholly under water a quarter faster than the level reckons. Left so.
   - Cost offline for this ship: 1.65 → 2.32 ms for a step with its surface, 30 steps a second at most, from the deeper box: 50 fps would become about 49.
   - The teal pieces: the filled hole reaches half a metre past its edge at most, so it did not make the one that stood a metre over it. Whether they were part of the overfull hold is for the next run to show.
+- 2026-12-29, **bigger holes** (the user: "And bigger holes? If the ship lose a big chunk of armor due to a explosion, for example?"). Built, checked offline, **not played in the game yet**.
+  - *The water itself needed nothing:* `--waterline 5 --blast R` takes a bite out of the side of an open ship of 42 × 17 m. With 24 blocks gone 440 m³ come in during the first second (452 by hand), with 40 blocks 758 m³ (788). A wall of
+    water crosses the floor and breaks on the far side. After 16 s the simulation holds 8 to 34 % more than the level says; in the game the burst has calmed down by then.
+  - *What explosions broke, from reading the code* (`DryRooms`, checks "blast:" in `python3 tools/fluid.py field`):
+    a ship that breaks in two: the game makes a new grid of the part that comes off, and its rooms were sea at once. It takes the old grid's rooms along now (`OnGridSplit`, `TakeParts`), and what is outside the part counts as sea, so it floods
+    where it broke. From 20 blocks on.
+    Blocks that are gone move the grid's middle, and more than 3 m of that was taken for a ship put somewhere else, whose rooms are sea at once. The height goes along with the middle now, and with a ship that sinks fast (`Afloat`).
+    A second hit from another side while the first still rushes in changes the simulation's walls, and its water vanished in one frame. While the room is nearly empty it starts anew; later it calms down in its old walls in 2.5 s.
+  - *A white line along a wide hole's edge:* a steep face of the sea under foam was drawn as a breaking wave, which is right for a bow and wrong where the sea runs into a hole. Left out there (`steepWater` in `WaterPS.hlsl`).
+  - New scene `blast`: the ship of `sinking`, holed by two explosions of the game's own. Offline neither the game's split nor `Afloat` can be tried, only what they call.

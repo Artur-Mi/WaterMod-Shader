@@ -172,6 +172,50 @@ namespace FluidBox
                 say("burst: its walls' way up or down in the box at 20 m", moves, 0.02, "m/s");
             }
 
+            // An explosion breaks a ship in two through her hold (DryRooms.TakeParts): each part is a grid of its own with half of it, open where she broke, and it fills from there
+            {
+                var m = new Vector3I(8, 3, 4);
+                DryShape Part(int from, int to)
+                {
+                    bool Steel(Vector3I p) => p.X >= from && p.X <= to && (p.X == -1 || p.X == m.X || p.Y == -1 || p.Y == m.Y || p.Z == -1 || p.Z == m.Z)
+                        && p.X >= -1 && p.X <= m.X && p.Y >= -1 && p.Y <= m.Y && p.Z >= -1 && p.Z <= m.Z;
+                    return DryShape.Read(new Vector3I(from, -1, -1), new Vector3I(to, m.Y, m.Z), Block, Steel, (p, q) => Steel(p) || Steel(q));
+                }
+                var whole = DryVolume.Build(Box(m, null), up, sea);
+                double size = 0, wide = 0, starts_ = 0, fits = 0, shared = 0;
+                float half = 4 * 3 * 4 * Block * Block * Block, end_ = 3 * 4 * Block * Block;
+                foreach (var part in new[] { Part(-1, 3), Part(4, 8) })
+                {
+                    var f = Again(part, up, sea, whole.Copy()).Flood;
+                    if (f == null || f.Rooms.Length != 1) { size = 9; break; }
+                    size = Math.Max(size, Math.Abs(f.Rooms[0].Total / half - 1));
+                    wide = Math.Max(wide, Math.Abs(f.Rooms[0].Openings.Where(o => o.To == 0).Sum(o => o.Area) / end_ - 1));
+                    starts_ = Math.Max(starts_, f.Rooms[0].Water / half);
+                    if (f.Burst == null) fits = 1;
+                }
+                say("blast: each half's part of the hold", size, 0.05, "");
+                say("blast: open where the ship broke", wide, 0.05, "");
+                say("blast: and dry at first", starts_, 0.01, "");
+                say("blast: both are rooms for the simulation", fits, 0, "wrong");
+                // Broken while water was in it: each half keeps its share, and what is copied runs by itself
+                var leaking = Again(Box(m, null, hole), up, sea, whole);
+                while (leaking.Flood.Rooms[0].Water < 0.4 * leaking.Flood.Rooms[0].Total) leaking.Flood.Run(Tick, sea);
+                double had = leaking.Flood.Rooms[0].Water;
+                foreach (var part in new[] { Part(-1, 3), Part(4, 8) }) shared += Again(part, up, sea, leaking.Copy()).Flood?.Rooms.Sum(r => r.Water) ?? 0;
+                say("blast: water that was in it, over both halves", Math.Abs(shared / had - 1), 0.05, "");
+                var copy = leaking.Copy();
+                for (int i = 0; i < 60; i++) copy.Flood.Run(Tick, sea);
+                say("blast: a copy leaves the rooms it is from alone", Math.Abs(leaking.Flood.Rooms[0].Water - had), 0, "m3");
+                // Hit again on another side: another box. The old one calms down to the level, and is not cut off
+                var twice = Again(Box(m, null, hole, new Vector3I(2, 1, m.Z)), up, sea, leaking);
+                bool goes = twice.Flood?.Burst != null && twice.Flood.Burst.GoesOnFrom(leaking.Flood.Burst);
+                var fade = new BurstTime();
+                fade.Start();
+                double took = 0;
+                for (; took < 9 && fade.Running; took += Tick) fade.Next(twice.Flood.Rooms[0], sea, 0, 10, Tick, goes);
+                say($"blast: a second hit from another side, the simulation calms in {took:0.0} s", twice.Flood?.Burst != null && !goes && took > 2 && took < 3 ? 0 : 1, 0, "wrong");
+            }
+
             // Its time: starts in the nearly empty room, runs until the level is up, then fades; and gives way to a ship that sails off
             var flood = Again(Box(n, null, hole), up, sea, tight).Flood;
             var room = flood.Rooms[0];

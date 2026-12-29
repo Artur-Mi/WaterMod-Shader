@@ -100,6 +100,13 @@ public sealed class FloodRoom
     /// <summary>The simulation is still at it (<see cref="BurstTime"/>): not done before that is.</summary>
     public bool Hold;
 
+    public FloodRoom Copy()
+    {
+        var r = (FloodRoom)MemberwiseClone();
+        r.Hold = false;
+        return r;
+    }
+
     public float Total => Below[Below.Length - 1];
     public float Top => Bottom + Step * (Below.Length - 1);
 
@@ -154,6 +161,14 @@ public sealed class Flood
     /// <summary>The largest one that is open to the sea, for the simulation, and its number. null: none is fit for that.</summary>
     public BurstRoom Burst;
     public int BurstNumber;
+
+    /// <summary>For a part that broke off the grid: the same rooms, whose water goes its own way from now on.</summary>
+    public Flood Copy()
+    {
+        var f = (Flood)MemberwiseClone();
+        f.Rooms = Array.ConvertAll(Rooms, r => r.Copy());
+        return f;
+    }
 
     /// <summary>Nothing comes in or goes out any more: another reading of the same grid would say the same.</summary>
     public bool Still
@@ -411,6 +426,8 @@ public sealed class Flood
         for (int x = 0; x < m.X; x++, i++)
         {
             byte was = before?.NumberAt(x + shift.X, y + shift.Y, z + shift.Z) ?? 0;
+            // Beside what is left of the grid there is no room any more, only sea
+            if (x < g.Fine || y < g.Fine || z < g.Fine || x >= m.X - g.Fine || y >= m.Y - g.Fine || z >= m.Z - g.Fine) was = 0;
             // What is done is the sea, or dry
             if (was >= FirstNumber && old.Rooms[was - FirstNumber].Done) was = (byte)(old.Rooms[was - FirstNumber].Shut ? 1 : 0);
             held[i] = was;
