@@ -49,7 +49,8 @@ public static class HullFluid
         Fill, Solid, SortCount, Scan1, Scan2, Scan3, Scatter, SortTotal, MarkTail, DeepAdvect, P2GTile, P2GLoose, Mark,
         Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell,
         PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, SprayDrops, SprayWater,
-        RoomSplat, RoomField, RoomSmooth, RoomBlend, Count
+        RoomSplat, RoomField, RoomSmooth, RoomBlend,
+        FillAround, Carry, CarryWhite, CarryPatch, Count
     }
 
     private static readonly ShaderMacro Pf = new ShaderMacro("PFMT", 48), Surf = new ShaderMacro("SURFQ", 1);
@@ -65,6 +66,7 @@ public static class HullFluid
         M("K_PBLEND"), M("K_FOAMSPLAT"), M("K_FOAM"),
         M("K_SPRAYLIST", new ShaderMacro("SOURCE", 0)), M("K_SPRAYLIST", new ShaderMacro("SOURCE", 1)),
         M("K_ROOMSPLAT", Pf), M("K_ROOMFIELD"), M("K_ROOMSMOOTH"), M("K_ROOMBLEND"),
+        M("K_FILL", Pf, new ShaderMacro("AROUND", 1)), M("K_CARRY", Pf), M("K_CARRY", new ShaderMacro("WHITE", 1)), M("K_CARRYPATCH"),
     };
     private static ShaderMacro[] M(string kernel, params ShaderMacro[] more)
     {
@@ -210,7 +212,54 @@ public static class HullFluid
                 rc.ClearUav(t, new RawInt4(0x3C00, 0, 0, 0));       // 1 as half a float: air
         }
         roomSteps = 0;
-        Run(rc, Kernel.Fill, Groups(k.NumParticles), particles, counter);
+        if (taken.Particles == null)
+        {
+            Run(rc, Kernel.Fill, Groups(k.NumParticles), particles, counter);
+            return;
+        }
+        box.TakeOver(taken.Lay);
+        WriteHull(rc);
+        Run(rc, Kernel.FillAround, Groups(k.NumParticles), particles, counter);
+        Run(rc, Kernel.Carry, Groups(taken.Slots), particles, counter, t0: taken.Particles);
+        Run(rc, Kernel.CarryWhite, Groups(WhitePool), diffuse, whiteCounter, t0: taken.Diffuse, t1: taken.WhiteCounter);
+        // Both of the last two steps' heights: what is drawn goes on from there
+        for (int i = 2; i < 4; i++)
+            RunOver(rc, Kernel.CarryPatch, 2 * k.Nx, 2 * k.Nz, patches[i], taken.Patch);
+        rc.ComputeShader.SetSrv(0, null);
+        rc.ComputeShader.SetSrv(1, null);
+        box.TakenOver();
+        DropTaken();
+        halves = 2;         // a step at once, or its spray would be gone for some frames
+    }
+
+    // ---- the water of the last box, for one that takes it over (D26)
+
+    private struct Water
+    {
+        public ISrvUavBuffer Particles, Diffuse, WhiteCounter;
+        public IUavTexture Patch;
+        public int Slots;
+        public HullBox.Lay Lay;
+    }
+    /// <summary>From <see cref="PrepareSinking"/> to <see cref="Start"/>, in the same frame.</summary>
+    private static Water taken;
+
+    /// <summary>Instead of <see cref="Release"/>, before the box is laid out anew.</summary>
+    private static void TakeWater()
+    {
+        DropTaken();
+        taken = new Water { Particles = particles, Diffuse = diffuse, WhiteCounter = whiteCounter, Patch = patches[patchNow], Slots = k.NumParticles, Lay = box.Last };
+        particles = diffuse = whiteCounter = null;
+        patches[patchNow] = null;
+        Free();
+    }
+
+    private static void DropTaken()
+    {
+        MyManagers.Buffers.Dispose(taken.Particles, taken.Diffuse, taken.WhiteCounter);
+        if (taken.Patch != null)
+            MyManagers.RwTextures.DisposeTex(ref taken.Patch);
+        taken = default;
     }
 
     private static ISrvUavBuffer[] All() => new[]
@@ -356,7 +405,7 @@ public static class HullFluid
     /// <summary>Every frame. Outside the timer's brackets: some 0.01 ms.</summary>
     private static void BlendPatch(MyRenderContext rc)
     {
-        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), inRoom ? 1 - burst.Calm : sinking ? ship.Sinks : strength, k.Dt, box.Lead.Speed);
+        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), inRoom ? 1 - burst.Calm : sinking ? sinkShown : strength, k.Dt, box.Lead.Speed);
         BeginHalf(rc);
         RunOver(rc, Kernel.PatchBlend, 2 * k.Nx, 2 * k.Nz, patches[4], patches[5 - patchNow], patches[patchNow]);
     }
@@ -728,6 +777,8 @@ public static class HullFluid
     private const double SinkSpeed = 10;        // m/s, as BurstSpeed: 25 steps a second (looked at offline)
     private static bool sinking;
     private static int laidOutSink;
+    /// <summary>How much of its water shows, and how much of a room's did in the last frame. From the one to the other without a jump.</summary>
+    private static float sinkShown, roomLast;
 
     /// <summary>The same for a ship the sea closes over: a box that lies still around all of it. False: none does.</summary>
     private static bool PrepareSinking(WaterSnapshot[] waters, double seconds)
@@ -743,10 +794,21 @@ public static class HullFluid
             laidOutFor = 0;
             if (!tooLarge)
                 laidOutRoom = null;     // as in PrepareShip
-            Release();
-            tooWide = !box.LayOutSinking(ship, shipWater, shipWorld, fine);
-            Log.Info(tooWide ? "Hull water: too large a ship to simulate how it goes under" : $"Hull water: a ship goes under; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m");
+            // A hold of hers, or of the half that broke off, was blown open and the sea still runs in: the same water goes on in the new box
+            bool goesOn = particles?.Buffer != null && !particles.Buffer.IsDisposed && shutTexture != null && !starting && roomSteps > 0 && roomLast > 0.05f && ship.SinksBy(box.Last.Middle, box.Last.Reach);
+            sinkShown = goesOn ? roomLast : ship.Sinks;
+            if (goesOn)
+                TakeWater();
+            else
+                Release();
+            tooWide = !box.LayOutSinking(ship, shipWater, shipWorld, fine, goesOn ? taken.Lay : (HullBox.Lay?)null);
+            if (tooWide)
+                DropTaken();
+            Log.Info(tooWide ? "Hull water: too large a ship to simulate how it goes under"
+                : $"Hull water: a ship goes under; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m" + (goesOn ? ", with the water that ran into her hold" : ""));
         }
+        float change = 4 * (float)seconds;
+        sinkShown += MathHelper.Clamp(ship.Sinks - sinkShown, -change, change);
         if (tooWide)
             return false;
         box.PlaceSinking(ship, shipWater, shipWorld, (float)seconds);
@@ -785,6 +847,7 @@ public static class HullFluid
             return false;
         strength = 0;
         moving = false;
+        roomLast = 1 - burst.Calm;
         return true;
     }
 
@@ -944,7 +1007,7 @@ public static class HullFluid
         Release();
         UseField(field);
         CheckConstantSizes();
-        Allocate(box.Nx, box.Ny, box.Nz, box.Dx, box.Rest, inRoom ? 0 : Math.Max(4, (int)Math.Round(2.5f / box.Dx)));
+        Allocate(box.Nx, box.Ny, box.Nz, box.Dx, box.Rest, inRoom ? 0 : Math.Max(4, (int)Math.Round((taken.Particles != null ? HullBox.TakenDeep : 2.5f) / box.Dx)));
         if (inRoom)
             shutTexture = new FieldTexture(burst.Room.Shut);
         starting = true;
@@ -1070,6 +1133,7 @@ public static class HullFluid
             viewReady = patchShown = foamShown = roomShown = false;
             try { Unbind(rc); } catch { }
             Log.Error(e, "Hull water failed; switched off for this session (the sea stays)");
+            try { DropTaken(); } catch { }
         }
     }
 
@@ -1113,14 +1177,19 @@ public static class HullFluid
     private static void ReleaseAll()
     {
         Release();
+        DropTaken();
         if (foams[0] != null)
             DisposeFoam();
     }
 
     private static void Release()
     {
-        if (particles == null)
-            return;
+        if (particles != null)
+            Free();
+    }
+
+    private static void Free()
+    {
         MyManagers.Buffers.Dispose(All());
         MyManagers.Buffers.Dispose(sprayArgs);
         if (roomSum != null)

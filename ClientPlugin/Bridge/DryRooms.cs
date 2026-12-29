@@ -399,6 +399,13 @@ public static class DryRooms
     private static void FollowWreck(Vector3D eye)
     {
         burstNumber = 0;
+        // She goes under: the box around all of her takes this water over as it is (HullFluid.PrepareSinking), long before it has run out
+        if (GivesWay(burstIn, eye))
+        {
+            burstTime.Running = false;
+            Log.Info($"Flooding: '{burstIn.Grid.DisplayName}': the room is the sea's now, and she goes under");
+            return;
+        }
         if (!wrecked)
         {
             wrecked = true;
@@ -444,7 +451,7 @@ public static class DryRooms
             {
                 if (on) burstRoom = flood.Burst;
                 burstNumber = room.Number;
-                burstTime.Next(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60, on && !GivesWay(burstIn, eye));
+                burstTime.Next(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60, on, GivesWay(burstIn, eye));
             }
             if (!burstTime.Running) EndBurst();
         }
@@ -452,7 +459,7 @@ public static class DryRooms
             foreach (var x in entries)
             {
                 var flood = x.Volume?.Flood;
-                if (flood?.Burst == null || x.Grid.Closed || GivesWay(x, eye) || !BurstTime.Starts(flood.Rooms[flood.BurstNumber - Flood.FirstNumber], flood.Rooms[flood.BurstNumber - Flood.FirstNumber].Sea, Speed(x.Grid), Distance(x.Grid, flood.Burst, eye)))
+                if (flood?.Burst == null || x.Grid.Closed || HullShape.AnySinks && !InRoom(x, eye) || !BurstTime.Starts(flood.Rooms[flood.BurstNumber - Flood.FirstNumber], flood.Rooms[flood.BurstNumber - Flood.FirstNumber].Sea, Speed(x.Grid), Distance(x.Grid, flood.Burst, eye)))
                     continue;
                 burstTime.Start();
                 burstIn = x;
@@ -504,10 +511,13 @@ public static class DryRooms
     }
 
     /// <summary>
-    /// There is only one simulation, and the sea closes over all of this ship (D26): that is more to look at than the water in one of its rooms. Not for an eye in a room of hers.
+    /// There is only one simulation, and the sea closes over all of this ship, or of the other half of it (D26): that is more to look at than the water in one of its rooms. Not for an eye in a room of hers. While it does, no burst starts in another ship either.
     /// </summary>
-    private static bool GivesWay(Entry entry, Vector3D eye) => HullShape.Sinks(entry.Grid) &&
-        entry.Volume.At((Vector3)Vector3D.TransformNormal(eye - entry.Grid.WorldMatrix.Translation, MatrixD.Transpose(entry.Grid.WorldMatrix))) >> 4 == 0;
+    private static bool GivesWay(Entry entry, Vector3D eye) => !InRoom(entry, eye) &&
+        HullShape.SinksBy(Vector3D.Transform((burstRoom.Low + burstRoom.High) / 2, entry.Grid.WorldMatrix), Vector3.Distance(burstRoom.Low, burstRoom.High) / 2);
+
+    private static bool InRoom(Entry entry, Vector3D eye) => entry.Volume != null &&
+        entry.Volume.At((Vector3)Vector3D.TransformNormal(eye - entry.Grid.WorldMatrix.Translation, MatrixD.Transpose(entry.Grid.WorldMatrix))) >> 4 != 0;
 
     private static float Speed(MyCubeGrid grid) => grid.Physics == null || grid.IsStatic ? 0 : grid.Physics.LinearVelocity.Length();
 

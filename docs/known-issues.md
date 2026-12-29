@@ -73,8 +73,9 @@ line here.
   a black octagon stood over the wreck for less than 0.3 s: the game's glow around a pixel without a number in it. Its source is not found; the plugin's shaders cannot put one out any more. Left: after a later hit, a room that is more than an eighth full only rises; one room at a
   time is simulated, the others only rise; parts of less than 20 blocks have no rooms. At the hole's edge the sea has thicker foam than the water inside.
 - **A ship went down through a flat sea** (2026-12-29, asked by the user, [M8, D26](milestones/m8-hull-water.md#progress-log)): only the water at a hole was simulated, nothing once the holds were full. The sea around all of her is
-  now, while she goes under. Played the same day (`filmsinking`, `filmblast`), look not yet confirmed by the user. Left, by the log of that run: when she nearly stops for some seconds and then sinks on, the simulated sea starts anew from a flat one;
-  and after an explosion that breaks her open it comes only once she is under, as the water that runs out over the wreck goes first.
+  now, while she goes under. Played the same day (`filmsinking`, `filmblast`), look not yet confirmed by the user. It started anew when she nearly stopped half way, and came too late after an explosion:
+  both fixed and played the same day.
+- **Straight edges and teeth in the churned sea** (2026-12-29, seen in the films, not fixed): the foam around a room that floods ends in a straight line at the simulation's box; and the edge of a deep hole in the sea can look like teeth, as the sea's triangles are too coarse for it.
 - **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is

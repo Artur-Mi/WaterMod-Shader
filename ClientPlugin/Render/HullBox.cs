@@ -143,6 +143,32 @@ public sealed class HullBox
     public bool Sinks;
     private Vector3D sinkMiddle, sinkAlong;
     private float sinkSeconds;
+    /// <summary>How deep a box that takes water over has particles (m): deeper than the hole in the sea is drawn.</summary>
+    public const float TakenDeep = 4;
+
+    /// <summary>Where a box lay at its last step, and how large it is: for the one that takes its water over.</summary>
+    public struct Lay
+    {
+        public Vector3D Corner, X, Z;
+        public int Nx, Nz;
+        public float Dx, Rest;
+        /// <summary>Its middle on the sea, and from there to a corner (m).</summary>
+        public Vector3D Middle => Corner + X * (Nx * Dx / 2) + Z * (Nz * Dx / 2) + Vector3D.Cross(Z, X) * Rest;
+        public double Reach => Math.Sqrt((double)Nx * Nx + (double)Nz * Nz) * Dx / 2;
+    }
+    public Lay Last => new Lay { Corner = lastCorner, X = lastX, Z = lastZ, Nx = Nx, Nz = Nz, Dx = Dx, Rest = Rest };
+
+    /// <summary>For the kernels that bring its water: how it lies in this box (HullFluidCS.hlsl, Carried). Sea level comes to sea level, whatever depth the box had gone to.</summary>
+    public void TakeOver(in Lay old)
+    {
+        double c = Vector3D.Dot(old.X, X), s = Vector3D.Dot(old.X, Z), n = Math.Sqrt(c * c + s * s);
+        Vector3D moved = old.Corner - Corner;
+        H.RoomLow = new Vector4((float)(c / n), (float)(s / n), (float)(Vector3D.Dot(moved, X) / Dx), (float)(Vector3D.Dot(moved, Z) / Dx));
+        H.RoomHigh = new Vector4(old.Nx, old.Nz, old.Dx / Dx, (Rest - old.Rest) / Dx);
+        H.RoomPlane.Z = -2;
+    }
+    /// <summary>After that, before the first step.</summary>
+    public void TakenOver() => H.RoomLow = H.RoomHigh = Vector4.Zero;
 
     /// <summary>Whether there are cells enough for a hull of that size (m), with its long side along the sea.</summary>
     public static bool MaySink(Vector3 size)
@@ -152,7 +178,8 @@ public sealed class HullBox
     }
 
     /// <summary>All of the hull as it lies now and as it would lie level, with sea around it. False: too large.</summary>
-    public bool LayOutSinking(HullState ship, WaterSnapshot water, in MatrixD world, bool fine)
+    /// <param name="old">a box whose water it takes over (<see cref="TakeOver"/>): it covers that one too, if there are cells enough</param>
+    public bool LayOutSinking(HullState ship, WaterSnapshot water, in MatrixD world, bool fine, in Lay? old = null)
     {
         haveLast = InRoom = false;
         Sinks = true;
@@ -180,6 +207,28 @@ public sealed class HullBox
         beam = 2 * (Math.Max(beam, Reach(Z)) + Around);
         H.RoomLow = H.RoomHigh = Vector4.Zero;
         Highest = SinkHighest;
+        if (old != null)
+        {
+            Vector2 low = new Vector2(-length / 2, -beam / 2), high = -low;
+            var o = old.Value;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3D at = o.Corner + o.X * ((i & 1) * o.Nx * o.Dx) + o.Z * ((i >> 1) * o.Nz * o.Dx) - sinkMiddle;
+                var p = new Vector2((float)Vector3D.Dot(at, X), (float)Vector3D.Dot(at, Z));
+                low = Vector2.Min(low, p);
+                high = Vector2.Max(high, p);
+            }
+            if (FitsSinking(high.X - low.X, high.Y - low.Y, fine))
+            {
+                sinkMiddle += X * ((low.X + high.X) / 2) + Z * ((low.Y + high.Y) / 2);
+                return true;
+            }
+        }
+        return FitsSinking(length, beam, fine);
+    }
+
+    private bool FitsSinking(float length, float beam, bool fine)
+    {
         foreach (float dx in CellSizes)
         {
             if (dx < 0.5f && !fine) continue;

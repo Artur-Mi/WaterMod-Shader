@@ -220,11 +220,9 @@ bool OutsideSides(float3 x) { return (Boundary & OPEN_SIDES) && (x.x < 0 || x.x 
 // P6: the move is applied by the first kernel that writes the particles (the sort's scatter, or grid to particles);
 // kernels that read them before that apply it on the fly. Same arithmetic as K_TRANSFORM.
 float3 MovedPos(float3 x) { return MovePending ? Turn(x, BoxMove.x, BoxMove.y) + float3(BoxMove.z, 0, BoxMove.w) : x; }
-void MoveParticle(inout Particle p)
+// Its velocity and APIC matrix in axes turned by R.
+void TurnFlow(inout Particle p, float c, float s)
 {
-    if (!MovePending) return;
-    float c = BoxMove.x, s = BoxMove.y;
-    p.Pos.xyz = Turn(p.Pos.xyz, c, s) + float3(BoxMove.z, 0, BoxMove.w);
     p.Vel.xyz = Turn(p.Vel.xyz, c, s);
     // C' = R C R^T: turn the rows' combination, then each row.
     float3 r0 = p.Cx.xyz, r1 = p.Cy.xyz, r2 = p.Cz.xyz;
@@ -233,6 +231,22 @@ void MoveParticle(inout Particle p)
     p.Cy.xyz = Turn(m1, c, s);
     p.Cz.xyz = Turn(m2, c, s);
 }
+void MoveParticle(inout Particle p)
+{
+    if (!MovePending) return;
+    p.Pos.xyz = Turn(p.Pos.xyz, BoxMove.x, BoxMove.y) + float3(BoxMove.z, 0, BoxMove.w);
+    TurnFlow(p, BoxMove.x, BoxMove.y);
+}
+
+#if defined(AROUND) || defined(K_CARRY) || defined(K_CARRYPATCH)
+// D26: a new box takes over the water of the one before it (a hold that was blown open, and its ship goes under): K_FILL with AROUND fills
+// only the sea where that box was not, K_CARRY brings its water, with WHITE its drops, foam and bubbles, K_CARRYPATCH its heights.
+// For these kernels RoomLow says how the old box lies in this one, x' = scale R x + t in cells: (cos, sin) of R about y, t (x, z); RoomHigh: its columns along x
+// and z, the scale, t (y).
+float3 Carried(float3 x) { return RoomHigh.z * Turn(x, RoomLow.x, RoomLow.y) + float3(RoomLow.z, RoomHigh.w, RoomLow.w); }
+float3 CarriedFrom(float3 x) { return Turn((x - float3(RoomLow.z, RoomHigh.w, RoomLow.w)) / RoomHigh.z, RoomLow.x, -RoomLow.y); }
+bool WasCovered(float3 old) { return all(old.xz >= 0) && all(old.xz < RoomHigh.xy) && old.y >= 0; }
+#endif
 
 #ifndef HULL_FIELD
 float SdBox(float3 p, float3 h)
@@ -1132,7 +1146,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (i >= NumParticles) return;
     int bottom = (int)round(max(BandY, 0)), layer = N.x * N.z;
     int total = min(layer * ((int)round(RestY) - bottom) * 8, NumParticles);
+#if !defined(AROUND)
     if (i < 8) Counter[i] = i == 0 ? total : 0;
+#endif
     Particle p = (Particle)0;
     if (i < total)
     {
@@ -1142,7 +1158,45 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         p.Pos.xyz = c + 0.5 * float3(sub & 1, (sub >> 1) & 1, sub >> 2) + 0.5 * float3(Rand(seed), Rand(seed + 1), Rand(seed + 2));
         p.Pos.w = NumPrims > 0 && HullSdf(p.Pos.xyz * Dx) < 0.1 * Dx ? 0 : 1;
     }
+#if defined(AROUND)
+    // Into empty buffers, one after the other: K_CARRY goes on behind them
+    if (p.Pos.w == 0 || WasCovered(CarriedFrom(p.Pos.xyz))) return;
+    InterlockedAdd(Counter[0], 1, i);
+    if (i >= NumParticles) return;
+#endif
     Particles[i] = Pack(p);
+}
+#endif
+
+#if defined(K_CARRY) && !defined(WHITE)
+StructuredBuffer<PStore> Old : register(t0);
+RWStructuredBuffer<PStore> Particles : register(u0);
+RWStructuredBuffer<int> Counter : register(u1);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    uint slots, stride;
+    Old.GetDimensions(slots, stride);
+    if (id.x >= slots) return;
+    Particle p = Unpack(Old[id.x]);
+    if (p.Pos.w == 0) return;
+    float3 at = Carried(p.Pos.xyz);
+    TurnFlow(p, RoomLow.x, RoomLow.y);
+    // Each stands for the water of its box's cells: into larger ones go fewer of them, into smaller ones more, spread out
+    float scale = RoomHigh.z, share = scale * scale * scale;
+    int n = min((int)floor(share + Rand(id.x * 5u + 1u)), 8);
+    for (int k = 0; k < n; k++)
+    {
+        uint seed = (id.x * 8u + k) * 3u + 77u;
+        p.Pos.xyz = at + (n > 1 ? 0.5 * scale * (float3(Rand(seed), Rand(seed + 1), Rand(seed + 2)) - 0.5) : 0);
+        float3 x = p.Pos.xyz;
+        if (any(x < 0) || any(x >= (float3)N) || x.y < BandY || HullSdf(x * Dx) < 0) continue;
+        int slot;
+        InterlockedAdd(Counter[0], 1, slot);
+        if (slot >= NumParticles) return;
+        Particles[slot] = Pack(p);
+    }
 }
 #endif
 
@@ -1388,6 +1442,26 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define KIND_FOAM 1
 #define KIND_BUBBLE 2
 struct Diffuse { float4 PosLife; float4 VelKind; };
+
+#if defined(K_CARRY) && defined(WHITE)
+StructuredBuffer<Diffuse> Old : register(t0);
+StructuredBuffer<uint> OldCounter : register(t1);
+RWStructuredBuffer<Diffuse> Parts : register(u0);
+RWStructuredBuffer<uint> WCounter : register(u1);
+
+[numthreads(GROUP, 1, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= NumDiffuse) return;
+    if (id.x == 0) WCounter[0] = OldCounter[0];     // the ring goes on where it was
+    Diffuse d = Old[id.x];
+    if (d.PosLife.w <= 0) return;
+    d.PosLife.xyz = Carried(d.PosLife.xyz);
+    d.VelKind.xyz = Turn(d.VelKind.xyz, RoomLow.x, RoomLow.y);
+    if (any(d.PosLife.xyz < 0) || any(d.PosLife.xyz >= (float3)N)) return;
+    Parts[id.x] = d;
+}
+#endif
 
 // The water fraction outside the box: the calm sea behind an open side (water under the calm level), air above the
 // top; a closed wall or the hull: -1 (callers take the centre's value instead).
@@ -1666,7 +1740,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         }
     }
 #ifdef HULL_FIELD
-    [branch] if (RoomPlane.z > 0 && ni.w > 0)
+    // (Also in the box that took the water over from such a room's, for as long as that would have run on: BurstTime.Wreck)
+    float shoots = RoomPlane.z > 0 ? 1 : RoomPlane.z < -1.5 ? saturate((6.5 - RoomPlane.y) / 2.5) : 0;
+    [branch] if (shoots > 0 && ni.w > 0)
     {
         // Water that shoots in through a torn plate is white from the start, in patches as above
         uint patch = (uint)(c.x / 2) * 73856093u ^ (uint)(c.z / 2) * 19349663u ^ (uint)(Frame / 8) * 83492791u;
@@ -1681,6 +1757,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             float atSea = SeaTorn * smoothstep(0.2, 1.0, length(vi.xz)) * (0.1 + 2.4 * torn * torn);
             if (atSea > collar) { collar = atSea; short_ = 0.4; }       // soon in the room, or it would wander off over the still sea
         }
+        collar *= shoots;
     }
     [branch] if (RoomPlane.z < 0 && c.y < RestY + 3)
     {
@@ -1696,7 +1773,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             [unroll] for (int h = 1; h <= 6; h++) over = max(over, HullSdf(pm - float3(0, 1.5 * h, 0)) < 0 ? 1 - (1.5 * h - 1.5) / BoilDepth : 0);
             float boil = Rand((uint)(c.x / 3) * 73856093u ^ (uint)(c.z / 3) * 19349663u ^ (uint)(Frame / 20) * 83492791u);
             boil = BoilTorn * over * (0.05 + 2.6 * boil * boil * boil);
-            collar = falls * max(wash, boil);
+            collar = max(shoots > 0 ? collar : 0, falls * max(wash, boil));
         }
         else if (falls > 0 && away < 1.5 * Dx)
             collar = AirTorn * falls;       // bubbles that stream off her
@@ -1815,6 +1892,21 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if (any((int2)id.xy >= N.xz * 2)) return;
     Out[id.xy] = lerp(Before[id.xy], Now[id.xy], PatchParams.x) * PatchParams.y;
+}
+#endif
+
+#if defined(K_CARRYPATCH)
+Texture2D<float4> Old : register(t0);
+RWTexture2D<float4> Out : register(u0);
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int2)id.xy >= N.xz * 2)) return;
+    float3 old = CarriedFrom(float3(id.x + 0.5, 0, id.y + 0.5) * 0.5);
+    old.y = 0;
+    float4 h = WasCovered(old) ? Old.SampleLevel(HULL_SAMPLER, old.xz / RoomHigh.xy, 0) : 0;
+    float3 slope = Turn(float3(h.y, 0, h.z), RoomLow.x, RoomLow.y);
+    Out[id.xy] = float4(h.x, slope.x, slope.z, h.w);
 }
 #endif
 

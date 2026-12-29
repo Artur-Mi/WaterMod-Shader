@@ -75,12 +75,11 @@ public static class HullShape
         plunge = default;
     }
 
-    /// <summary>The sea closes over this ship now, and the water around all of it is simulated.</summary>
-    public static bool Sinks(MyCubeGrid g)
-    {
-        var its = current;
-        return its != null && its.Sinks > 0 && its.GridId == g.EntityId;
-    }
+    /// <summary>The sea closes over a ship there now, and the water around all of it is simulated (<see cref="HullState.SinksBy"/>).</summary>
+    public static bool SinksBy(Vector3D place, double reach) => current?.SinksBy(place, reach) ?? false;
+
+    /// <summary>It closes over some ship now.</summary>
+    public static bool AnySinks => (current?.Sinks ?? 0) > 0;
 
     /// <summary>Every tick, after the bridge.</summary>
     public static void Update(bool wanted)

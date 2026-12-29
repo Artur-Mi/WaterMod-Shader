@@ -1169,6 +1169,7 @@ def _hole(mcp, blast, hold):
     return mcp.run(HOLE, timeout=30, at=(x, y, 0))
 
 
+UNDER_AFTER = 2           # s: a room's burst that still runs calms down first (1.3 s)
 WATCHED = False        # run.py --watch: the films' camera, but no film
 
 
@@ -1196,6 +1197,25 @@ def _film(mcp, scene, folder):
     seconds = 0 if WATCHED else _video(frames, folder / f"{scene.name}.mp4")
     now = {"pictures": taken, "seconds": seconds, "sank": at["height"]}
     return ([] if float(at["height"]) < -20 else [f"she did not go under ({at['height']} m)"]), now
+
+
+def _under_in_time(text):
+    """(faults, seconds): from the log, how long after the sea began to close over a ship the water around all of it was simulated. Once per ship."""
+    at = lambda line: sum(float(x) * s for x, s in zip(re.search(r" (\d+):(\d+):([\d.]+) - ", line).groups(), (3600, 60, 1)))
+    began, waits, faults = None, [], []
+    for line in text.splitlines():
+        if "] Hull water: the sea closes over '" in line:
+            if began is not None: waits.append(None)
+            began = at(line)
+        elif "] Hull water: a ship goes under; box" in line:
+            if began is None: faults.append("the water around a sinking ship began anew half way")
+            else: waits.append(round(at(line) - began, 1))
+            began = None
+    if began is not None: waits.append(None)
+    late = [x for x in waits if x is None or x > UNDER_AFTER]
+    if late: faults.append(f"the water around a sinking ship came late or not at all (after {', '.join('never' if x is None else f'{x} s' for x in late)}; {UNDER_AFTER} s are allowed)")
+    if not waits: faults.append("the sea closed over no ship")
+    return faults, waits
 
 
 def _video(frames, out):
@@ -1395,6 +1415,9 @@ def run(mcp, scene, log):
             now.update(numbers)
         text = log.read_bytes()[size:].decode("utf-8", "replace")
         if scene.blast: now["parts with rooms"] = text.count("broke off '")
+        if scene.sinking and (scene.blast or scene.film):        # the other one looks into the holds: the simulation is there then
+            wrong, now["boxes under her"] = _under_in_time(text)
+            faults += wrong
         if scene.parity:
             errors = [float(x) for x in re.findall(r"(?:near|wide|\+1e6|live API) max ([0-9.]+) mm", text)]
             now["parity_mm"] = max(errors, default=None)

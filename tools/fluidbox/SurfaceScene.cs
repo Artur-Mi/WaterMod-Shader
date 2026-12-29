@@ -409,6 +409,14 @@ namespace FluidBox
                 views = Enumerable.Range(0, (int)s[2]).Select(i => (At: s[0] + (s[1] - s[0]) * i / Math.Max(s[2] - 1, 1), Place: i % 3)).Select(v => v.Place == 0 ? Wreck(v.At)
                     : v.Place == 1 ? Burst(v.At, "near", new Vector3(26, 7.6f, 24), new Vector3(20, 4.6f, 12)) : Burst(v.At, "the other side", new Vector3(8, 13, -24), new Vector3(18, 4, 6))).ToArray();
             }
+            // --wreck S --handover S: around the moment the box of the sinking ship takes the water over
+            if (bursting && opt.ContainsKey("handover"))
+            {
+                float at = Program.F(opt, "handover", 0);
+                if (at > 60) at = Program.F(opt, "wreck", 0) + 0.1f;        // never: to compare
+                View Side(float t) => Burst(t, "the other side", new Vector3(8, 13, -24), new Vector3(18, 4, 6));
+                views = new[] { Wreck(at - 1 / 30f), Wreck(at), Wreck(at + 1 / 30f), Side(at - 1 / 30f), Side(at), Side(at + 1 / 30f), Wreck(at + 0.4f), Wreck(at + 1), Wreck(at + 2), Side(at + 1), Wreck(at + 4), Wreck(at + 8) };
+            }
             bool plunge = bursting && opt.ContainsKey("plunge");
             if (plunge) views = Going(Program.F(opt, "plunge", 1) > 1);
             var times_ = views.Where((v, i) => only < 0 || i >= only && i <= upTo).Select(v => v.At).Distinct().ToArray();

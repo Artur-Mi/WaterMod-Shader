@@ -249,11 +249,12 @@ public struct BurstTime
     public void Start() => this = new BurstTime { Running = true };
 
     /// <param name="on">its walls are still those the simulation knows</param>
-    public void Next(FloodRoom room, float sea, float speed, float distance, float seconds, bool on = true)
+    /// <param name="hurry">the simulation is wanted elsewhere: it calms down twice as fast</param>
+    public void Next(FloodRoom room, float sea, float speed, float distance, float seconds, bool on = true, bool hurry = false)
     {
         time += seconds;
-        bool full = room.Water > 0.97f * room.Total, over = !on || room.Shut || full || sea - room.Level < CalmHead || time > Longest || speed > 1.5f * MostSpeed || distance > FarAway;
-        Fade(over, seconds);
+        bool full = room.Water > 0.97f * room.Total, over = !on || hurry || room.Shut || full || sea - room.Level < CalmHead || time > Longest || speed > 1.5f * MostSpeed || distance > FarAway;
+        Fade(over, hurry ? 2 * seconds : seconds);
     }
 
     /// <summary>Instead of <see cref="Next"/>, once the room is gone.</summary>

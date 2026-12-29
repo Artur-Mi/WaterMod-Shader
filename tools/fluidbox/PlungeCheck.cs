@@ -12,11 +12,12 @@ namespace FluidBox
     {
         const float Tick = 1 / 60f;
 
-        /// <summary>way: s to the middle's height (m), the bow up (rad) and the speed along the sea (m/s). Returns when it starts and ends (s, -1: never) and the largest step of what shows.</summary>
-        public static (double from, double to, double jump) Follow(HullField field, Func<double, (double height, double pitch, double speed)> way, double seconds, Action<double, Plunge> see = null)
+        /// <summary>way: s to the middle's height (m), the bow up (rad) and the speed along the sea (m/s). Returns when it starts and ends (s, -1: never), the largest step of what shows and how many times it started.</summary>
+        public static (double from, double to, double jump, int starts) Follow(HullField field, Func<double, (double height, double pitch, double speed)> way, double seconds, Action<double, Plunge> see = null)
         {
             var plunge = new Plunge();
             double from = -1, to = -1, jump = 0, before = 0;
+            int starts = 0;
             for (double t = Tick; t < seconds; t += Tick)
             {
                 var now = way(t); var last = way(t - Tick);
@@ -27,14 +28,17 @@ namespace FluidBox
                 float height = (float)now.height - Vector3.Dot(up, middle), spin = (float)((now.pitch - last.pitch) / Tick);
                 Vector3 turn = Plunge.Turning(new Vector3(0, 0, spin), up);
                 float rise = (float)((now.height - last.height) / Tick) - Vector3.Dot(turn, middle);
+                bool ran = plunge.Running;
                 plunge.Next(field.Upper, up, height, rise, turn, (float)now.speed, Tick);
+                if (plunge.Running && !ran) starts++;
+                if (plunge.Running) to = -1;
                 if (plunge.Running && from < 0) from = t;
                 if (!plunge.Running && from >= 0 && to < 0) to = t;
                 jump = Math.Max(jump, Math.Abs(plunge.Strength - before));
                 before = plunge.Strength;
                 see?.Invoke(t, plunge);
             }
-            return (from, to, jump);
+            return (from, to, jump, starts);
         }
 
         public static void Run(Action<string, double, double, string> say)
@@ -59,6 +63,15 @@ namespace FluidBox
                 });
                 say($"sinks: {(level ? "level" : "by the bow")}, simulated from {r.from:0.0} s to {r.to:0.0} s, all of it under after {closed:0.0} s", r.from > 0 && r.from < 2.5 && r.to > closed + 5 && r.to < closed + 11 ? 0 : 1, 0, "wrong");
                 say("sinks: the water comes and goes softly", r.jump, 0.06, "");
+            }
+            // As in the game on 2026-12-29: while her second hold fills she nearly stops, and then sinks on
+            foreach (double rests in new[] { 3, 5, 6 })
+            {
+                double[,] path = { { 0, -2.7, -14 }, { 3, -3.5, -19 }, { 6, -4.5, -24 }, { 6.5, -4.55, -24.2 }, { 6 + rests, -4.7, -24.6 }, { 8.5 + rests, -6.5, -34 }, { 12 + rests, -12, -47 }, { 16 + rests, -19, -50 }, { 34 + rests, -53, -50 } };
+                double least = 1;
+                var halts = Follow(field, SinkScene.Way(field, path), 40, (t, plunge) => { if (t > 6 && t < 12 + rests) least = Math.Min(least, plunge.Strength); });
+                say($"sinks: one that rests for {rests} s and then sinks on, {halts.starts} time, {100 * least:0} % of it shown at the least, over after {halts.to:0.0} s", halts.starts == 1 && halts.to > 0 ? 0 : 1, 0, "wrong");
+                say("sinks: that comes back softly", halts.jump, 0.06, "");
             }
             // Its deck 0.6 m over the sea, and every 5 s a wave that it does not follow at all; at anchor, sailing under, and far below
             double Deck(double h) => h - half;
@@ -97,6 +110,58 @@ namespace FluidBox
                 box.PlaceFoam(1 / 30f);
                 Vector2 moved = new Vector2(box.H.FoamBoxU.W, box.H.FoamBoxV.W);
                 say($"sinks: foam from before lies on where it was (the map moves by {moved.X:0}, {moved.Y:0} texels)", Math.Max(Math.Abs(moved.X), Math.Abs(moved.Y)) < HullBox.FoamN / 2 ? (Texel() + moved - was).Length() * HullBox.FoamTexel : 9, 0.02, "m");
+            }
+            // The box around a hold that was blown open lies turned against the one that takes its water over, and has gone down with the ship
+            {
+                const double radius = 60000;
+                var water = SinkScene.Calm(radius);
+                var turned = MatrixD.CreateRotationZ(-0.2) * MatrixD.CreateRotationY(0.9);
+                turned.Translation = new Vector3D(0, radius - 4, 0);
+                var ship = new HullState(1, 1, field, 0, turned, new Vector3(0, -1, 0), Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                var box = new HullBox();
+                box.LayOut(ship, water, turned, false, out _, out _, out _);
+                box.Place(ship, water, turned);
+                box.Step(ship, water, turned, 0);
+                var was = box.Last;
+                was.Corner -= Vector3D.Up * 1.5;
+                was.X = Vector3D.TransformNormal(was.X, MatrixD.CreateRotationY(0.4)); was.Z = Vector3D.TransformNormal(was.Z, MatrixD.CreateRotationY(0.4));
+                bool fits = box.LayOutSinking(ship, water, turned, false, was);
+                box.PlaceSinking(ship, water, turned, 0);
+                box.Step(ship, water, turned, 0);
+                box.TakeOver(was);
+                double off_ = 0; bool all = true;
+                foreach (var c in new[] { new Vector3(0, 0, 0), new Vector3(was.Nx, 0, 0), new Vector3(0, 0, was.Nz), new Vector3(was.Nx, was.Rest / was.Dx, was.Nz) })
+                {
+                    // As HullFluidCS.hlsl, Carried; along the sea it is the same place in the world, and sea level is sea level
+                    var a = box.H.RoomLow; var b = box.H.RoomHigh;
+                    var x = b.Z * new Vector3(a.X * c.X - a.Y * c.Z, c.Y, a.Y * c.X + a.X * c.Z) + new Vector3(a.Z, b.W, a.W);
+                    var here = box.Corner + (box.X * x.X + box.Z * x.Z) * box.Dx; var there = was.Corner + (was.X * c.X + was.Z * c.Z) * was.Dx;
+                    var d = here - there; d -= box.Y * Vector3D.Dot(d, box.Y);
+                    off_ = Math.Max(off_, Math.Max(d.Length(), Math.Abs((x.Y * box.Dx - box.Rest) - (c.Y * was.Dx - was.Rest))));
+                    all &= x.X > -0.01f && x.Z > -0.01f && x.X < box.Nx + 0.01f && x.Z < box.Nz + 0.01f;
+                }
+                say($"sinks: a box that takes over the water of {was.Nx} x {was.Nz} columns of {was.Dx} m has {box.Nx} x {box.Nz} of {box.Dx} m and covers it", fits && all ? off_ : 9, 0.02, "m");
+                box.TakenOver();
+                // A ship that broke in two: the hold was in one half, the sea closes over the other
+                var steel = new List<HullField.Block>();
+                for (int i = 0; i < 125; i++)
+                    steel.Add(new HullField.Block { Min = new Vector3I(i % 5, i / 5 % 5, i / 25), Max = new Vector3I(i % 5, i / 5 % 5, i / 25), Coverage = Enumerable.Repeat((byte)16, 64).ToArray() });
+                var piece = new HullField(steel, 2.5f, 4, 1);
+                HullState Half(double along) => new HullState(2, 1, piece, 0, MatrixD.CreateRotationZ(0.5) * MatrixD.CreateTranslation(was.Middle + was.X * along - Vector3D.Up * 5), Vector3.Zero, Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0), 0.1f, 1);
+                var other = Half(18);
+                var second = new HullBox();
+                bool both = second.LayOutSinking(other, water, other.World, true, was);
+                second.PlaceSinking(other, water, other.World, 0);
+                second.Step(other, water, other.World, 0);
+                for (int i = 0; i < 4; i++)
+                {
+                    var d = was.Corner + was.X * ((i & 1) * was.Nx * was.Dx) + was.Z * ((i >> 1) * was.Nz * was.Dx) - second.Corner;
+                    double x = Vector3D.Dot(d, second.X) / second.Dx, z = Vector3D.Dot(d, second.Z) / second.Dx;
+                    both &= x > -0.01 && z > -0.01 && x < second.Nx + 0.01 && z < second.Nz + 0.01;
+                }
+                say($"sinks: the other half of a ship that broke takes the water over, too, in {second.Nx} x {second.Nz} of {second.Dx} m", both && other.SinksBy(was.Middle, was.Reach) ? 0 : 1, 0, "wrong");
+                say("sinks: but no ship far from it", Half(80).SinksBy(was.Middle, was.Reach) ? 1 : 0, 0, "wrong");
+                say("sinks: and keeps nothing of how that one lay", box.H.RoomLow == Vector4.Zero && box.H.RoomHigh == Vector4.Zero && box.H.RoomPlane.Z < 0 ? 0 : 1, 0, "wrong");
             }
             say("sinks: hulls of 6, 27 and 130 m fit, one of 400 m does not",
                 HullBox.MaySink(new Vector3(6, 2.5f, 3)) && HullBox.MaySink(field.Max - field.Min) && HullBox.MaySink(new Vector3(30, 25, 130)) && !HullBox.MaySink(new Vector3(400, 60, 80)) ? 0 : 1, 0, "wrong");

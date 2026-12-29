@@ -235,7 +235,7 @@ namespace FluidBox
 
         public static WaterSnapshot Calm(double radius) => new WaterSnapshot(1, Vector3D.Zero, radius, 0, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
 
-        static float[] Heights(Gpu gpu, Texture2D patch)
+        internal static float[] Heights(Gpu gpu, Texture2D patch)
         {
             var d = patch.Description; d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read;
             using (var read = new Texture2D(gpu.Device, d))

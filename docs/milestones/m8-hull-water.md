@@ -231,8 +231,9 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   - *What is drawn* is step 5's height patch. Three rules are other than around a ship that sails: the top of the water is looked for from above; a deck that is under the sea and still dry is a pit, 3.5 m deep at most; and the
     simulated sea stays under 0.8 m of height (the user: "the sea is going too much up… only spray goes up, and foam too").
   - *Foam* comes where the sea washes along steel that sinks away under it, and in torn patches as long as her air boils up from less than 9 m below. It opens and fades like that over a wreck.
-  - *One simulation*: a burst in one of her rooms gives way within 2.5 s and no new one starts, unless the eye is in a room of hers. A hold that is gone all at once runs out first. The foam map outlives the box now, so what a burst has
-    left goes on.
+  - *One simulation*: a burst in one of her rooms gives way within 1.3 s and no new one starts, in no other ship either, unless the eye is in a room there. A hold that is gone all at once, of this ship or of the other half of one that broke, hands its water over: the box around her covers that one too
+    and starts with its particles, drops and foam and with its heights, so nothing starts from a flat sea (`HullBox.TakeOver`, the kernels `K_CARRY`, `K_CARRYPATCH` and `K_FILL` with `AROUND`). The foam map outlives the box.
+  - *She nearly stops*, while another hold fills, and sinks on: the water that was fading comes back (`Plunge`).
 - **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
   works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
   6; cells closed off from the sides count as solid, layer by layer, so an open boat stays dry. The GPU looks it up in
@@ -942,7 +943,16 @@ from inside and through the window from outside; two rooms with a door between; 
 - 2026-12-29, **the closing sea in the game** (`filmsinking filmblast --watch`, in the user's view, no pictures; High, 1440x900). Both scenes pass, no error in the log. The look is the user's call, not given yet.
   - `filmsinking` (flooded, by the bow): the sea around all of her was simulated from 2.5 s after her deck began to go under (the room's burst calms first) until she was down.
   - fps: 58.9 to 60.1 while she floods and sinks (the game's own limit is 60), 55.8 in the 5 s of the explosion. The sinking box costs 1.7 to 1.9 ms a frame, about 6 fps of 60 where the graphics card is the limit; offline said 5.
-  - *Fault 1, by the log, not fixed:* it stopped half way and began again 0.3 s later in a new box. While the second hold filled she sank slower than 0.3 m/s for 4 s: `Plunge` counts that as calm, and once it fades it cannot come back even
+  - *Fault 1, by the log, fixed below:* it stopped half way and began again 0.3 s later in a new box. While the second hold filled she sank slower than 0.3 m/s for 4 s: `Plunge` counts that as calm, and once it fades it cannot come back even
     if she falls again: the water starts anew from a flat sea.
-  - *Fault 2, by the log, not fixed:* in `filmblast` it came too late to see. The wreck's run-out (`FollowWreck`, 4 s and 2.5 s of fading) goes first and does not ask `GivesWay`: the deck began to go under at 16:43:13.9, the box around
+  - *Fault 2, by the log, fixed below:* in `filmblast` it came too late to see. The wreck's run-out (`FollowWreck`, 4 s and 2.5 s of fading) goes first and does not ask `GivesWay`: the deck began to go under at 16:43:13.9, the box around
     her came at 16:43:20.8, about 2 s after all of her was 2.5 m down. What showed until then is the run-out's box, 36 x 18 x 22 m around the hold.
+- 2026-12-29, **both faults of the closing sea** (the user: "Fix both"). Played twice in the game behind the other windows, filmed; the look is the user's call, not given yet.
+  - *She nearly stops and sinks on:* `Plunge` counts her sinking while it runs, too, and takes back what had begun to fade. In `filmsinking` one box from start to end.
+  - *After an explosion:* the box around her takes over the water of the burst (D26). Offline (`--blast 3.7 --wreck 2.5 --handover 2.6`) the pictures right before and after match, foam included; from a calm sea instead, the water jumps 2.5 m in one step.
+    Particles go 4 m deep in a box that takes over: as good as all the way down, for 1.8 ms a step instead of 2.7.
+  - *The first game run still had fault 2* (6.9 s in `blast`, 6.2 s in `filmblast`): the explosion breaks her in two, the hold was in one half and the sea closes over the other, and only the same grid's box took over. Now any ship that sinks right there does
+    (`HullState.SinksBy`): 0.3 s and 0.1 s in the second run. `blast` and both films fail now when it takes longer than 2 s, when it never comes, or when it begins anew half way.
+  - Cost of the box that took over: 0.9 ms a frame with cells of 0.75 m (`filmblast`), 3 ms with 0.5 m (`blast`), so 3 to 9 fps of 60, for some 8 s; the burst before it costs 3 ms. No fps without the film's recording were taken this time.
+  - *Seen in the films, not fixed:* around a room that floods the foam ends in a straight line at the box's edge (`filmsinking`, as the bow goes under; `ToSides` is 1 there). A deep hole in the sea has an edge like teeth where the sea's triangles are too coarse for
+    it (`filmblast` of the first run); the second run did not show it.

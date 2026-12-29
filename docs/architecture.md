@@ -246,7 +246,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t14 (pixel stage) | the noise of the light on the seabed, 128³ (R16_SNORM), repeating; with `Caustics` | `BindLighting`, `UnbindCommon` | surface, volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
-| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
+| b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers; for one frame also those of the box before, when a sinking ship's box takes its water over | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
 | b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones, and the room whose light is measured (496 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
 | b11, t7, and with a flooded room and shadows b0, b4, t16, s15 (vertex stage) | M8, D24: the dry-room constants and cells, the frame's constants and the sun's shadow maps, for `RoomLightVS` | `DryWater.SetTriangle`, `Unbind` | the sea's second step, volume, the water before glass |
 | b11 (vertex stage), b13 (pixel stage) | M8 step 7b: up to 16 rooms with water of their own and the 32 holes in which it meets other water (2560 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |

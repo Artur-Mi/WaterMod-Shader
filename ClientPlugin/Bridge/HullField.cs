@@ -379,4 +379,9 @@ public sealed class HullState
         GridId = gridId; PlanetId = planetId; Field = field; RenderId = renderId; World = world;
         Velocity = velocity; Spin = spin; Ahead = ahead; Up = up;
     }
+
+    /// <summary>It goes under where that is, or right beside it: the ship itself, or the other half of one that broke.</summary>
+    /// <param name="reach">m around the place</param>
+    public bool SinksBy(Vector3D place, double reach) => Sinks > 0 &&
+        Vector3D.Distance(Vector3D.Transform((Field.Min + Field.Max) / 2, World), place) < (Field.Max - Field.Min).Length() / 2 + reach;
 }

@@ -40,12 +40,14 @@ public struct Plunge
             falls = Math.Max(falls, -v);
             if (v < -Falls && h + Soon * v < -Under) goes++;
         }
+        sure = goes > 0 && goes >= Share * deck.Length && highest > -Awash && sideways < MostSpeed ? sure + seconds : 0;
         if (!Running)
         {
-            sure = goes > 0 && goes >= Share * deck.Length && highest > -Awash && sideways < MostSpeed ? sure + seconds : 0;
             if (sure < Sure) return;
             this = new Plunge { Running = true };
         }
+        // She had nearly stopped, while a second hold filled, and sinks on: the same water comes back, not another one from a flat sea
+        else if (sure >= Sure) calm = 0;
         calm = sideways > SailsOff ? Math.Max(calm, Settles) + seconds : highest < -Below || falls < Slowest ? calm + seconds : calm < Settles ? 0 : calm;
         strength = MathHelper.Clamp(strength + (calm < Settles ? seconds / Comes : -seconds / Goes), 0, 1);
         if (strength <= 0) this = default;

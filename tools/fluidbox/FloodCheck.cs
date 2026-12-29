@@ -214,6 +214,11 @@ namespace FluidBox
                 double took = 0;
                 for (; took < 9 && fade.Running; took += Tick) fade.Next(twice.Flood.Rooms[0], sea, 0, 10, Tick, goes);
                 say($"blast: a second hit from another side, the simulation calms in {took:0.0} s", twice.Flood?.Burst != null && !goes && took > 2 && took < 3 ? 0 : 1, 0, "wrong");
+                fade = new BurstTime();
+                fade.Start();
+                double hurried = 0;
+                for (; hurried < 9 && fade.Running; hurried += Tick) fade.Next(leaking.Flood.Rooms[0], sea, 0, 10, Tick, true, true);
+                say($"blast: the ship goes under, the simulation calms in {hurried:0.0} s", hurried > 1 && hurried < 1.5 ? 0 : 1, 0, "wrong");
                 // All of one end is gone, and the deck: no room any more. The same box runs out with the walls that are left
                 {
                     bool Steel(Vector3I p) => p.X >= -1 && p.X <= 3 && p.Y >= -1 && p.Y < m.Y && p.Z >= -1 && p.Z <= m.Z && (p.X == -1 || p.Y == -1 || p.Z == -1 || p.Z == m.Z);
