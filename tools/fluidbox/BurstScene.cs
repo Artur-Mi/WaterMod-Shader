@@ -45,9 +45,26 @@ namespace FluidBox
         /// <summary>Its lower row of blocks is there: a sill 2 m under the sea.</summary>
         readonly bool sill;
 
+        /// <summary>--sink 1: instead the floating ship of the game's scene "sinking", 11 x 5 x 5 blocks with two holds, holed ahead. It goes down as it did there</summary>
+        readonly bool sink;
+        // By how full its fore hold is: its middle over the sea (m), the bow up (degrees)
+        static readonly float[,] Sinks = { { 0, 0, 0 }, { 0.08f, -0.9f, -4 }, { 0.18f, -1.2f, -6 }, { 0.38f, -1.4f, -9 }, { 0.49f, -1.7f, -10 }, { 0.59f, -2.1f, -11 }, { 0.71f, -2.7f, -14 }, { 0.84f, -3.5f, -19 }, { 0.97f, -4.5f, -26 }, { 1, -5.6f, -35 } };
+        /// <summary>--heave 0, --pitch 0: without that part of it; --lower M: from the start so much lower (m)</summary>
+        static readonly float[] still = { 0, 1, 1 }, lower = { 0, 0, 0 };
+        static MatrixD Sunk(double full, in MatrixD world)
+        {
+            int i = 1;
+            while (i < Sinks.GetLength(0) - 1 && full > Sinks[i, 0]) i++;
+            double u = MathHelper.Clamp((full - Sinks[i - 1, 0]) / (Sinks[i, 0] - Sinks[i - 1, 0]), 0, 1);
+            double Between(int k) => still[k] * (Sinks[i - 1, k] + u * (Sinks[i, k] - Sinks[i - 1, k])) + lower[k];
+            var middle = new Vector3D(12.5, 5, 5);
+            return MatrixD.CreateTranslation(-middle) * MatrixD.CreateRotationZ(Between(2) * Math.PI / 180) * MatrixD.CreateTranslation(middle + new Vector3D(0, Between(1), 0)) * world;
+        }
+
         /// <summary>17 x 4 x 7 blocks, open above, a bulkhead with a doorway, crates; two blocks of the starboard side are gone.</summary>
         bool Steel(Vector3I p, bool holed)
         {
+            if (sink) return !(holed && p == new Vector3I(8, 2, 0)) && p.X >= 0 && p.X <= 10 && p.Y >= 0 && p.Y <= 4 && p.Z >= 0 && p.Z <= 4 && (p.X == 0 || p.X == 6 || p.X == 10 || p.Y % 4 == 0 || p.Z % 4 == 0);
             if (roof && p.Y == 4 && p.X >= 0 && p.X <= 9 && p.Z >= 0 && p.Z <= 6) return true;
             if (p.X < 0 || p.X > 16 || p.Y < 0 || p.Y > 3 || p.Z < 0 || p.Z > 6) return false;
             if (holed && (p.Y == 1 && !sill || high && p.Y == 2) && p.Z == 6 && (p.X == 3 || p.X == 4)) return false;
@@ -66,6 +83,8 @@ namespace FluidBox
         {
             high = levels != null || Program.F(o, "high", 0) > 0;
             sill = Program.F(o, "high", 0) > 1;
+            sink = Program.F(o, "sink", 0) > 0;
+            still[1] = Program.F(o, "heave", 1); still[2] = Program.F(o, "pitch", 1); lower[1] = -Program.F(o, "lower", 0);
             Fine = Program.F(o, "fine", 0) > 0;
             roof = Program.F(o, "roof", 0) > 0;
             Solid(0, 16, 0, 0, 0, 6);
@@ -79,7 +98,7 @@ namespace FluidBox
             foreach (var c in Crates) Solid(c.X, c.X, c.Y, c.Y, c.Z, c.Z);
 
             Vector3 up = Vector3.Up;
-            DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, new Vector3I(16, roof ? 4 : 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
+            DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, sink ? new Vector3I(10, 4, 4) : new Vector3I(16, roof ? 4 : 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
             var dry = DryVolume.Build(Read(false), up, Sea);
             Volume = DryVolume.Build(Read(true), up, Sea, true, dry);
             var flood = Volume.Flood;
@@ -102,7 +121,7 @@ namespace FluidBox
             var water = new WaterSnapshot(1, Vector3D.Zero, radius, 0, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
             var ship = Ship(room.Open, world);
             var box = new HullBox();
-            if (!box.LayOut(ship, room, water, world, Fine)) throw new Exception("too large a room");
+            if (!box.LayOut(ship, room, water, world, Fine, sink)) throw new Exception("too large a room");
             var s = new FluidSettings
             {
                 // HullFluid.Allocate, in a room
@@ -210,8 +229,53 @@ namespace FluidBox
             float until = Program.F(o, "until", 0);
             int steps = (int)Math.Round(Math.Max(times.Max(), until) * 30);
             var last = new Dictionary<string, double>();
+            var from = world;
+            if (sink) { steps = 30 * (int)Program.F(o, "seconds", 40); times = new float[0]; }
             for (int n = 1; n <= steps; n++)
             {
+                if (sink)
+                {
+                    // Where it lies a step later, and how it moves there
+                    var next = Sunk(its.Water / its.Total, from);
+                    var turn = MatrixD.Transpose(world.GetOrientation()) * next.GetOrientation();
+                    ship = new HullState(1, 1, room.Open, 0, next, (Vector3)((next.Translation - world.Translation) * 30), (Vector3)(new Vector3D(0, 0, Math.Atan2(turn.M12, turn.M11)) * 30), new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                    world = next;
+                    box.Place(ship, room, water, world);
+                    box.Step(ship, water, world, 1234.5);
+                    box.SetRoom(State(0), water, world, 1234.5);
+                    if (n % 30 == 1)
+                    {
+                        var back = MatrixD.Transpose(world.GetOrientation());
+                        int within = 0; float lowest = 99, side = 99;
+                        var packed = new Dictionary<int, int>(); double through = 0; int inHole = 0, over = 0;
+                        foreach (var p in fluid.ReadParticles())
+                        {
+                            if (p.PadP <= 0) continue;
+                            var at = (Vector3)Vector3D.TransformNormal(box.Corner + box.X * (p.X * s.Dx) + box.Y * (p.Y * s.Dx) + box.Z * (p.Z * s.Dx) - world.Translation, back);
+                            if (Math.Abs(at.X - 20) < 2.5f && at.Y > 6.7f && at.Y < 8 && at.Z > 1.25f && at.Z < 2.75f) over++;     // against the wall over the hole
+                            if (Vector3.Min(at, room.RoomLow) == room.RoomLow && Vector3.Max(at, room.RoomHigh) == room.RoomHigh)
+                            {
+                                within++;
+                                int c = (int)p.X + s.Nx * ((int)p.Y + s.Ny * (int)p.Z);
+                                packed[c] = packed.TryGetValue(c, out int k) ? k + 1 : 1;
+                            }
+                            // In the hole's middle metre: how fast it goes in, and how tightly it is packed
+                            if (at.X > 18.75f && at.X < 21.25f && at.Y > 3.75f && at.Y < 6.25f && at.Z > -0.5f && at.Z < 0.5f) { inHole++; through += Vector3D.Dot(box.X * p.Vx + box.Y * p.Vy + box.Z * p.Vz, world.Backward); }
+                        }
+                        double loose = packed.Values.Sum(k => Math.Min(k, 8));
+                        Console.WriteLine($"      not packed {loose * s.Dx * s.Dx * s.Dx / 8:0} m3; most in a cell {(packed.Count > 0 ? packed.Values.Max() : 0)}; in the hole {inHole / (6.25 / s.Dx / s.Dx / s.Dx):0.0} to a cell at {through / Math.Max(inHole, 1):0.0} m/s: {through * s.Dx * s.Dx * s.Dx / 8:0} m3/s; against the wall over it {over * s.Dx * s.Dx * s.Dx / 8:0.0} m3 of 9.8");
+                        for (int i = 0; i < 8; i++)
+                        {
+                            var c = Vector3D.Transform(new Vector3D((i & 1) == 0 ? room.RoomLow.X : room.RoomHigh.X, (i & 2) == 0 ? room.RoomLow.Y : room.RoomHigh.Y, (i & 4) == 0 ? room.RoomLow.Z : room.RoomHigh.Z), world) - box.Corner;
+                            float x = (float)Vector3D.Dot(c, box.X), z = (float)Vector3D.Dot(c, box.Z);
+                            lowest = Math.Min(lowest, (float)Vector3D.Dot(c, box.Y));
+                            side = Math.Min(side, Math.Min(Math.Min(x, s.Nx * s.Dx - x), Math.Min(z, s.Nz * s.Dx - z)));
+                        }
+                        float full = s.Dx * s.Dx * s.Dx / 8;
+                        Console.WriteLine($"  {n / 30,3} s: simulated {within * full,4:0} m3, by hand {its.Water,4:0} of {its.Total:0}; the hold's lowest corner {lowest,5:0.0} m over the box's floor, its nearest {side:0.0} m from a side (strip {HullBox.Strip(s.Dx) * s.Dx:0.0})");
+                        if (its.Water > 0.985 * its.Total) break;
+                    }
+                }
                 box.PlaceFoam(s.Dt);
                 fluid.Step(stepping);
                 drawing.Begin();
@@ -250,7 +314,7 @@ namespace FluidBox
                 foamNow = 1 - foamNow;
                 drawing.Mark("foam");
                 drawing.End();
-                flood.Run(s.Dt, Sea);
+                flood.Run(s.Dt, sink ? Vector3.Dot(up, its.Door) - (float)(Vector3D.Transform((Vector3D)its.Door, world).Length() - radius) : Sea);
                 if (until > 0 && n % 120 == 0)
                 {
                     string Since(StageTimer t) => string.Join(", ", t.Order.Select(x => { last.TryGetValue(x, out double was); last[x] = t.TotalMs[x]; return $"{x} {(last[x] - was) / 120:0.00}"; }));
@@ -335,7 +399,7 @@ namespace FluidBox
         {
             var box = new HullBox();
             var ship = Ship(room.Open, world);
-            if (!box.LayOut(ship, room, water, world, Fine) || !box.Place(ship, room, water, world)) throw new Exception("no box");
+            if (!box.LayOut(ship, room, water, world, Fine, sink) || !box.Place(ship, room, water, world)) throw new Exception("no box");
             box.Step(ship, water, world, water.WaveTimer);
             box.PlaceFoam(0);
             box.SetRoom(new BurstState { Ship = ship, Room = room, Number = Volume.Flood.BurstNumber, Level = m.Level, Calm = m.Calm }, water, world, water.WaveTimer);

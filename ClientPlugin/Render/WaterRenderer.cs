@@ -634,6 +634,7 @@ public static class WaterRenderer
         else
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         HullFluid.BindView(rc, volumeCamera);
+        HullFluid.BindBurst(rc);
         SeabedShade.Bind(rc, true);     // where that has the foam map, which this pass does not read
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);

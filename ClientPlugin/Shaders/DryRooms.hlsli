@@ -42,7 +42,20 @@ float3 DryPoint(uint g, float3 p)
 
 uint DryNumber(uint g, int3 c) { return all(c >= 0) && all(c < DrySize[g].xyz) ? DryCell(g, c) >> 4 : 0; }
 
-float RoomLevel(uint g, uint number) { return DryLevel[2 * g + (number - 2) / 4][(number - 2) % 4]; }
+#ifdef WATER_VOLUME
+// The room the simulation floods (D22) with the eye in it: its water stands where the simulation has it and not at the level. All that eye sees up
+// to the water's surface is on its own side of that: 1 under water, -1 over it; 0: another room, or none
+static float BurstSide = 0;
+static uint BurstGrid = 0;
+#endif
+
+float RoomLevel(uint g, uint number)
+{
+#ifdef WATER_VOLUME
+    if (BurstSide != 0 && g == BurstGrid && number == (uint)RoomPlane.y) return BurstSide * 1e6;
+#endif
+    return DryLevel[2 * g + (number - 2) / 4][(number - 2) % 4];
+}
 
 // Two level directions that lie still in grid g, s x t along up: for the slope of a room's water, two numbers in SeaSwell
 void LevelAxes(uint g, float3 up, out float3 s, out float3 t)
@@ -89,6 +102,26 @@ bool RoomAt(float3 p)
 }
 
 #ifdef WATER_VOLUME
+Texture3D<float> BurstField : register(t13);        // BurstPS.hlsl's RoomField, bound while there is such a room
+
+// p: the eye (metres from the camera)
+void FindBurst(float3 p)
+{
+    [branch] if (DryHead.z <= 0 || RoomPlane.z <= 0) return;
+    [loop] for (uint g = 0; g < (uint)DryHead.x; g++)
+        [branch] if (DryNumber(g, (int3)floor(DryPoint(g, p))) == (uint)RoomPlane.y)
+        {
+            float4 q = float4(p, 1);
+            float3 at = float3(dot(BoxAxisX, q), dot(BoxAxisY, q) - RoomLow.w, dot(BoxAxisZ, q));
+            [branch] if (all(at > RoomLow.xyz) && all(at < RoomHigh.xyz))
+            {
+                BurstGrid = g;
+                BurstSide = BurstField.SampleLevel(LinearSampler, at / float3(BoxSize.x * BoxSize.y, RoomPlane.w, BoxSize.z * BoxSize.y), 0) < 0 ? 1 : -1;
+                return;
+            }
+        }
+}
+
 // Of the last DryAlong: where the way is in the water of rooms, from the first of it to the last
 static float2 RoomSpan = float2(1e9, -1e9);
 #endif

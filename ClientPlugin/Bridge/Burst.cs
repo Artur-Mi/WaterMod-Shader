@@ -22,6 +22,8 @@ public sealed class BurstRoom
 
     /// <summary>The room's cells, and what the box has to hold (grid frame, m).</summary>
     public Vector3 RoomLow, RoomHigh, Low, High;
+    /// <summary>One of the eight corners of the room's cells.</summary>
+    public Vector3 Corner(int i) => new Vector3((i & 1) == 0 ? RoomLow.X : RoomHigh.X, (i & 2) == 0 ? RoomLow.Y : RoomHigh.Y, (i & 4) == 0 ? RoomLow.Z : RoomHigh.Z);
     /// <summary>The walls with the room solid, and with it open.</summary>
     public HullField Shut, Open;
     private byte[] solid;
@@ -186,6 +188,8 @@ public sealed class BurstState
     public BurstRoom Room;
     /// <summary>What <see cref="DryVolume.Data"/> has in its cells.</summary>
     public int Number;
+    /// <summary>No station: the water may pull it down.</summary>
+    public bool Floats;
     /// <summary>The level of the same room by <see cref="Flood"/>: its middle there (grid frame, m).</summary>
     public Vector3 Level;
     /// <summary>0: the simulation's water is drawn, 1: that level.</summary>

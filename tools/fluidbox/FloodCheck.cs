@@ -134,6 +134,44 @@ namespace FluidBox
             }
             say($"burst: the calm strip's reach into the room, cells of {string.Join(", ", sizes.OrderBy(x => x))} m", Math.Max(-least, 0), 0.01, "m");
 
+            // A ship that goes down with it: the room stays in its box, whose sea is the real one until the ceiling is under as well; from then on the walls stand still in it
+            {
+                double left = 0, false_ = 0, moves = 0;
+                foreach (var m in new[] { new Vector3I(3), new Vector3I(4, 3, 3), new Vector3I(8, 3, 6) })
+                {
+                    var large = Again(Box(m, null, hole), up, sea, DryVolume.Build(Box(m, null), up, sea)).Flood?.Burst;
+                    if (large == null) { left = 99; break; }
+                    var box = new ClientPlugin.Render.HullBox();
+                    var water = new WaterSnapshot(1, Vector3D.Zero, radius, 1, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
+                    float tall = large.RoomHigh.Y - large.RoomLow.Y;
+                    for (int i = 0; i <= 400; i++)
+                    {
+                        double down = i * 0.05, lean = Math.Min(i * 0.002, 0.5);         // 1.5 m/s
+                        var middle = (Vector3D)(large.RoomLow + large.RoomHigh) / 2;
+                        var world = MatrixD.CreateTranslation(-middle) * MatrixD.CreateRotationZ(-lean) * MatrixD.CreateTranslation(middle);
+                        world.Translation += new Vector3D(0, radius - sea - down, 0);
+                        var ship = new HullState(1, 1, large.Open, 0, world, new Vector3(0, -1.5f, 0), Vector3.Zero, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
+                        if (i == 0 && !box.LayOut(ship, large, water, world, false, true) || !box.Place(ship, large, water, world)) { left = 99; break; }
+                        box.Step(ship, water, world, 1234.5);
+                        double highest = -99;
+                        for (int c = 0; c < 8; c++)
+                        {
+                            Vector3D q = Vector3D.Transform((Vector3D)large.Corner(c), world);
+                            highest = Math.Max(highest, q.Length() - radius);
+                            q -= box.Corner;
+                            double x = Vector3D.Dot(q, box.X), z = Vector3D.Dot(q, box.Z);
+                            left = Math.Max(left, Math.Max(-Vector3D.Dot(q, box.Y), Math.Max(Math.Max(-x, x - box.Nx * box.Dx), Math.Max(-z, z - box.Nz * box.Dx))));
+                        }
+                        double under = radius - (box.Corner + box.X * (box.Nx * box.Dx / 2) + box.Z * (box.Nz * box.Dx / 2) + box.Y * box.Rest).Length();
+                        if (highest > 0 && m.X < 8) false_ = Math.Max(false_, under);        // a long room leans deeper than the box is made
+                        if (i == 400) moves = Math.Max(moves, Math.Abs(box.H.HullAt0.Y));
+                    }
+                }
+                say("burst: a hold that goes down out of its box", Math.Max(left, 0), 0.01, "m");
+                say("burst: its box's sea lower than the real one with its ceiling still over that", false_, 0.01, "m");
+                say("burst: its walls' way up or down in the box at 20 m", moves, 0.02, "m/s");
+            }
+
             // Its time: starts in the nearly empty room, runs until the level is up, then fades; and gives way to a ship that sails off
             var flood = Again(Box(n, null, hole), up, sea, tight).Flood;
             var room = flood.Rooms[0];

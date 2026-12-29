@@ -170,15 +170,6 @@ float GhostQ(int3 c)
     return depth > 0 ? Dt * Gravity * depth * Dx : 0;
 }
 
-// Distance in cells from a point to the nearest open side or open floor (large when everything is closed).
-float OpenDistance(float3 x)
-{
-    float d = 1e9;
-    if (Boundary & OPEN_SIDES) d = min(min(x.x, N.x - x.x), min(x.z, N.z - x.z));
-    if (Boundary & OPEN_FLOOR) d = min(d, x.y);
-    return d;
-}
-
 uint Hash(uint x)
 {
     x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
@@ -208,6 +199,19 @@ cbuffer Hull : register(HULL_REG)
     float4 BoxMove;            // P4, K_TRANSFORM: x' = R x + t in cells; xy = (cos, sin) of R about y, zw = t (x, z)
 };
 #endif
+
+// Distance in cells from a point to the nearest open side or open floor (large when everything is closed).
+float OpenDistance(float3 x)
+{
+    float d = 1e9;
+    if (Boundary & OPEN_SIDES) d = min(min(x.x, N.x - x.x), min(x.z, N.z - x.z));
+    if (Boundary & OPEN_FLOOR) d = min(d, x.y);
+#ifdef HULL_FIELD
+    // What is in a room is no calm sea, however near to the box's sides or floor its ship brings it (a hold that goes down filled itself from here)
+    [branch] if (RoomPlane.z > 0) d += all(x * Dx > RoomLow.xyz) && all(x * Dx < RoomHigh.xyz) ? 1e4 : 0;
+#endif
+    return d;
+}
 
 // P4/P6: the box's move this step, x' = R x + t (cells), R about y by (BoxMove.x, BoxMove.y) = (cos, sin).
 float3 Turn(float3 v, float c, float s) { return float3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }

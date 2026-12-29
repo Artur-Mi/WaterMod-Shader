@@ -59,6 +59,9 @@ line here.
 - **A gap between the sea and the water of a flooding room** (2026-12-29, reported by the user, [M8, D25](milestones/m8-hull-water.md#progress-log)): played in the game the same day (scene `waterhole`: a stationary grid with
   a hole at the waterline, from inside and outside, while the sea runs in and once it is calm). The sea and the jet met in the middle; flat pale panels were left at the hole's sides during the burst, over the whole hole while it
   calmed, and a flat band under a sharp line once it was calm. The first two are fixed offline, not played yet; the band has to be looked at in that run, as its cause is not known.
+- **Inside the hold of a ship that sinks** (2026-12-29, seen in the scene `sinking`, [M8](milestones/m8-hull-water.md#progress-log)): a dry floor under a black ceiling though the eye was under water, as the ship had gone down out of the
+  simulation's box. Fixed offline, not played yet. Jagged teal pieces at the hole's edge, one a metre over it: cause not known, to be looked at in that run.
+- **Holed ships do not sink in the Water Mod by how full they are**: a room that is not airtight loses all of its lift at once. That is the mod's physics, which this plugin leaves alone; the scene `sinking` adds it for the test only.
 - **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is

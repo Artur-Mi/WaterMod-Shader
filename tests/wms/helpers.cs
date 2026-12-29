@@ -100,3 +100,46 @@ class Driver : MySessionComponentBase
         MySpectatorCameraController.Static.SetTarget(Vector3D.Transform(Target.Value, level), Place.Up);
     }
 }
+// What the Water Mod leaves out: it lifts a sealed room as a whole, and not at all from the moment one of its blocks is gone. This gives a holed room the
+// same lift (the mod's 0.35 of its volume) for the part of it that is under the sea and not flooded yet, by the plugin's own count of the water in it
+[MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
+class Flooder : MySessionComponentBase
+{
+    public MyCubeGrid Grid; public Vector3I[][] Holds; public double[] Wet = { 0, 0 }; public bool[] Seen = { false, false }, Full = { false, false }; public double Wall, Lift; int tick;
+    readonly double[] level = { -99, -99 }; Vector3D up = Vector3D.Up;
+    public Flooder() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
+    public override void UpdateBeforeSimulation()
+    {
+        if (Grid == null || Grid.MarkedForClose || Grid.Physics == null) return;
+        var middle = Arena.PositionComp.GetPosition(); double radius = (double)Get(Sea, "Radius"), size = Grid.GridSize; var its = Get(Sea, "Settings");
+        if (tick++ % 10 == 0)
+        {
+            var there = new[] { false, false };
+            foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Grid.EntityId)
+            {
+                var flood = Get(Get(g, "Volume"), "Flood"); if (flood == null) continue; up = (Vector3)Get(flood, "Up");
+                foreach (var r in (Array)Get(flood, "Rooms"))
+                {
+                    var low = (Vector3)Get(r, "Low"); var high = (Vector3)Get(r, "High"); int h = (low.X + high.X) / 2 > Wall ? 0 : 1;       // ahead of the bulkhead, or behind it
+                    there[h] = Seen[h] = true; Full[h] |= (bool)Get(r, "Done"); level[h] = Convert.ToDouble(Get(r, "Level"));
+                }
+            }
+            for (int h = 0; h < 2; h++) if (Seen[h] && !there[h]) Full[h] = true;       // full, it counts as the sea
+        }
+        Lift = 0; var at = Vector3D.Zero;
+        for (int h = 0; h < Holds.Length; h++)
+        {
+            Wet[h] = 0;
+            if (Grid.IsRoomAtPositionAirtight(Holds[h][Holds[h].Length / 2])) continue;       // the mod's
+            foreach (var c in Holds[h])
+            {
+                var p = Vector3D.Transform((Vector3D)c * size, Grid.WorldMatrix); double under = MathHelper.Clamp((radius - (p - middle).Length()) / size + 0.5, 0, 1);
+                double wet = Full[h] ? 1 : Seen[h] ? MathHelper.Clamp((level[h] - Vector3D.Dot((Vector3D)c * size, up)) / size + 0.5, 0, 1) : 0;
+                Wet[h] += wet / Holds[h].Length; double lift = Math.Max(under - wet, 0) * size * size * size * 0.35; Lift += lift; at += p * lift;
+            }
+        }
+        if (Lift < 0.1) return;
+        double density = Convert.ToDouble(Get(Get(its, "Material"), "Density")) * Convert.ToDouble(Get(its, "Buoyancy"));
+        Grid.Physics.AddForce(MyPhysicsForceType.APPLY_WORLD_FORCE, (Vector3)(-Grid.Physics.Gravity * (float)(Lift * density)), at / Lift, null);
+    }
+}

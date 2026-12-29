@@ -189,6 +189,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     within a sixth or so. When the room is 97 % full or the push is gone, the simulated surface flattens into the level in 2 s and the box is free.
   - *Walls.* The box has 2 m of wall around the room and 6.5 m of sea at the sides with a hole. The strip where the sea is calmed and filled up ends before the walls
     (`HullBox.Strip`), or water would come through a sound one.
+  - *A ship that floats* gets a deeper box, and it goes down with her once the room's ceiling is under water (2026-12-29); a station's box stays as it is.
   - *The surface* is not a height patch as D19 said: water that shoots out of a hole and falls has air under it. After each step the particles
     become distances to their weighted middle on cells of 0.25 m (Zhu and Bridson 2005), smoothed twice, and `BurstPS` marches through them in the sea's first step.
     So the sea's light, foam, refraction and lamps are on it like on the sea.
@@ -846,3 +847,18 @@ from inside and through the window from outside; two rooms with a door between; 
     foam (`SeaTorn`, in patches), which the simulated current carries in. They live 0.4 times as long as other foam, or they wander off over the still sea.
   - Cost offline: 0.09 ms a frame for the hole (0.07 → 0.16), and the foam 1.3 ms with the hole close before the eye, 0.6 to 0.8 ms from further away: 50 fps would become 47 and 48. The first try cost 2.1 to 2.7 ms: foam too thin to cover
     anything went through its whole pattern to be multiplied by 0. That is left out now, for ships' foam too (0.3 to 0.6 ms in these views); the pictures are the same to the pixel.
+- 2026-12-29, **a ship that really floods and sinks** (the user: "Test with a grid really flooding, because watermod standard behaviour does not take in consideration the water flooding"). New scene `sinking`, played once in the game: passes.
+  - The Water Mod gives a room lift only while it is airtight: one missing block and all of that lift is gone at once, however much water is in there. The test helper (`Flooder` in `tests/wms/helpers.cs`) gives the holed hold the mod's own lift
+    back for the part that is not flooded yet, by the plugin's level. That is in the test only; the plugin moves nothing.
+  - An 11 × 5 × 5 block ship of 306 t, bow hold and aft hold with a bulkhead between. Holed 0.2 m off the calm sea her bow hold fills in some 15 s and she goes down by the bow, from level to 43°. Holed aft as well she goes under and sinks at up to
+    1.8 m/s. The simulation was shown in 24 of 29 readings, nothing switched itself off, no shader compiled.
+  - From outside: the bow goes under, foam at the hole, along the waterline and where she disappears. **From inside, faults**: with the hold 71 to 84 % full a dry floor under a black ceiling though the eye was under water; and jagged teal pieces at the
+    hole's edge, one of them a metre over it.
+  - *Why the hold looked dry, three causes, all of a ship that goes down in its box* (`--waterline 5 --high 2 --sink 1` lets the same ship go down as she did in the game). The box never moved down: at the end the hold's lowest corner was 7.8 m under its
+    floor. The strip of calm sea at the box's floor reached into the hold once she was half a metre lower, and filled it like the open sea: 51 m³/s came in where 31 m³/s went through the hole. And the underwater look asked the level, not the simulation,
+    on which side the eye was.
+  - *Fixed offline, **not played yet**:* what is in the room is never calmed or filled up (`OpenDistance`); a ship that floats gets a box deep enough to lean 35° in, 13 m at most (`BurstState.Floats`), and once her ceiling is under, the box goes down
+    with her (`HullBox.Place`); and in the room the simulation floods, the eye is under water where the simulated surface says so (`FindBurst`, one lookup a pixel). Stations keep the box they had.
+  - Now what is in the hold is what came through the hole. It is full after 12 s, by the level after 15: water goes through a hole that is wholly under water a quarter faster than the level reckons. Left so.
+  - Cost offline for this ship: 1.65 → 2.32 ms for a step with its surface, 30 steps a second at most, from the deeper box: 50 fps would become about 49.
+  - The teal pieces: the filled hole reaches half a metre past its edge at most, so it did not make the one that stood a metre over it. Whether they were part of the overfull hold is for the next run to show.

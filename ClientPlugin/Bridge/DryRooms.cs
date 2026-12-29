@@ -390,7 +390,7 @@ public static class DryRooms
         burst = new BurstState
         {
             Ship = new HullState(grid.EntityId, planet, burstRoom.Open, burstIn.RenderId, grid.WorldMatrix, velocity, spin, ahead, up), Room = burstRoom,
-            Number = now.BurstNumber, Level = now.Rooms[now.BurstNumber - Flood.FirstNumber].Surface(now.Up, now.Cell).Middle, Calm = burstTime.Calm,
+            Number = now.BurstNumber, Floats = !grid.IsStatic, Level = now.Rooms[now.BurstNumber - Flood.FirstNumber].Surface(now.Up, now.Cell).Middle, Calm = burstTime.Calm,
         };
     }
 

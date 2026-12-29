@@ -159,7 +159,7 @@ namespace FluidBox
             Hole(-1.5f, "from inside", new Vector3(8.4f, 7, 5), new Vector3(8.75f, 4.4f, 15)),
             Hole(-4, "from inside", new Vector3(8.4f, 7, 5), new Vector3(8.75f, 4.4f, 15)),
         };
-        // --high 1: water bursts in through that hole
+        // --high 1: water bursts in through that hole. --behind 1: the level by hand has not reached the eye yet
         static readonly View[] HighBurst =
         {
             Burst(2, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
@@ -169,6 +169,8 @@ namespace FluidBox
             Burst(6, "along the wall", new Vector3(14, 6.6f, 11), new Vector3(8, 5.4f, 14.5f)),
             Burst(20, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
             Burst(20, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
+            Burst(20, "eye under its water", new Vector3(8.4f, 1.8f, 6), new Vector3(8.75f, 2.6f, 15)),
+            Burst(20, "eye at its surface", new Vector3(8.4f, 2.45f, 6), new Vector3(8.75f, 2.4f, 15)),
         };
         static View Hole(float level, string from, Vector3 eye, Vector3 target)
         {
@@ -793,7 +795,7 @@ namespace FluidBox
                                 {
                                     // As DryWater.Prepare
                                     var volume = burst.Volume; var levels = moment.Levels; int number = volume.Flood.BurstNumber;
-                                    if (!holed) levels.Set(number, view.Eye.Y > levels.Of(number) ? -ClientPlugin.Bridge.DryLevels.All : ClientPlugin.Bridge.DryLevels.All);
+                                    if (!holed) levels.Set(number, view.Eye.Y > levels.Of(number) || Program.F(opt, "behind", 0) > 0 ? -ClientPlugin.Bridge.DryLevels.All : ClientPlugin.Bridge.DryLevels.All);
                                     Vector3 q = (view.Eye - volume.Origin) / volume.Cell;
                                     r.Set("WaterDryRooms.DryHead", Bits(1), Bits(volume.IsNear(view.Eye, levels) ? 1 : 0), Bits(1), Bits(volume.IsDry(view.Eye, levels) ? 1 : 0));
                                     r.Set("WaterDryRooms.DrySize", Bits(volume.Size.X), Bits(volume.Size.Y), Bits(volume.Size.Z), Bits(0));
@@ -836,7 +838,7 @@ namespace FluidBox
                         ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["DryCells"] = roomCells,
                         ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["SunMask"] = null, ["PaneDepth"] = paneIn,      // as many and as large as the game's
                     };
-                    if (bursting) inputs["HullFoamMap"] = moment.Foam;
+                    if (bursting) { inputs["HullFoamMap"] = moment.Foam; inputs["BurstField"] = moment.Surface; }
                     // A version from before the rooms' holes had no sea of the simulation's before them
                     var patchBefore = patchIn;
                     ShaderResourceView Patched(Version v) => bursting && v.Joined && moment.Patch != null ? moment.Patch : patchBefore;

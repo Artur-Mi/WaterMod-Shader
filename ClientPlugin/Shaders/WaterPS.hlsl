@@ -1246,8 +1246,9 @@ VolumeOut UnderwaterVolumePS(float4 position)
         }
     }
     bool hold = from > tNear;
+    [branch] if (!hold) FindBurst(dir * tNear);
     // All the rest of what an eye over the sea sees has no water before it that the sea's surface does not draw
-    [branch] if (!hold && DryHead.w == 0 && UnderwaterParams.x > 0.5)
+    [branch] if (!hold && DryHead.w == 0 && BurstSide <= 0 && UnderwaterParams.x > 0.5)
         return o;
     float lead;
     float dryPath = DryAlong(0, dir, from, min(tHit, SKY_THICKNESS), lead);
@@ -1282,6 +1283,8 @@ VolumeOut UnderwaterVolumePS(float4 position)
         s = hold ? DepthUnderSea(dir * tStart) : DepthBelowSurfaceNearCamera(dir * tStart);
         if (hold && s > -0.15)
             s = max(s, 1e-4);       // no sea was drawn on the way, so it is under it
+        if (BurstSide > 0)
+            s = max(s, 1e-4);
     }
 #else
     // The CPU knows how deep the eye is; the waves over the near plane only matter where it may be on both sides of them
@@ -1324,6 +1327,10 @@ VolumeOut UnderwaterVolumePS(float4 position)
         if (deep)
             s = 1e-4;
     }
+#ifdef DRY_ROOMS
+    if (BurstSide > 0)
+        s = max(s, 1e-4);
+#endif
 
     if (s <= 0)
         return o;
@@ -1336,6 +1343,9 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // A ray that rises leaves the water, also where no surface was drawn: the drawn one is a mesh, and at the waterline a pixel
     // can fall between it and the exact waves of the test above. Without this the sky there lost all its light and got none
     // from the water: black dashes along the waterline, in a window and when the head goes under.
+#ifdef DRY_ROOMS
+    [branch] if (BurstSide <= 0)     // in a room it ends at the ceiling
+#endif
     if (!surface && rising > 1e-3)
         path = min(path, s / rising);
 

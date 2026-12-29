@@ -39,6 +39,7 @@ public static class HullFluid
     private const int SimSlot = 11, HullSlot = 12;      // b11, b12 (compute; the debug view reads b12 too)
     private const int SwellSlot = 8, FieldSlot = 9, LinearSlot = 2;  // t8, t9, s2 (HullField.hlsli)
     private const int PatchSlot = 5;                    // t5 (HullPatch.hlsli)
+    private const int BurstSlot = 13;                   // t13 (DryRooms.hlsli), for the view from in there
     private const int FoamSlot = 6;                     // t6 (HullFoam.hlsli)
     private const int Sweeps = 8, SweepsInFirstHalf = 6, SortEvery = 4;
     private const int WhitePool = 1 << 18;
@@ -728,7 +729,7 @@ public static class HullFluid
             laidOutFine = fine;
             laidOutFor = 0;
             Release();
-            tooLarge = !box.LayOut(ship, burst.Room, shipWater, shipWorld, fine);
+            tooLarge = !box.LayOut(ship, burst.Room, shipWater, shipWorld, fine, burst.Floats);
             Vector3 size = burst.Room.RoomHigh - burst.Room.RoomLow;
             Log.Info($"Hull water: a room of {size.X:F0} x {size.Y:F0} x {size.Z:F0} m " + (tooLarge ? "is too large to simulate: its water only rises"
                 : $"floods; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m"));
@@ -742,7 +743,7 @@ public static class HullFluid
 
     private static void MoveShip(long now)
     {
-        box.Step(ship, shipWater, shipWorld, shipWater.WaveTimerAt(now));
+        box.Step(ship, shipWater, shipWorld, shipWater.WaveTimerAt(now), k.Dt);
         AddMove();
     }
 
@@ -822,6 +823,13 @@ public static class HullFluid
         viewBound = true;
     }
 
+    /// <summary>For the water around the eye, after <see cref="BindView"/>: that eye may be in the room, under its simulated water.</summary>
+    public static void BindBurst(MyRenderContext rc)
+    {
+        if (viewBound && RoomShown)
+            rc.PixelShader.SetSrv(BurstSlot, surfaces[4]);
+    }
+
     /// <summary>Where on the screen a ship's waves and foam are in this frame (pixels), after <see cref="BindView"/>.</summary>
     public static Vector4 OnScreen(Vector3D camera, ref Matrix viewProj, Vector2 screen)
     {
@@ -843,6 +851,7 @@ public static class HullFluid
         rc.PixelShader.SetSrv(FoamSlot, null);
         rc.PixelShader.SetSrv(SwellSlot, null);
         rc.PixelShader.SetSrv(FieldSlot, null);
+        rc.PixelShader.SetSrv(BurstSlot, null);
     }
 
     // ---- once per frame

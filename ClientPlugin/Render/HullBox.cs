@@ -83,26 +83,35 @@ public sealed class HullBox
     private const float RoomHighest = 1.5f;             // m: as Highest, for the sea before its hole; it may sink twice as far where it runs in
     private const float LeastAir = 1.5f, MostAir = 3;   // m of box over the sea
     private const float Deepest = 3;                    // m of sea over a room's ceiling; under more, it is let in as if there were no more
+    private const float Lean = 0.6f, MostUnder = 13;    // rad: how far a ship that floats may lean over as the room pulls it down; m of box under the sea at most, for that
+    private const float Floor = 0.5f;                   // m of box under the room's lowest corner
 
     /// <summary>The box lies around a room and not around a ship: its water rises and falls with the sea as one piece.</summary>
     public bool InRoom;
-    private float sunk;
+    private float sunk, sunkAtFirst, sunkLast;
 
-    /// <summary>Around a room with some sea before its hole. False: too large a room.</summary>
-    public bool LayOut(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, bool fine)
+    /// <summary>
+    /// Around a room with some sea before its hole. False: too large a room. floats: the ship may go down with it, so there is box under it to go down into.
+    /// </summary>
+    public bool LayOut(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, bool fine, bool floats = false)
     {
         haveLast = false;
         InRoom = true;
         Lead = default;
         Shift = 0;
-        sunk = 0;
+        sunk = sunkAtFirst = 0;
         if (!Turn(ship, room, water, world, out Vector3D middle, out double level))
             return false;
         Vector3 half = 0.5f * (room.High - room.Low);
         MatrixD m = world;
         float Reach(Vector3D axis) => (float)(Math.Abs(Vector3D.Dot(m.Right, axis)) * half.X + Math.Abs(Vector3D.Dot(m.Up, axis)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, axis)) * half.Z);
         float height = (float)(Vector3D.Distance(middle, water.Center) - level), top = height + Reach(Y), bottom = height - Reach(Y);
-        sunk = Math.Max(-top - Deepest, 0);
+        sunk = sunkAtFirst = Math.Max(-top - Deepest, 0);
+        // Until its ceiling is under too the box's sea has to be the real one. From then on the box goes down with the ship (Place)
+        Vector3 its = room.RoomHigh - room.RoomLow;
+        Vector3 upright = Vector3.Abs(new Vector3(ship.Up));
+        float tall = Vector3.Dot(its, upright), wide = (its * (Vector3.One - upright)).Max();
+        float under = floats ? Math.Min(tall * (float)Math.Cos(Lean) + wide * (float)Math.Sin(Lean) + Floor, MostUnder) : 0;
         foreach (float dx in CellSizes)
         {
             if (dx < 0.5f && !fine) continue;
@@ -114,9 +123,13 @@ public sealed class HullBox
             float strip = Math.Max(Strip(dx) * dx - 3, 0);
             Nx = Cells(2 * (Reach(X) + Tilt + strip), dx);
             Nz = Cells(2 * (Reach(Z) + Tilt + strip), dx);
-            Ny = rest + Cells(MathHelper.Clamp(top + sunk + Bob, LeastAir, MostAir), dx);
+            int air = Cells(MathHelper.Clamp(top + sunk + Bob, LeastAir, MostAir), dx), most = dx < 0.5f ? MaxFineCells : MaxCells;
+            // As much of it as there are cells for
+            rest = Math.Max(rest, Math.Min(Cells(under, dx), most / (Nx * Nz) - air));
+            Rest = rest * dx;
+            Ny = rest + air;
             H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
-            if ((long)Nx * Ny * Nz <= (dx < 0.5f ? MaxFineCells : MaxCells))
+            if ((long)Nx * Ny * Nz <= most)
                 return true;
         }
         return false;
@@ -140,6 +153,11 @@ public sealed class HullBox
     {
         if (!Turn(ship, room, water, world, out _, out double level))
             return false;
+        // The room never leaves it through its floor
+        float lowest = float.MaxValue;
+        for (int i = 0; i < 8; i++)
+            lowest = Math.Min(lowest, (float)(Vector3D.Dot(Vector3D.Transform((Vector3D)room.Corner(i), world) - water.Center, Y) - level));
+        sunk = Math.Max(sunkAtFirst, Floor - lowest - Rest);
         // Level with the room's middle: that is where the box has to be, however it leans
         Corner = water.Center + Y * (level - sunk - Rest) - (X * Nx + Z * Nz) * (0.5 * Dx);
         return true;
@@ -153,9 +171,7 @@ public sealed class HullBox
         Vector3 lo = new Vector3(float.MaxValue), hi = new Vector3(float.MinValue);
         for (int i = 0; i < 8; i++)
         {
-            var corner = new Vector3((i & 1) == 0 ? burst.Room.RoomLow.X : burst.Room.RoomHigh.X, (i & 2) == 0 ? burst.Room.RoomLow.Y : burst.Room.RoomHigh.Y,
-                (i & 4) == 0 ? burst.Room.RoomLow.Z : burst.Room.RoomHigh.Z);
-            Vector3 p = InBox(Vector3D.Transform((Vector3D)corner, world) - Corner);
+            Vector3 p = InBox(Vector3D.Transform((Vector3D)burst.Room.Corner(i), world) - Corner);
             lo = Vector3.Min(lo, p);
             hi = Vector3.Max(hi, p);
         }
@@ -212,15 +228,18 @@ public sealed class HullBox
 
     /// <summary>
     /// The constants for a step with the box where <see cref="Place"/> put it, and its move since the last step.
-    /// waveTimer: the swell's phase now (<see cref="WaterSnapshot.WaveTimerAt"/>).
+    /// waveTimer: the swell's phase now (<see cref="WaterSnapshot.WaveTimerAt"/>). seconds: the step's.
     /// </summary>
-    public void Step(HullState ship, WaterSnapshot water, in MatrixD world, double waveTimer)
+    public void Step(HullState ship, WaterSnapshot water, in MatrixD world, double waveTimer, float seconds = 1 / 30f)
     {
         MatrixD back = MatrixD.Transpose(world);
         Vector3D arm = Corner - world.Translation;
         PlaceField(ship.Field, (Vector3)Vector3D.TransformNormal(X, back), (Vector3)Vector3D.TransformNormal(Y, back),
             (Vector3)Vector3D.TransformNormal(Z, back), (Vector3)Vector3D.TransformNormal(arm, back));
         Vector3D v0 = (Vector3D)ship.Velocity + Vector3D.Cross(ship.Spin, arm);
+        // Where the box goes down with a room, the room's walls stand still in it and so does the water in there
+        if (InRoom && haveLast) v0 += Y * MathHelper.Clamp((sunk - sunkLast) / seconds, -10, 10);
+        sunkLast = sunk;
         SetMotion(InBox(v0), InBox(ship.Spin));
 
         // The swell, as WaterRenderer hands it to the sea's shaders
