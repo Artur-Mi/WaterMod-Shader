@@ -399,6 +399,9 @@ public struct FloodSurface
     public int Number;
     /// <summary>The middle of the room at its water's height, how far the room reaches from there along the grid's axes, and where the water comes in: grid frame (m).</summary>
     public Vector3 Middle, Reach, Inlet;
+    /// <summary>Its holes in walls, how high its water stands and the sea at its holes, along the up of its reading (m).</summary>
+    public FloodMouth[] Mouths;
+    public float Level, Sea;
     /// <summary>0 to 1.</summary>
     public float Churn;
 }

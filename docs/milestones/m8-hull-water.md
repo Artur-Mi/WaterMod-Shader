@@ -213,6 +213,14 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   - That share: 128 points that lie still in the room, one look each in the finest of the sun's shadow maps that has the whole room, in the vertex shader of the full-screen triangle (`RoomLightVS`), eight at a time:
     one after the other each pass waited for them, 0.15 ms or more. One room a frame, the one the eye is
     in or the nearest. A room that is open to the sky stays bright.
+- **D25. In a hole the sea and the room's water are one surface** (the user, 2026-12-29: "A gap is noticeable between the sea and the flooding room"; "Isn't better make the box go a little out of the hole?", "So we can see the
+  water rushing in from outside"). The sea ended in the hole at its own height, the room's water has one level, and between the two one looked into the dark.
+  - *While the simulation runs* its box already held 6.5 m of sea before the hole, but that was never drawn. Now it is step 5's height patch, as around a ship: the sea sinks before the hole and runs in, and meets the jet
+    in there. The top of the water is looked for from above, as there are floors under a hole; under a roof, over a floor or more than 2.5 m down there is no patch.
+  - *With a level only* the room's water is as high in the hole as what is behind it, the sea with its waves or the next room, and runs from there into the room's level, over 1.2 to 4 m, with foam where it is steep
+    (`RoomMouth.hlsli`). `Flood.Find` keeps the holes in walls as rectangles of 6 m at most (`FloodMouth`); up to 8 a room and 32 in all are drawn, each a patch of 20 × 12 squares. A hole that is under water on both sides
+    has nothing to join.
+  - *The sea's height is asked at each room's own holes* and no longer at the grid's middle: on a long station a wave is up at one end and down at the other.
 - **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
   works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
   6; cells closed off from the sides count as solid, layer by layer, so an open boat stays dry. The GPU looks it up in
@@ -303,7 +311,7 @@ Files:
 - Moved: `tools/fluidbox/Shaders/Fluid.hlsl` to `ClientPlugin/Shaders/HullFluidCS.hlsl`.
 - New: `ClientPlugin/Render/HullFluid.cs` (step 1); `ClientPlugin/Bridge/HullShape.cs` (steps 3 and 4); `HullSpray` shaders (step 7);
   `Bridge/Flood.cs`, `Render/FloodSurfaces.cs`, `Render/FloodLay.cs`, `FloodVS.hlsl`, `FloodPS.hlsl` (step 7b); `Bridge/Burst.cs`,
-  `Render/BurstSurface.cs`, `HullRoom.hlsli`, `BurstVS.hlsl`, `BurstPS.hlsl` (its burst).
+  `Render/BurstSurface.cs`, `HullRoom.hlsli`, `BurstVS.hlsl`, `BurstPS.hlsl` (its burst); `RoomMouth.hlsli`, `FloodMouths.hlsli` (where it meets the sea).
 - Changed: `ShaderSet.cs`, `WaterRenderer.cs`, `GpuTimer.cs`, `Config.cs`, `tools/compile_shaders.py`, `tools/fluidbox/Gpu.cs`,
   `tests/wms/scenes.py`; later `WaterVS.hlsl`, `WaterPS.hlsl`, `WaterCommon.hlsli`, `WaterQualitySettings.cs`.
 
@@ -816,3 +824,12 @@ from inside and through the window from outside; two rooms with a door between; 
     that stands in the hold: 64.5 → 60.4 and 65.4 → 59.8 fps. The water behind the window has no switch of its own, so its share of that is not known.
 - 2026-12-28, **Ultra's foam** (fault from an earlier run). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.
+- 2026-12-29, **the gap between the sea and a flooding room** (D25, reported by the user on stationary grids, where it shows most: the swell goes up and down past them and the room's level hardly follows). Built, checked offline,
+  **not played in the game yet**.
+  - Seen offline first, in two new sets of views: a room with a hole at the waterline whose water stands 0.35 m under the sea, level with it, 0.35 m over it and 1.5 m under it (`--waterline 7`), and water bursting in through such a
+    hole (`--waterline 5 --high 1`). Before: a dark strip in the hole, a whole dark panel at 1.5 m, and a blue panel between the sea and the jet. After: none of them. From outside the sea sinks before the hole and runs in.
+  - Still there: at the two sides of the hole a jet leaves the wall, and one sees a little of the sea's flat colour through that.
+  - Cost offline (GTX 1050 Ti, 1440 × 900): with a level 0.2 ms with the hole in view from inside (70 fps become 69), 0.6 ms with foam on a drop of 1.5 m (70 become 67), nothing from outside. The first try cost 0.7 ms: 24 values
+    were handed on from the vertices to each pixel, which now reads them itself (b13). The simulation's sea before the hole: 0.3 ms a step, 30 steps a second at most, so under 1 fps.
+  - Without flooding nothing changes: 25 views of the sea, the waterline and dry rooms are the same to the pixel. A room that fills with no hole at the waterline (`--waterline 4`) differs on at most 15 pixels.
+  - `python3 tools/fluid.py field` checks where the test room's hole is found, how large, which way it leads, and when it is joined.

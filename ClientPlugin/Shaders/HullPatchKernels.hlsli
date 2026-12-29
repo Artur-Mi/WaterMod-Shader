@@ -2,7 +2,7 @@
 // a step. One source for the game (HullFluidCS.hlsl) and the prototype (tools/fluidbox/Shaders/Look.hlsl); each says before
 // including it: N, Dx, BandY, PATCH_POOL (particle slots), PATCH_REST (the calm level, m), PATCH_BOX (m, x and z), PATCH_MOST (m), and the
 // constants Thin, Full, PatchBias, BallR, CalmLow, CalmHigh, EdgeFade, Fresh (the values: HullFluidCS.hlsl).
-//   K_TOP        per column of cells: how high the water reaches without a gap; columns under the hull are left out
+//   K_TOP        per column of cells: how high the water reaches without a gap; columns under the hull are left out. PATCH_ROOM: the sea before a room's hole
 //   K_PSPLAT     water particles near that height -> the highest ball over each texel (half a cell wide)
 //   K_PATCH      heights from them; K_PSMOOTH smooths, with FILL it fills in under the hull
 //   K_PSLOPE     height over the sea and its slopes, averaged over a moment
@@ -19,6 +19,19 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     int2 c = id.xy;
     if (any(c >= N.xz)) return;
+#if defined(PATCH_ROOM)
+    [branch] if (PATCH_ROOM)
+    {
+        // From above, as there are floors under the hole: past what stands over it, down to water two cells deep. A floor or a roof before
+        // that, or a long way down: not the sea, and the patch leaves it
+        int rest = (int)round(PATCH_REST / Dx), at = min(rest + (int)ceil(1 / Dx), N.y), least = max(rest - (int)ceil(2.5 / Dx), 1);
+        [loop] while (at > rest && PATCH_STEEL(int3(c.x, at - 1, c.y))) at--;
+        [loop] while (at > least && Flag[c.x + N.x * (at - 1 + N.y * c.y)] <= 0 && !PATCH_STEEL(int3(c.x, at - 1, c.y))) at--;
+        bool sea = at > least && Flag[c.x + N.x * (at - 1 + N.y * c.y)] > 0;
+        Top[TIndex(c)] = sea ? at : -1 - at;
+        return;
+    }
+#endif
     int y = max((int)BandY, 0);         // no band: from the floor
     [loop] while (y < N.y && Flag[c.x + N.x * (y + N.y * c.y)] > 0) y++;
     int lid = (N.x + 1) * N.y * N.z + c.x + N.x * (y + (N.y + 1) * c.y);     // the face over the top cell

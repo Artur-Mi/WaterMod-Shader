@@ -125,7 +125,7 @@ ClientPlugin/
     GlassMap.cs              M8 step 7b: where the game's glass is on the screen, as a depth map. Fails alone
     SeaShade.cs              the shade in the water, a small map drawn between the sea's two steps. Fails alone
     SeabedShade.cs           softens the sun's shadows on the seabed, in the game's mask of them, before the game lights the scene. Fails alone
-    FloodLay.cs              M8 step 7b: how the square for it lies in a room. Arithmetic only
+    FloodLay.cs              M8 step 7b: how the square for it lies in a room, and its holes. Arithmetic only
     SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water, lamps, neither. Arithmetic only
     CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
@@ -165,7 +165,9 @@ ClientPlugin/
     SeaAir.hlsli             where a direction lies in it, and reading it
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
     DryRooms.hlsli           M8 step 4: is a point dry, and how much of a ray is; only in the DRY_ROOMS shaders
-    FloodVS/PS.hlsl          M8 step 7b: the water in a flooding room, a square cut to the room's cells
+    FloodVS/PS.hlsl          M8 step 7b: the water in a flooding room, a square cut to the room's cells and a patch at each hole
+    FloodMouths.hlsli        M8 step 7b: what those two share: the rooms and holes, and how high the water is beside a hole
+    RoomMouth.hlsli          M8 step 7b: one hole: how high the water stands in it, and how far a point is from it
     HullRoom.hlsli           M8 step 7b: is a point in the room the simulation floods; for its kernels and BurstPS
     BurstVS/PS.hlsl          M8 step 7b: that room's box, and a march through the water's surface in it
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
@@ -245,11 +247,11 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
 | b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones, and the room whose light is measured (496 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
 | b11, t7, and with a flooded room and shadows b0, b4, t16, s15 (vertex stage) | M8, D24: the dry-room constants and cells, the frame's constants and the sun's shadow maps, for `RoomLightVS` | `DryWater.SetTriangle`, `Unbind` | the sea's second step, volume, the water before glass |
-| b11 (vertex stage) | M8 step 7b: up to 16 rooms with water of their own (1024 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |
+| b11 (vertex stage), b13 (pixel stage) | M8 step 7b: up to 16 rooms with water of their own and the 32 holes in which it meets other water (2560 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
 | t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |
 | b12 (vertex and pixel stage); t8, t9, t21 (pixel stage) | M8 step 7b: the box; the water's surface in that room (3D texture, R16F, cells half as large as the simulation's), the room as at t10, the scene's depth | `BurstSurface.Draw`, unbound after it | the sea's first step |
-| b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves | `HullFluid.BindView`, `UnbindView` | surface, volume |
+| b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves or water bursts into a room | `HullFluid.BindView`, `UnbindView` | surface, volume |
 | t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
 | b8, b12, t0 (vertex stage); b8, b12, t8, t22 (pixel stage) | M8 step 7: the list of drops (t0); the drops' pictures, then the half-size sum (t8); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullSpray.Draw`, `Unbind` | spray |

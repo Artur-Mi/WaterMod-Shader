@@ -16,8 +16,9 @@ namespace ClientPlugin.Render;
 public static class FloodSurfaces
 {
     private const int Most = FloodLay.Most;
-    private const int Slot = 11;            // b11 of the vertex stage
+    private const int Slot = 11, PixelSlot = 13;        // b11 of the vertex stage, b13 of the pixel stage: FLOOD_REG in FloodVS.hlsl and FloodPS.hlsl
     private const int Rows = FloodLay.Rows, Size = Rows * 16;
+    private const int PatchVertices = 20 * 12 * 6;      // PATCH_X, PATCH_Y in FloodVS.hlsl
 
     private static MyVertexShaders.Id vertexShader = MyVertexShaders.Id.NULL;
     private static MyPixelShaders.Id pixelShader = MyPixelShaders.Id.NULL;
@@ -64,15 +65,22 @@ public static class FloodSurfaces
             return;
         try
         {
-            int n = 0;
+            int n = 0, holes = 0, most = 0;
             for (int g = 0; g < DryWater.Count; g++)
             {
                 ref readonly var grid = ref DryWater.Grid(g);
                 if (grid.Surfaces == null) continue;
                 ref readonly var drawn = ref DryWater.Drawn(g);
                 for (int i = 0; i < grid.Surfaces.Length && n < Most; i++)
-                    if (grid.Surfaces[i].Number != grid.Bursting || !HullFluid.RoomShown || !BurstSurface.Usable)
-                        Square(n++, g, in grid.Surfaces[i], grid.Levels.Up, in drawn, camera);
+                {
+                    int simulated = HullFluid.RoomShown && BurstSurface.Usable ? grid.Bursting : 0;
+                    if (grid.Surfaces[i].Number == simulated)
+                        continue;
+                    int its = FloodLay.LayMouths(grid.Surfaces, i, simulated, grid.Levels.Up, in drawn, camera, rows, 4 * Most + FloodLay.MouthRows * holes);
+                    Square(n++, g, in grid.Surfaces[i], grid.Levels.Up, in drawn, camera, holes + 64 * its);
+                    holes += its;
+                    most = Math.Max(most, its);
+                }
             }
             if (n == 0)
                 return;
@@ -81,10 +89,12 @@ public static class FloodSurfaces
             m.WriteAndPosition(rows, Rows);
             m.Unmap();
             rc.DeviceContext.VertexShader.SetConstantBuffer(Slot, cb.Buffer);
+            rc.DeviceContext.PixelShader.SetConstantBuffer(PixelSlot, cb.Buffer);
             rc.VertexShader.Set(vertexShader);
             rc.PixelShader.Set(pixelShader);
-            rc.DrawInstanced(6, n, 0, 0);
+            rc.DrawInstanced(6 + PatchVertices * most, n, 0, 0);
             rc.DeviceContext.VertexShader.SetConstantBuffer(Slot, null);
+            rc.DeviceContext.PixelShader.SetConstantBuffer(PixelSlot, null);
         }
         catch (Exception e)
         {
@@ -93,14 +103,15 @@ public static class FloodSurfaces
         }
     }
 
+    /// <param name="holes">its first one in the rows, and 64 times how many</param>
     /// <summary>A level square around the whole room, its sides along the grid's own as far as they lie level.</summary>
-    private static void Square(int at, int grid, in FloodSurface s, Vector3 up, in MatrixD drawn, Vector3D camera)
+    private static void Square(int at, int grid, in FloodSurface s, Vector3 up, in MatrixD drawn, Vector3D camera, int holes)
     {
         FloodLay.Lay(s, up, out Vector3 u, out Vector3 v);
         Vector3 middle = (Vector3)(Vector3D.Transform((Vector3D)s.Middle, drawn) - camera), inlet = (Vector3)(Vector3D.Transform((Vector3D)s.Inlet, drawn) - camera);
         rows[4 * at] = new Vector4(middle, s.Churn);
         rows[4 * at + 1] = new Vector4(Vector3.TransformNormal(u, drawn), grid);
         rows[4 * at + 2] = new Vector4(Vector3.TransformNormal(v, drawn), s.Number);
-        rows[4 * at + 3] = new Vector4(inlet, 0);
+        rows[4 * at + 3] = new Vector4(inlet, holes);
     }
 }

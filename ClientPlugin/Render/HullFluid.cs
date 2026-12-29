@@ -296,10 +296,9 @@ public static class HullFluid
         roomSteps++;
     }
 
-    /// <summary>Every frame. Outside the timer's brackets, as <see cref="BlendPatch"/>.</summary>
+    /// <summary>Every frame, after <see cref="BlendPatch"/> and as that outside the timer's brackets.</summary>
     private static void BlendSurface(MyRenderContext rc)
     {
-        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), 0, k.Dt, 0);
         BeginHalf(rc);
         RunIn(rc, Kernel.RoomBlend, surfaces[4], surfaces[5 - surfaceNow], surfaces[surfaceNow]);
     }
@@ -353,7 +352,7 @@ public static class HullFluid
     /// <summary>Every frame. Outside the timer's brackets: some 0.01 ms.</summary>
     private static void BlendPatch(MyRenderContext rc)
     {
-        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), strength, k.Dt, box.Lead.Speed);
+        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), inRoom ? 1 - burst.Calm : strength, k.Dt, box.Lead.Speed);
         BeginHalf(rc);
         RunOver(rc, Kernel.PatchBlend, 2 * k.Nx, 2 * k.Nz, patches[4], patches[5 - patchNow], patches[patchNow]);
     }
@@ -538,8 +537,7 @@ public static class HullFluid
         Run(rc, Kernel.WhiteEmit, Groups(numCells), diffuse, whiteCounter, null, cellV, cellN, vel, count, open);
         if (inRoom)
             MakeSurface(rc);
-        else
-            MakePatch(rc);
+        MakePatch(rc);          // around a room: the sea that runs to its hole
         if (!real)
             return;
         MakeFoam(rc);
@@ -791,7 +789,7 @@ public static class HullFluid
     private static bool foamShown;
     private static bool PatchShown => patchShown && !Failed;
     /// <summary>The sea is drawn with a ship's own waves and foam.</summary>
-    public static bool FoamOnSea => PatchShown && Config.Current.Enabled;
+    public static bool FoamOnSea => PatchShown && !inRoom && Config.Current.Enabled;
 
     // ---- the sea's shaders: the patch (step 5) and the debug view (step 3)
 
@@ -990,13 +988,13 @@ public static class HullFluid
                 secondHalfPending = !second;
             }
             // The debug view compares the plain sea with the simulation's swell
-            patchShown = real && !view && !inRoom && strength > 0;
             roomShown = inRoom && roomSteps > 0;
+            patchShown = real && !view && (inRoom ? roomShown : strength > 0);
             if (patchShown)
                 BlendPatch(rc);
-            else if (roomShown)
+            if (roomShown)
                 BlendSurface(rc);
-            else
+            if (!patchShown)
                 box.H.PatchParams = Vector4.Zero;
             foamShown = real && !view && FadeFoam();
             if (!foamShown)

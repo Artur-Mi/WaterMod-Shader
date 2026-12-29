@@ -21,7 +21,7 @@ cbuffer WaterDryRooms : register(DRY_REG)
     float4 LitLow, LitHigh;     // the flooded room whose light RoomLightVS.hlsl measures: its cells, w its number (0: none) and its grid
 };
 
-#define ROOM_WATER 16           // the w of SeaSwell where the water of such a room is drawn, far over any swell (FloodPS.hlsl)
+#define ROOM_WATER 16           // the w of SeaSwell where the water of such a room is drawn, far over any swell; up to 7 more: how high over the room's level (FloodPS.hlsl)
 #define BURST_WATER 32          // and where the simulation's water in one is: then xyz is the surface's normal (BurstPS.hlsl)
 
 // Four cells each. High four bits: 0 wet, 1 dry, from 2 on the number of a room with water of its own, dry above that. Low four bits: the distance
@@ -43,6 +43,14 @@ float3 DryPoint(uint g, float3 p)
 uint DryNumber(uint g, int3 c) { return all(c >= 0) && all(c < DrySize[g].xyz) ? DryCell(g, c) >> 4 : 0; }
 
 float RoomLevel(uint g, uint number) { return DryLevel[2 * g + (number - 2) / 4][(number - 2) % 4]; }
+
+// Two level directions that lie still in grid g, s x t along up: for the slope of a room's water, two numbers in SeaSwell
+void LevelAxes(uint g, float3 up, out float3 s, out float3 t)
+{
+    float3 a = abs(DryUp[g].xyz), least = a.x <= a.y && a.x <= a.z ? DryRow[3 * g].xyz : a.y <= a.z ? DryRow[3 * g + 1].xyz : DryRow[3 * g + 2].xyz;
+    s = normalize(least - up * dot(least, up));
+    t = cross(up, s);
+}
 
 // Is this point (metres from the camera) in a dry room, or over the water in one?
 bool DryAt(float3 p)

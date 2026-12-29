@@ -146,6 +146,35 @@ namespace FluidBox
                 Heading = Math.Atan2(d.X, -d.Z) * 180 / Math.PI, Pitch = Math.Atan2(d.Y, Math.Sqrt(d.X * d.X + d.Z * d.Z)) * 180 / Math.PI,
             };
         }
+        // The same ship, its hole from under the sea to half a metre over it, and its water level: lower than the sea, as high, higher
+        static readonly View[] Holed =
+        {
+            Hole(-0.35f, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
+            Hole(-0.35f, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
+            Hole(0, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
+            Hole(0, "along the wall", new Vector3(14, 6.6f, 11), new Vector3(8, 5.4f, 14.5f)),
+            Hole(0.35f, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
+            Hole(0.35f, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
+            Hole(-0.35f, "eye under both", new Vector3(8.4f, 4, 7), new Vector3(8.75f, 5.4f, 15)),
+            Hole(-1.5f, "from inside", new Vector3(8.4f, 7, 5), new Vector3(8.75f, 4.4f, 15)),
+        };
+        // --high 1: water bursts in through that hole
+        static readonly View[] HighBurst =
+        {
+            Burst(2, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
+            Burst(6, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
+            Burst(2, "from outside, near", new Vector3(11.5f, 8.6f, 21.5f), new Vector3(8.75f, 5.2f, 14)),
+            Burst(6, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
+            Burst(6, "along the wall", new Vector3(14, 6.6f, 11), new Vector3(8, 5.4f, 14.5f)),
+            Burst(20, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
+            Burst(20, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
+        };
+        static View Hole(float level, string from, Vector3 eye, Vector3 target)
+        {
+            var v = Burst(level, from, eye, target);
+            v.Name = $"hole, its water {level:0.00} m, {from}";
+            return v;
+        }
         /// <summary>In the hold or a cell from it, as DryVolume.IsNear.</summary>
         static bool NearHold(View v) => v.Height < 1.5 && v.Hold < 0.5;
         /// <summary>Where the plugin drew the water around the eye from the start: at the sea's surface, under it, or in a dry room.</summary>
@@ -171,6 +200,7 @@ namespace FluidBox
             public string Label;
             public PixelShader FloodPs;
             public VertexShader FloodVs;        // the water in flooding rooms
+            public bool Joined;                 // it knows of holes (RoomMouth.hlsli)
             public bool OldCells;               // before step 7b: 128 | distance
             public PixelShader Ps, Place;       // Place: of a version that draws in two steps (SeaPlacePS.hlsl)
             public PixelShader Volume;          // the water around the eye, a pass of its own (WATER_VOLUME)
@@ -320,17 +350,18 @@ namespace FluidBox
         public static void Run(Gpu gpu, Dictionary<string, string> opt, string outDir, string plugin, string gameShaders)
         {
             int only = (int)Program.F(opt, "view", -1), frames = (int)Program.F(opt, "frames", 60), shadows = (int)Program.F(opt, "shadows", 2);
-            bool pictures = Program.F(opt, "pictures", 1) > 0, waterline = Program.F(opt, "waterline", 0) > 0, flooded = Program.F(opt, "waterline", 0) == 4, bursting = Program.F(opt, "waterline", 0) == 5,
+            bool pictures = Program.F(opt, "pictures", 1) > 0, waterline = Program.F(opt, "waterline", 0) > 0, flooded = Program.F(opt, "waterline", 0) == 4, holed = Program.F(opt, "waterline", 0) == 7, bursting = holed || Program.F(opt, "waterline", 0) == 5,
                 boats = Program.F(opt, "waterline", 0) == 6, room = flooded || bursting || boats || Program.F(opt, "waterline", 0) == 2;
             float covers = waterline ? Program.F(opt, "glass", 0) : 0;       // a pane in the window, drawn after it all as the game does: how much it covers. 2: a black wall there instead
             bool wall = covers > 1;
             float exposure = Program.F(opt, "exposure", 1);     // how many times brighter the picture is shown, as the game's eye gets used to the dark
             float indoor = Program.F(opt, "indoor", 0);     // a closed room, no lamp on: the share of the open sky's light that its walls and the game's near sky map have. 0: as bright as outside
             bool shade = Program.F(opt, "shade", 0) > 0;
-            var views = boats ? Holds : bursting ? Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : Views;
+            var views = boats ? Holds : holed ? Holed : bursting ? Program.F(opt, "high", 0) > 0 ? HighBurst : Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : Views;
             int face = (int)Program.F(opt, "place", 0);
             var ctx = gpu.Ctx;
-            var burst = bursting ? new BurstScene(gpu, opt, views.Where((v, i) => only < 0 || i == only).Select(v => v.At).Distinct().ToArray()) : null;
+            var times_ = views.Where((v, i) => only < 0 || i == only).Select(v => v.At).Distinct().ToArray();
+            var burst = !bursting ? null : new BurstScene(gpu, opt, times_, holed ? times_ : null);
             var versions = new List<Version>();
             var wanted = (opt.TryGetValue("of", out var of) ? of : "now").Split(',');
             ComputeShader maskCs = null;
@@ -389,12 +420,13 @@ namespace FluidBox
                         ShadowMacros[0].Concat(new[] { ("WATER_REFRACTION", ""), ("WATER_VOLUME", ""), ("WATER_GLASS", "") }).Concat(room ? new[] { ("DRY_ROOMS", "") } : new (string, string)[0]).ToArray());
                     v.Glass = new PixelShader(gpu.Device, code); v.GlassReflection = new Reflected(code);
                 }
-                if (bursting)
+                if (bursting && !holed)
                 {
                     v.FloodVs = new VertexShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "BurstVS.hlsl"), gameShaders), "__vertex_shader", "vs_5_0", ShaderFlags.None));
                     v.FloodPs = new PixelShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "BurstPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None));
                 }
-                if (flooded)
+                v.Joined = File.Exists(Path.Combine(home, "RoomMouth.hlsli"));
+                if (flooded || holed)
                 {
                     v.FloodVs = new VertexShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "FloodVS.hlsl"), gameShaders), "__vertex_shader", "vs_5_0", ShaderFlags.None));
                     v.FloodPs = new PixelShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "FloodPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None));
@@ -507,6 +539,7 @@ namespace FluidBox
                     System.Buffer.BlockCopy(data, 0, cells, 0, data.Length);
                     return new ShaderResourceView(gpu.Device, Buffer.Create(gpu.Device, BindFlags.ShaderResource, cells, 0, ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 4));
                 }
+                int floodVertices = 6;
                 var floodSquares = Constants(gpu, ClientPlugin.Render.FloodLay.Rows * 16);
                 SamplerState Sampler(Filter f, TextureAddressMode a, Comparison c) => new SamplerState(gpu.Device, new SamplerStateDescription
                     { Filter = f, AddressU = a, AddressV = a, AddressW = a, ComparisonFunction = c, MaximumAnisotropy = 1, MaximumLod = float.MaxValue });
@@ -759,7 +792,7 @@ namespace FluidBox
                                 {
                                     // As DryWater.Prepare
                                     var volume = burst.Volume; var levels = moment.Levels; int number = volume.Flood.BurstNumber;
-                                    levels.Set(number, view.Eye.Y > levels.Of(number) ? -ClientPlugin.Bridge.DryLevels.All : ClientPlugin.Bridge.DryLevels.All);
+                                    if (!holed) levels.Set(number, view.Eye.Y > levels.Of(number) ? -ClientPlugin.Bridge.DryLevels.All : ClientPlugin.Bridge.DryLevels.All);
                                     Vector3 q = (view.Eye - volume.Origin) / volume.Cell;
                                     r.Set("WaterDryRooms.DryHead", Bits(1), Bits(volume.IsNear(view.Eye, levels) ? 1 : 0), Bits(1), Bits(volume.IsDry(view.Eye, levels) ? 1 : 0));
                                     r.Set("WaterDryRooms.DrySize", Bits(volume.Size.X), Bits(volume.Size.Y), Bits(volume.Size.Z), Bits(0));
@@ -803,6 +836,29 @@ namespace FluidBox
                         ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["SunMask"] = null, ["PaneDepth"] = paneIn,      // as many and as large as the game's
                     };
                     if (bursting) inputs["HullFoamMap"] = moment.Foam;
+                    // A version from before the rooms' holes had no sea of the simulation's before them
+                    var patchBefore = patchIn;
+                    ShaderResourceView Patched(Version v) => bursting && v.Joined && moment.Patch != null ? moment.Patch : patchBefore;
+                    if (holed)
+                    {
+                        // As FloodSurfaces.Square
+                        var squares = new Vector4[ClientPlugin.Render.FloodLay.Rows];
+                        var ship = MatrixD.Identity; int holes = 0;
+                        ship.Right = east; ship.Up = up; ship.Backward = -north;
+                        floodVertices = 6;
+                        for (int i = 0; i < moment.Flat.Length; i++)
+                        {
+                            var s = moment.Flat[i];
+                            ClientPlugin.Render.FloodLay.Lay(s, Vector3.Up, out Vector3 u, out Vector3 w);
+                            Vector3 Turned(Vector3 p) => east * p.X + up * p.Y - north * p.Z;
+                            squares[4 * i] = new Vector4(Turned(s.Middle - view.Eye), s.Churn); squares[4 * i + 1] = new Vector4(Turned(u), 0); squares[4 * i + 2] = new Vector4(Turned(w), s.Number);
+                            int its = ClientPlugin.Render.FloodLay.LayMouths(moment.Flat, i, 0, Vector3.Up, ship, Vector3D.TransformNormal((Vector3D)view.Eye, ship), squares, 4 * ClientPlugin.Render.FloodLay.Most + ClientPlugin.Render.FloodLay.MouthRows * holes);
+                            squares[4 * i + 3] = new Vector4(Turned(s.Inlet - view.Eye), holes + 64 * its);
+                            holes += its;
+                            floodVertices = Math.Max(floodVertices, 6 + 20 * 12 * 6 * its);
+                        }
+                        Fill(gpu, floodSquares, Bytes(squares));
+                    }
                     if (flooded)
                     {
                         var s = new ClientPlugin.Bridge.FloodSurface { Middle = new Vector3(0, (float)view.Level, 0), Reach = new Vector3(3.5f) };
@@ -825,7 +881,7 @@ namespace FluidBox
                         ctx.Draw(3, 0);
                         ctx.OutputMerger.SetBlendState(null);
                         ctx.OutputMerger.SetTargets(depthOut, colorOut);
-                        foreach (var i in inputs) if (v.Reflection.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, Its(v, i.Key, i.Value));
+                        foreach (var i in inputs) if (v.Reflection.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, i.Key == "HullPatchMap" ? Patched(v) : Its(v, i.Key, i.Value));
                     }
                     // The window's pane, the way the game draws it: over the finished picture, water and all
                     void DrawGlass(Version v)
@@ -864,7 +920,7 @@ namespace FluidBox
                         Triangle(v); ctx.PixelShader.Set(before ? v.Glass : v.Volume);
                         var r = before ? v.GlassReflection : v.VolumeReflection;
                         foreach (var b in r.Data.Keys) ctx.PixelShader.SetConstantBuffer(r.BufferSlot[b], v.Buffers[(before ? "glass " : "volume ") + b]);
-                        foreach (var i in inputs) if (r.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, Its(v, i.Key, i.Value));
+                        foreach (var i in inputs) if (r.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, i.Key == "HullPatchMap" ? Patched(v) : Its(v, i.Key, i.Value));
                         if (v.Place == null && r.Slot.TryGetValue("SeaDepth", out int sideSlot)) ctx.PixelShader.SetShaderResource(sideSlot, null);
                         if (r.Slot.TryGetValue("MainDepth", out int depthSlot)) ctx.PixelShader.SetShaderResource(depthSlot, before ? paneIn : depthIn);
                         foreach (var s in samplers) if (r.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
@@ -889,19 +945,20 @@ namespace FluidBox
                         }
                         foreach (var b in v.Reflection.Data.Keys) ctx.PixelShader.SetConstantBuffer(v.Reflection.BufferSlot[b], v.Buffers["ps " + b]);
                         foreach (var b in v.VsReflection.Data.Keys) ctx.VertexShader.SetConstantBuffer(v.VsReflection.BufferSlot[b], v.Buffers["vs " + b]);
-                        foreach (var i in inputs) if (v.Reflection.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, Its(v, i.Key, i.Value));
-                        if (v.VsReflection.Slot.TryGetValue("HullPatchMap", out int patchSlot)) ctx.VertexShader.SetShaderResource(patchSlot, patchIn);
+                        foreach (var i in inputs) if (v.Reflection.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, i.Key == "HullPatchMap" ? Patched(v) : Its(v, i.Key, i.Value));
+                        if (v.VsReflection.Slot.TryGetValue("HullPatchMap", out int patchSlot)) ctx.VertexShader.SetShaderResource(patchSlot, Patched(v));
                         foreach (var s in samplers) if (v.Reflection.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
                         ctx.DrawIndexedInstanced(v.Cells * v.Cells * 6, Math.Min(v.Reflection.Slot["patches"], 512), 0, 0, 0);
-                        if (flooded)
+                        if (flooded || holed)
                         {
                             // As FloodSurfaces.Draw. What it reads of the plugin's constants lies in the sea's own buffers
                             ctx.VertexShader.Set(v.FloodVs); ctx.PixelShader.Set(v.FloodPs);
                             ctx.VertexShader.SetConstantBuffer(11, floodSquares);
-                            ctx.DrawInstanced(6, 1, 0, 0);
+                            ctx.PixelShader.SetConstantBuffer(13, floodSquares);
+                            ctx.DrawInstanced(holed && v.Joined ? floodVertices : 6, holed ? moment.Flat.Length : 1, 0, 0);
                             ctx.VertexShader.SetConstantBuffer(11, null);
                         }
-                        if (bursting && !v.NoBurst)
+                        if (bursting && !holed && !v.NoBurst)
                         {
                             // As BurstSurface.Draw
                             ctx.VertexShader.Set(v.FloodVs); ctx.PixelShader.Set(v.FloodPs);

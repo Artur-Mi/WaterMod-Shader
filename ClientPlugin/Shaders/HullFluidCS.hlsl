@@ -1739,6 +1739,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define PATCH_BOX (N.xz * Dx)
 #ifdef HULL_FIELD
 #define PATCH_MOST HullSpin.w
+#define PATCH_ROOM (RoomPlane.z > 0)
+#define PATCH_STEEL(c) (HullSdf((float3(c) + 0.5) * Dx) < 0)
 #else
 #define PATCH_MOST Dx
 #endif

@@ -47,6 +47,19 @@ public struct FloodOpening
     public bool Top;
 }
 
+/// <summary>
+/// A piece of a hole in a wall, at most <see cref="Flood.MouthWidth"/> wide, as the drawing needs it: here the room's water starts, as high as what is behind it.
+/// </summary>
+public struct FloodMouth
+{
+    /// <summary>The number of the room behind it, 0: the sea.</summary>
+    public int To;
+    /// <summary>Its middle, into the room (length 1), and from its middle to its side: grid frame (m).</summary>
+    public Vector3 At, In, Along;
+    /// <summary>Its sill and its top, along <see cref="Flood.Up"/>.</summary>
+    public float Low, High;
+}
+
 /// <summary>One room with water in it that is not the sea's: it fills through its openings, or drains once it is shut again.</summary>
 public sealed class FloodRoom
 {
@@ -64,8 +77,15 @@ public sealed class FloodRoom
     public float Bottom, Step;
     public float[] Below;
 
+    /// <summary>Its holes in walls, the largest first.</summary>
+    public FloodMouth[] Mouths;
+    /// <summary>The middle of its ways out to the sea, or of the room when it has none: the sea's height is asked there (grid frame, m).</summary>
+    public Vector3 Door;
+
     // Of the game thread
     public double Water;
+    /// <summary>Where the sea stands at <see cref="Door"/>, waves and all, along <see cref="Flood.Up"/> (m).</summary>
+    public float Sea;
     /// <summary>Of its surface, along <see cref="Flood.Up"/> (m).</summary>
     public float Level;
     /// <summary>0 to 1: how much the water coming in stirs it up.</summary>
@@ -100,7 +120,8 @@ public sealed class FloodRoom
     public FloodSurface Surface(Vector3 readUp, float cell)
     {
         Vector3 middle = 0.5f * (Low + High);
-        return new FloodSurface { Number = Number, Middle = middle + readUp * (Level - Vector3.Dot(readUp, middle)), Reach = 0.5f * (High - Low) + cell, Inlet = Inlet, Churn = Churn };
+        return new FloodSurface { Number = Number, Middle = middle + readUp * (Level - Vector3.Dot(readUp, middle)), Reach = 0.5f * (High - Low) + cell, Inlet = Inlet, Churn = Churn,
+            Mouths = Mouths, Level = Level, Sea = Sea };
     }
 
     /// <summary>The surface at this height (m2), never less than a cell's.</summary>
@@ -158,8 +179,15 @@ public sealed class Flood
 
     // ---- filling and draining
 
-    /// <param name="sea">where the sea stands now, along <see cref="Up"/> in the grid's frame (m)</param>
+    /// <param name="sea">where the sea stands now, along <see cref="Up"/> in the grid's frame (m), the same for all rooms</param>
     public void Run(float seconds, float sea)
+    {
+        foreach (var r in Rooms) r.Sea = sea;
+        Run(seconds);
+    }
+
+    /// <summary>With the sea at each room as <see cref="FloodRoom.Sea"/> says.</summary>
+    public void Run(float seconds)
     {
         // In steps short enough for the water behind a large hole
         int steps = Math.Max(1, (int)Math.Ceiling(seconds / 0.02f));
@@ -169,6 +197,7 @@ public sealed class Flood
             foreach (var r in Rooms)
             {
                 if (r.Done) continue;
+                float sea = r.Sea;
                 double power = 0;
                 Vector3 inlet = Vector3.Zero;
                 float weight = 0;
@@ -180,7 +209,7 @@ public sealed class Flood
                     {
                         other = Rooms[o.To - FirstNumber];
                         // Each way between two rooms once, but for what the inflow stirs up
-                        there = other.Done ? other.Shut ? other.Bottom : sea : other.Level;
+                        there = other.Done ? other.Shut ? other.Bottom : other.Sea : other.Level;
                     }
                     float mine = Math.Max(r.Level, o.Height), head = Math.Max(there, o.Height) - mine;
                     if (Math.Abs(head) < 1e-4f) continue;
@@ -219,6 +248,7 @@ public sealed class Flood
             foreach (var r in Rooms)
             {
                 if (r.Done) continue;
+                float sea = r.Sea;
                 r.Water = MathHelper.Clamp(r.Water, 0, r.Total);
                 r.Level = r.LevelOf(r.Water);
                 bool empty = r.Water <= 1e-3 * r.Total;
@@ -288,6 +318,37 @@ public sealed class Flood
                 levels.Set(r.Number, Vector3.Dot(up, list[n++].Middle));
             }
         return list;
+    }
+
+    // ---- the holes in walls, for the drawing
+
+    /// <summary>m: the sea's waves are nearly straight over this.</summary>
+    public const float MouthWidth = 6;
+    private const int MostMouths = 24;
+
+    /// <summary>The cells of holes in one plane, as rectangles: columns side by side that begin and end about as high. Each: first and last across, lowest and highest.</summary>
+    private static List<Vector4I> Mouths(List<(int H, int V)> cells, float cell)
+    {
+        var done = new List<Vector4I>();
+        var open = new List<Vector4I>();        // those that reach to the column before
+        cells.Sort();
+        int near = Math.Max(1, (int)(0.8f / cell)), wide = Math.Max(1, (int)(MouthWidth / cell));
+        for (int i = 0, column = int.MinValue; i < cells.Count;)
+        {
+            int h = cells[i].H, low = cells[i].V, high = low;
+            for (i++; i < cells.Count && cells[i].H == h && cells[i].V <= high + 1; i++) high = cells[i].V;
+            if (h != column)
+            {
+                for (int k = open.Count - 1; k >= 0; k--)
+                    if (open[k].Y < h - 1) { done.Add(open[k]); open.RemoveAt(k); }
+                column = h;
+            }
+            int on = open.FindIndex(m => m.Y == h - 1 && h - m.X < wide && Math.Abs(m.Z - low) <= near && Math.Abs(m.W - high) <= near);
+            if (on < 0) open.Add(new Vector4I(h, h, low, high));
+            else open[on] = new Vector4I(open[on].X, h, Math.Min(open[on].Z, low), Math.Max(open[on].W, high));
+        }
+        done.AddRange(open);
+        return done;
     }
 
     // ---- which rooms
@@ -486,6 +547,14 @@ public sealed class Flood
 
         var flood = new Flood { Up = up, Cell = cell, Rooms = new FloodRoom[active.Count] };
         var openings = new Dictionary<(int, int, bool), FloodOpening>();
+        // In walls: by what is behind, axis, side and place, the cells of the plane, across and upwards
+        var faces = new Dictionary<(int To, int Axis, int Sign, int At), List<(int H, int V)>>();
+        Vector3 steep = Vector3.Abs(up);
+        (int H, int V) Plane(int axis)
+        {
+            int h = (axis + 1) % 3, v = (axis + 2) % 3;
+            return steep.GetDim(h) > steep.GetDim(v) ? (v, h) : (h, v);
+        }
         for (int k = 0; k < active.Count; k++)
         {
             var region = regions[active[k]];
@@ -512,6 +581,9 @@ public sealed class Flood
             room.Step = (top - bottom) / count;
             var inside = new double[count + 2];
             openings.Clear();
+            faces.Clear();
+            Vector3 door = Vector3.Zero;
+            float doors = 0;
             for (int q = region.First; q < region.First + region.Count; q++)
             {
                 int i = queue[q];
@@ -542,6 +614,16 @@ public sealed class Flood
                     o.Height = (o.Height * o.Area + high * area) / (o.Area + area);
                     o.Area += area;
                     openings[key] = o;
+                    if (behind == 0)
+                    {
+                        door += at * area;
+                        doors += area;
+                    }
+                    if (steep.GetDim(a) > 0.7f) continue;       // in a floor or a ceiling
+                    var plane = (behind, a, sign, c[a]);
+                    if (!faces.TryGetValue(plane, out var cells)) faces[plane] = cells = new List<(int, int)>();
+                    var (across, upwards) = Plane(a);
+                    cells.Add((c[across], c[upwards]));
                 }
             }
             room.Below = new float[count + 1];
@@ -553,6 +635,33 @@ public sealed class Flood
             }
             room.Openings = new FloodOpening[openings.Count];
             openings.Values.CopyTo(room.Openings, 0);
+            room.Door = doors > 0 ? door / doors : 0.5f * (room.Low + room.High);
+            room.Sea = sea;
+            var mouths = new List<FloodMouth>();
+            foreach (var f in faces)
+            {
+                var (across, upwards) = Plane(f.Key.Axis);
+                foreach (var m4 in Mouths(f.Value, cell))
+                {
+                    var mouth = new FloodMouth { To = f.Key.To };
+                    Vector3 at = g.Origin, side = Vector3.Zero, high = Vector3.Zero;
+                    at.SetDim(f.Key.Axis, at.GetDim(f.Key.Axis) + (f.Key.At + (f.Key.Sign > 0 ? 1 : 0)) * cell);
+                    at.SetDim(across, at.GetDim(across) + 0.5f * (m4.X + m4.Y + 1) * cell);
+                    at.SetDim(upwards, at.GetDim(upwards) + 0.5f * (m4.Z + m4.W + 1) * cell);
+                    side.SetDim(across, 0.5f * (m4.Y - m4.X + 1) * cell);
+                    high.SetDim(upwards, 0.5f * (m4.W - m4.Z + 1) * cell);
+                    mouth.At = at;
+                    mouth.Along = side;
+                    mouth.In.SetDim(f.Key.Axis, -f.Key.Sign);
+                    float middle = Vector3.Dot(up, at), half = Math.Abs(Vector3.Dot(up, high));
+                    mouth.Low = middle - half;
+                    mouth.High = middle + half;
+                    mouths.Add(mouth);
+                }
+            }
+            mouths.Sort((a, b) => (b.Along.Length() * (b.High - b.Low)).CompareTo(a.Along.Length() * (a.High - a.Low)));
+            if (mouths.Count > MostMouths) mouths.RemoveRange(MostMouths, mouths.Count - MostMouths);
+            room.Mouths = mouths.ToArray();
             room.From = new KeyValuePair<int, float>[took.Count];
             int n = 0;
             foreach (var t in took)

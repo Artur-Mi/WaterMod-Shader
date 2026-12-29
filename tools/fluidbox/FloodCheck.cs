@@ -172,6 +172,23 @@ namespace FluidBox
             // The hole's own block was steel, a quarter of which counted as the room's
             say("flooding: what the test room holds, by hand", Math.Abs(room.Total / (volume + area * Block / 4) - 1), 0.01, "");
             say("flooding: how large its hole is", Math.Abs(room.Openings.Where(o => o.To == 0).Sum(o => o.Area) / area - 1), 0.01, "");
+            // Where the drawing joins its water to the sea's (FloodLay.LayMouths): one hole, half a metre into the wall
+            var mouth = room.Mouths.Length == 1 ? room.Mouths[0] : default;
+            var there = new Vector3(-1.875f, 2.5f, 2.5f);
+            say("flooding: where its hole is", room.Mouths.Length != 1 ? 99 : Math.Max(Vector3.Distance(mouth.At, there), Vector3.Distance(room.Door, there)), 0.35, "m");
+            say("flooding: how wide and high that is", Math.Abs(2 * mouth.Along.Length() * (mouth.High - mouth.Low) / area - 1), 0.01, "");
+            say("flooding: which way it leads in", Vector3.Distance(mouth.In, Vector3.Right) + Math.Abs(mouth.Along.X) + Math.Abs(mouth.Along.Y) + mouth.To, 1e-4, "");
+            int Joined(float level, float seaThere)
+            {
+                room.Level = level; room.Sea = seaThere;
+                var all = new[] { room.Surface(up, holed.Flood.Cell) };
+                return ClientPlugin.Render.FloodLay.LayMouths(all, 0, 0, up, MatrixD.Identity, Vector3D.Zero, new Vector4[ClientPlugin.Render.FloodLay.Rows], 0);
+            }
+            float levelThen = room.Level, seaThen = room.Sea;
+            // The sea higher, lower, a wave under the sill; under water on both sides; both far under the sill; the room drawn by the simulation is not asked
+            bool right = Joined(2, 3) == 1 && Joined(3, 2) == 1 && Joined(0, 0.5f) == 1 && Joined(4.5f, 5) == 0 && Joined(-1, -1) == 0;
+            room.Level = levelThen; room.Sea = seaThen;
+            say("flooding: when its water is joined to the sea's", right ? 0 : 1, 0, "wrong");
             say("flooding: water in it at first", room.Water, 0.01, "m3");
             // By hand: as long as the water stands under the hole, the sea stands h over each quarter of a metre of it; then the root law
             double level = floor, held = 0, time = 0, dt = 0.001;

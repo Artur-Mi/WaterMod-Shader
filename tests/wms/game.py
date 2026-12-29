@@ -214,12 +214,11 @@ Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
 FLOOD = """
 string text = "rooms=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
-foreach (var e in (IEnumerable)Static("Bridge.DryRooms", "entries")) if (Get(e, "Grid") == Boat) sea = N(Convert.ToSingle(Get(e, "Sea")));
 foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
 {
     var flood = Get(Get(g, "Volume"), "Flood"); if (flood == null) { text = text.Replace("dry=False", "dry=True"); break; }
     var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
-    text = "rooms=" + rooms.Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False";
+    text = "rooms=" + rooms.Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False"; sea = N(Convert.ToSingle(Get(r, "Sea")));
 }
 Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
 """

@@ -80,6 +80,7 @@ public sealed class HullBox
     // ---- the box around a room that floods (D22)
 
     private const float Tilt = 0.75f, Bob = 1;          // m: how far the ship may lean and rise before the room's walls leave the box
+    private const float RoomHighest = 1.5f;             // m: as Highest, for the sea before its hole; it may sink twice as far where it runs in
     private const float LeastAir = 1.5f, MostAir = 3;   // m of box over the sea
     private const float Deepest = 3;                    // m of sea over a room's ceiling; under more, it is let in as if there were no more
 
@@ -106,7 +107,7 @@ public sealed class HullBox
         {
             if (dx < 0.5f && !fine) continue;
             Dx = dx;
-            Highest = dx;
+            Highest = RoomHighest;
             int rest = Cells(Math.Max(-bottom - sunk + Bob, 2), dx);
             Rest = rest * dx;
             // The strip where the sea is kept calm and filled up must end before the room's walls: BurstRoom leaves 3 m for it

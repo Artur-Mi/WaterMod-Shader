@@ -430,7 +430,7 @@ float4 WaterSurfacePS(float4 position)
     float3 burstSlope = 0, burstShape = 0;
 #ifdef DRY_ROOMS
     // M8 step 7b: the water in a flooding room (FloodPS.hlsl). No swell, only what the water coming in stirs up.
-    float churned = 0;
+    float churned = 0, roomRise = 0;        // m over the room's level
     float2 churnedAt = 0;       // metres along two axes of the grid, for the foam to lie still in it
     bool burst = false;         // the simulation's water in it (BurstPS.hlsl), with its own shape and foam
     [branch] if (swell.w > 0.5 * ROOM_WATER)
@@ -450,8 +450,13 @@ float4 WaterSurfacePS(float4 position)
         }
         else
         {
-            churned = swell.x;
-            uint g = (uint)(swell.z + 0.5);
+            uint g = (uint)swell.z;
+            churned = saturate((swell.z - g) / 0.9);
+            // It slopes where it meets the sea in a hole
+            float3 s, t;
+            LevelAxes(g, up, s, t);
+            burstSlope = s * swell.x + t * swell.y;
+            roomRise = swell.w - ROOM_WATER;
             float3 q = DryPoint(g, P) / length(DryRow[3 * g].xyz), a = abs(DryUp[g].xyz);
             churnedAt = a.y >= max(a.x, a.z) ? q.xz : a.x >= a.z ? q.yz : q.xy;
             strength *= lerp(0.12, 0.9, churned);
@@ -686,9 +691,11 @@ float4 WaterSurfacePS(float4 position)
     // The part inside a watertight room is no water (seen from above through a window or a hatch of glass).
     float3 intoWater = normalize(behind - P + V * -1e-4);
     float unusedLead;
-    bool behindDry = !burst && DryAt(behind - intoWater * 0.02);
-    [branch] if (!burst)
-        pathBehind = max(pathBehind - DryAlong(P, intoWater, 0, pathBehind, unusedLead), 0);
+    // Where it slopes up to a hole it stands over its room's level: down to that all is water, though the room's cells say air
+    float raisedPath = roomRise > 0 ? min(roomRise / max(-dot(intoWater, up), 0.05), pathBehind) : 0;
+    bool behindDry = !burst && raisedPath < pathBehind && DryAt(behind - intoWater * 0.02);
+    [branch] if (!burst && raisedPath < pathBehind)
+        pathBehind = max(pathBehind - DryAlong(P, intoWater, raisedPath, pathBehind, unusedLead), 0);
 #endif
     // Calm the shallows: normals and specular settle where the water thins to nothing.
     calm = above ? saturate(pathBehind / (WaterParams.y * 2.5)) : 1;

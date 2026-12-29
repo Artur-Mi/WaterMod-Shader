@@ -58,7 +58,6 @@ public static class DryRooms
         public Vector3 Up;
         public float Level;
         public double Above = double.NaN;       // m, the grid's middle over the sea, evened out
-        public float Sea;                       // where it stands now, along Flood.Up
         public int SettledAt = int.MaxValue;    // tick from which on a change is a flood
     }
 
@@ -268,10 +267,20 @@ public static class DryRooms
 
     private static double OverTheSea(MyCubeGrid grid, out Vector3 localUp, out Vector3 localCentre, out long planet)
     {
-        planet = 0;
         Vector3D centre = grid.PositionComp.WorldAABB.Center;
+        double above = OverTheSea(centre, out Vector3D up, out planet);
+        MatrixD back = MatrixD.Transpose(grid.WorldMatrix);
+        localUp = (Vector3)Vector3D.TransformNormal(up, back);
+        localCentre = (Vector3)Vector3D.TransformNormal(centre - grid.WorldMatrix.Translation, back);
+        return above;
+    }
+
+    /// <summary>How high a point is over the nearest sea with its waves (m).</summary>
+    private static double OverTheSea(Vector3D centre, out Vector3D up, out long planet)
+    {
+        planet = 0;
         double best = double.MaxValue, above = 0;
-        Vector3D up = Vector3D.Up;
+        up = Vector3D.Up;
         foreach (var w in WaterModBridge.Current.Waters)
         {
             Vector3D dir = centre - w.Center;
@@ -287,9 +296,6 @@ public static class DryRooms
             up = dir;
             planet = w.PlanetId;
         }
-        MatrixD back = MatrixD.Transpose(grid.WorldMatrix);
-        localUp = (Vector3)Vector3D.TransformNormal(up, back);
-        localCentre = (Vector3)Vector3D.TransformNormal(centre - grid.WorldMatrix.Translation, back);
         return above;
     }
 
@@ -300,9 +306,11 @@ public static class DryRooms
     private static void Rise(Entry entry)
     {
         var flood = entry.Volume.Flood;
-        double above = OverTheSea(entry.Grid, out _, out Vector3 localCentre);
-        entry.Sea = Vector3.Dot(flood.Up, localCentre) - (float)above;
-        flood.Run(1f / 60, entry.Sea);
+        // The sea at each room's own holes: over a long station a wave is up at one end and down at the other
+        MatrixD world = entry.Grid.WorldMatrix;
+        foreach (var r in flood.Rooms)
+            r.Sea = Vector3.Dot(flood.Up, r.Door) - (float)OverTheSea(Vector3D.Transform((Vector3D)r.Door, world), out _, out _);
+        flood.Run(1f / 60);
         if (flood.Changed)
             entry.ReadAt = Math.Min(entry.ReadAt, tick - ReadEvery);     // a room is the sea now, or dry: ask at once
     }
@@ -336,7 +344,7 @@ public static class DryRooms
             {
                 burstRoom = flood.Burst;
                 var room = flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
-                burstTime.Next(room, burstIn.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60);
+                burstTime.Next(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60);
             }
             if (!burstTime.Running) EndBurst();
         }
@@ -344,7 +352,7 @@ public static class DryRooms
             foreach (var x in entries)
             {
                 var flood = x.Volume?.Flood;
-                if (flood?.Burst == null || x.Grid.Closed || !BurstTime.Starts(flood.Rooms[flood.BurstNumber - Flood.FirstNumber], x.Sea, Speed(x.Grid), Distance(x.Grid, flood.Burst, eye)))
+                if (flood?.Burst == null || x.Grid.Closed || !BurstTime.Starts(flood.Rooms[flood.BurstNumber - Flood.FirstNumber], flood.Rooms[flood.BurstNumber - Flood.FirstNumber].Sea, Speed(x.Grid), Distance(x.Grid, flood.Burst, eye)))
                     continue;
                 burstTime.Start();
                 burstIn = x;
