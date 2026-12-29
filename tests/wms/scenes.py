@@ -34,6 +34,7 @@ class Scene:
     water_hole: bool = False           # M8 step 7b: the same room with a hole across the waterline: the sea and the room's water must meet in it
     blast: bool = False                # with sinking: explosions make the holes
     film: str = ""                     # with sinking: no pictures but one film; dives: its camera goes down after her, stays: it does not
+    liner: bool = False                # with sinking: a ship of 200 m
     sinking: bool = False              # M8 step 7b: a ship that floats by itself is holed twice, floods and sinks
     mirrors: bool = False              # what the sea mirrors of ground and trees, and what that costs
     groups: tuple = field(default=())
@@ -61,6 +62,7 @@ SCENES = [
     Scene("blast", "the same ship, holed by an explosion beside her bow hold and then broken by a larger one amidships (M8 step 7b)", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, blast=True, groups=("hull", "ships")),
     Scene("filmsinking", "a film of `sinking`: the camera goes under with her", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, film="dives", groups=("film",)),
     Scene("filmblast", "a film of `blast`, from above until the foam is gone", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, blast=True, film="stays", groups=("film",)),
+    Scene("filmliner", "a film of a ship of 200 m that floods and goes down: from near where the sea meets her deck, and from where all of her is seen", (-60, 30, -90), (0, 0, 0), settings="HullWater=true", sinking=True, liner=True, film="stays", groups=("film",)),
     Scene("boatwindow", "an open boat's windows in shallow water, from over its hold and from outside (M8 step 7b)", (0, 8, -35), (0, -2, 30), place="shore", boat_windows=True, groups=("hull", "underwater")),
     Scene("shipshadow", "the shadow of a hovering ship on shallow and on deep water, and a boat's", (0, 8, -35), (0, -2, 30), place="shore", sun=(0.6, 1, 0.3), ship_shadow=True, groups=("surface", "ships")),
     Scene("openboat", "an open boat: the sea stays outside its rail (M8 step 4)", (-11, 7, 11), (0, 0, 0), open_boat=True, groups=("hull", "ships")),

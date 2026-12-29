@@ -215,7 +215,7 @@ Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
 # A film of the ship (Filmer, helpers.cs), from now on until FILMED
 FILMER = """
-var filmer = new Filmer { Grid = Boat, Folder = $folder$, Dives = $dives$ }; MySession.Static.RegisterComponent(filmer, MyUpdateOrder.AfterSimulation, 0); AppDomain.CurrentDomain.SetData("wms-filmer", filmer);
+var filmer = new Filmer { Grid = Boat, Folder = $folder$, Dives = $dives$, Size = $size$, Spot = $spot$ }; MySession.Static.RegisterComponent(filmer, MyUpdateOrder.AfterSimulation, 0); AppDomain.CurrentDomain.SetData("wms-filmer", filmer);
 """
 
 FILMED = """
@@ -247,6 +247,7 @@ grid.GridSizeEnum = MyCubeSize.Large; grid.IsStatic = false; grid.DisplayName = 
 for (int x = 0; x < 11; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 5; z++)
     if (x == 0 || x == 6 || x == 10 || y % 4 == 0 || z % 4 == 0)
         grid.CubeBlocks.Add(Block("CubeBlock", y == 0 || y == 1 && z % 4 == 0 && x > 1 && x < 10 ? "LargeHeavyBlockArmorBlock" : "LargeBlockArmorBlock", x, y, z));
+AppDomain.CurrentDomain.SetData("wms-mid", null);
 foreach (int x in new[] { 9, 1 })
 {
     grid.CubeBlocks.Add(Block("AirVent", "", x, 3, 3)); grid.CubeBlocks.Add(Block("InteriorLight", "SmallLight", x == 9 ? 8 : 3, 3, 2, Base6Directions.Direction.Down, Base6Directions.Direction.Forward));
@@ -260,18 +261,45 @@ MySession.Static.RegisterComponent(flooder, MyUpdateOrder.BeforeSimulation, 0); 
 for (int i = 0; i < 900; i++) yield return null;
 """
 
+# A ship of 200 x 20 x 17.5 m (80 x 7 x 8 blocks and a house): a bow that narrows, two rows of heavy blocks as ballast, a bulkhead: holds of about 11000 and 18000 m3.
+LINER = """
+var world = MySession.Static.Settings; if (AppDomain.CurrentDomain.GetData("wms-oxygen") == null) AppDomain.CurrentDomain.SetData("wms-oxygen", new[] { world.EnableOxygen, world.EnableOxygenPressurization });
+world.EnableOxygen = world.EnableOxygenPressurization = true;
+var grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(typeof(MyObjectBuilder_CubeGrid));
+grid.GridSizeEnum = MyCubeSize.Large; grid.IsStatic = false; grid.DisplayName = "WaterShader boat"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene;
+int L = 80, H = 7, B = 8, wall = 49; var holds = new[] { new List<Vector3I>(), new List<Vector3I>() };
+Func<int, int, int, bool> her = (x, y, z) => { int s = Math.Max(0, (x - 69) / 3); return x >= 0 && x < L && y >= 0 && y < H && z >= s && z < B - s; };
+for (int x = 0; x < L; x++) for (int y = 0; y < H; y++) for (int z = 0; z < B; z++)
+{
+    if (!her(x, y, z)) continue;
+    bool shell = x == wall || y < 2 || !her(x - 1, y, z) || !her(x + 1, y, z) || !her(x, y + 1, z) || !her(x, y, z - 1) || !her(x, y, z + 1);
+    if (shell) grid.CubeBlocks.Add(Block("CubeBlock", y == H - 1 ? "LargeBlockArmorBlock" : "LargeHeavyBlockArmorBlock", x, y, z)); else holds[x > wall ? 0 : 1].Add(new Vector3I(x, y, z));
+}
+for (int x = 14; x < 26; x++) for (int y = H; y < H + 4; y++) for (int z = 2; z < 6; z++) if (y < H + 2 || x > 17 && x < 24) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, y, z));
+for (int x = 60; x < 64; x++) for (int z = 2; z < 6; z++) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, H, z));
+foreach (int x in new[] { 60, 20 }) grid.CubeBlocks.Add(Block("AirVent", "", x, H - 2, 3));
+grid.CubeBlocks.Add(Block("BatteryBlock", "LargeBlockBatteryBlock", 20, 2, 3)); ((MyObjectBuilder_BatteryBlock)grid.CubeBlocks.Last()).CurrentStoredPower = 1;
+var mid = new Vector3D(L - 1, H - 1, B - 1) * 1.25; AppDomain.CurrentDomain.SetData("wms-mid", mid);
+var place = Place($place$); grid.PositionAndOrientation = new MyPositionAndOrientation(At($place$, -mid), place.Forward, place.Up);
+if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the ship");
+var flooder = new Flooder { Grid = Boat, Holds = holds.Select(h => h.ToArray()).ToArray(), Wall = wall * 2.5 };
+MySession.Static.RegisterComponent(flooder, MyUpdateOrder.BeforeSimulation, 0); AppDomain.CurrentDomain.SetData("wms-flooder", flooder);
+for (int i = 0; i < 900; i++) yield return null;
+"""
+
 # How it lies: its middle over the calm sea (m), bow up and heel (degrees), m/s, how full its holds are, whether the mod still lifts them
 FERRY_LIES = """
-var f = AppDomain.CurrentDomain.GetData("wms-flooder"); var m = Boat.WorldMatrix; var p = Vector3D.Transform(new Vector3D(12.5, 5, 5), m) - Arena.PositionComp.GetPosition(); var up = Vector3D.Normalize(p); var wet = (double[])Get(f, "Wet");
+var f = AppDomain.CurrentDomain.GetData("wms-flooder"); var m = Boat.WorldMatrix; var p = Vector3D.Transform(Mid, m) - Arena.PositionComp.GetPosition(); var up = Vector3D.Normalize(p); var wet = (double[])Get(f, "Wet"); var holds = (Vector3I[][])Get(f, "Holds");
+double sea = (double)Get(Sea, "Radius"), top = new BoundingBoxD(Boat.PositionComp.LocalAABB.Min, Boat.PositionComp.LocalAABB.Max).GetCorners().Max(c => (Vector3D.Transform(c, m) - Arena.PositionComp.GetPosition()).Length()) - sea;
 Console.Write(string.Join("|", "height=" + N(p.Length() - (double)Get(Sea, "Radius")), "bow=" + N(Math.Asin(Vector3D.Dot(m.Right, up)) * 180 / Math.PI), "heel=" + N(Math.Asin(Vector3D.Dot(m.Backward, up)) * 180 / Math.PI), "speed=" + N(Boat.Physics.LinearVelocity.Length()),
-  "fore=" + N(wet[0]), "aft=" + N(wet[1]), "sealed=" + Boat.IsRoomAtPositionAirtight(new Vector3I(8, 2, 2)) + "," + Boat.IsRoomAtPositionAirtight(new Vector3I(3, 2, 2)), "lift=" + N((double)Get(f, "Lift")), "tons=" + N(Boat.Physics.Mass / 1000)));
+  "fore=" + N(wet[0]), "aft=" + N(wet[1]), "top=" + N(top), "sealed=" + string.Join(",", holds.Select(h => Boat.IsRoomAtPositionAirtight(h[h.Length / 2]))), "lift=" + N((double)Get(f, "Lift")), "tons=" + N(Boat.Physics.Mass / 1000)));
 """
 
 # A camera that goes with it: level, x its way ahead, or fixed to its blocks (from the middle of the first block)
 FOLLOW = """
 for (int i = 0; i < 4; i++)
 {
-    var m = Boat.WorldMatrix; var c = Arena.PositionComp.GetPosition(); var p = Vector3D.Transform(new Vector3D(12.5, 5, 5), m) - c; var up = Vector3D.Normalize(p); var ahead = Vector3D.Normalize(Vector3D.Reject(m.Right, up));
+    var m = Boat.WorldMatrix; var c = Arena.PositionComp.GetPosition(); var p = Vector3D.Transform(Mid, m) - c; var up = Vector3D.Normalize(p); var ahead = Vector3D.Normalize(Vector3D.Reject(m.Right, up));
     AppDomain.CurrentDomain.SetData("wms-ferry", $inside$ ? m : new MatrixD { Right = ahead, Up = up, Backward = Vector3D.Cross(ahead, up), M44 = 1, Translation = c + up * (double)Get(Sea, "Radius") });
     Look("ferry", $eye$, $target$); if (i < 3) yield return null;
 }
@@ -279,7 +307,7 @@ for (int i = 0; i < 4; i++)
 
 # The block of a side wall that the waterline crosses, near this x
 AT_SEA = """
-double best = 1e9; int y = 2; for (int k = 1; k < 4; k++) { var p = Vector3D.Transform(new Vector3D($x$ * 2.5, k * 2.5, 0), Boat.WorldMatrix) - Arena.PositionComp.GetPosition(); double d = Math.Abs(p.Length() - (double)Get(Sea, "Radius")); if (d < best) { best = d; y = k; } }
+double best = 1e9; int y = 2; for (int k = $low$; k <= $high$; k++) { var p = Vector3D.Transform(new Vector3D($x$ * 2.5, k * 2.5, 0), Boat.WorldMatrix) - Arena.PositionComp.GetPosition(); double d = Math.Abs(p.Length() - (double)Get(Sea, "Radius")); if (d < best) { best = d; y = k; } }
 Console.Write(y + " " + N(best));
 """
 
@@ -289,6 +317,12 @@ var was = (bool[])AppDomain.CurrentDomain.GetData("wms-oxygen"); if (was != null
 
 HOLE = """
 var at = Vector3I.Round($at$); if (!Boat.CubeExists(at)) throw new Exception("no block there"); Boat.RazeBlock(at); for (int i = 0; i < 5; i++) yield return null; Console.Write(!Boat.CubeExists(at));
+"""
+
+# A hole of many blocks in the side at z = 0: between two corners. Written: how many are gone
+RAZE = """
+var all = new List<Vector3I>(); var a = Vector3I.Round($from$); var b = Vector3I.Round($to$); for (int x = a.X; x <= b.X; x++) for (int y = a.Y; y <= b.Y; y++) all.Add(new Vector3I(x, y, 0));
+all.RemoveAll(c => !Boat.CubeExists(c)); Boat.RazeBlocks(all); for (int i = 0; i < 5; i++) yield return null; Console.Write(all.Count(c => !Boat.CubeExists(c)));
 """
 
 # An explosion as the game makes them. Written: blocks that are gone from the ship, and parts that broke off
@@ -1146,8 +1180,8 @@ def _told(mcp, script):
     return dict(x.split("=", 1) for x in mcp.run(script, timeout=20).split("|"))
 
 
-def _afloat(mcp):
-    """(faults, how she lies): waits until the ship floats by herself, her holds dry and sealed."""
+def _afloat(mcp, off=2):
+    """(faults, how she lies): waits until the ship floats by herself, her holds dry and sealed. off: m her middle may lie over or under the sea."""
     for _ in range(25):                                      # as in _flooding
         state, at = _told(mcp, FLOOD), _told(mcp, FERRY_LIES)
         if state["dry"] == "True" and at["sealed"] == "True,True" or state["flood_failed"] == "True":
@@ -1157,13 +1191,13 @@ def _afloat(mcp):
         return [f"its holds are not dry and sealed at first ({state}, {at})"], at
     mcp.run(WAIT, timeout=90, ticks=600)
     at = _told(mcp, FERRY_LIES)
-    return [f"it does not float with its middle near the waterline ({at})"] if abs(float(at["height"])) > 2 or abs(float(at["bow"])) > 10 else [], at
+    return [f"it does not float with its middle near the waterline ({at})"] if abs(float(at["height"])) > off or abs(float(at["bow"])) > 10 else [], at
 
 
 def _hole(mcp, blast, hold):
     """Breaks the block at the waterline of this hold, or lets an explosion do it."""
     x = 8 if hold == "fore" else 5 if blast else 3
-    y = int(mcp.run(AT_SEA, timeout=20, x=8 if hold == "fore" else 3).split()[0])
+    y = int(mcp.run(AT_SEA, timeout=20, x=8 if hold == "fore" else 3, low=1, high=3).split()[0])
     if blast:
         return mcp.run(BLAST, timeout=30, at=(x, y, 0 if hold == "fore" else 2), radius=4 if hold == "fore" else 9, damage=8000 if hold == "fore" else 200000)
     return mcp.run(HOLE, timeout=30, at=(x, y, 0))
@@ -1179,7 +1213,7 @@ def _film(mcp, scene, folder):
     if wrong: return wrong, {"afloat": at}
     frames = folder / "frames"
     frames.mkdir()
-    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=scene.film == "dives")
+    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=scene.film == "dives", size=(0, 0, 0), spot=0)
     try:
         mcp.run(WAIT, timeout=30, ticks=120)
         _hole(mcp, scene.blast, "fore")
@@ -1197,6 +1231,39 @@ def _film(mcp, scene, folder):
     seconds = 0 if WATCHED else _video(frames, folder / f"{scene.name}.mp4")
     now = {"pictures": taken, "seconds": seconds, "sank": at["height"]}
     return ([] if float(at["height"]) < -20 else [f"she did not go under ({at['height']} m)"]), now
+
+
+def _film_liner(mcp, scene, folder):
+    """(faults, numbers): the ship of 200 m, holed ahead and then aft, goes down in one film, tests/out/<scene>/<scene>.mp4. Judges that she floods and sinks, and that the sea closes over her in simulated water."""
+    wrong, at = _afloat(mcp, 6)
+    if wrong: return wrong, {"afloat": at}
+    now, way, faults, bursts, sinks, left = {"afloat": at}, [], [], 0, 0, 1
+    frames = folder / "frames"
+    frames.mkdir()
+    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=False, size=(200, 17.5, 20), spot=161)
+    began, holed = time.monotonic(), []
+    try:
+        mcp.run(WAIT, timeout=30, ticks=120)
+        for hold, x in (("fore", 62), ("aft", 28)):
+            y = int(mcp.run(AT_SEA, timeout=20, x=x + 2, low=3, high=5).split()[0])
+            holed.append(f"{hold}: {mcp.run(RAZE, timeout=30, **{'from': (x, y - 1, 0), 'to': (x + 5, y, 0)}).strip()} blocks at row {y}")
+            for n in range(80 if hold == "fore" else 160):
+                mcp.run(WAIT, timeout=60, ticks=60)
+                state, at = _told(mcp, FLOOD), _told(mcp, FERRY_LIES)
+                bursts, sinks = bursts + (state["burst"] == "True"), sinks + (state["sinks"] == "True")
+                way.append(f"{time.monotonic() - began:.0f} s: {float(at['height']):.1f} m, top {float(at['top']):.0f}, bow {float(at['bow']):.0f}, heel {float(at['heel']):.0f}, {float(at['speed']):.1f} m/s, fore {float(at['fore']) * 100:.0f} %, aft {float(at['aft']) * 100:.0f} %, "
+                           + ("burst" if state["burst"] == "True" else "under" if state["sinks"] == "True" else "-"))
+                if state["flood_failed"] == "True": faults.append("the flooding switched itself off"); break
+                if hold == "fore" and float(at["fore"]) > 0.9: break
+                if float(at["top"]) < -3 and (left := float(mcp.run(FOAM, timeout=20))) < 0.07: break
+            if faults or float(at["top"]) < -3: break
+    finally:
+        taken = int(mcp.run(FILMED, timeout=30))
+    seconds = 0 if WATCHED else _video(frames, folder / f"{scene.name}.mp4")
+    now.update({"holes": holed, "way": way, "bursts": f"{bursts} readings", "goes under": f"{sinks} readings", "foam left": left, "pictures": taken, "seconds": seconds, "sank": at["height"]})
+    if float(at["top"]) > -3: faults.append(f"she did not go under (her highest corner is at {at['top']} m)")
+    if not sinks: faults.append("the simulation did not show the sea closing over her")
+    return faults, now
 
 
 def _under_in_time(text):
@@ -1247,7 +1314,7 @@ def _sinking(mcp, scene, folder):
 
     shot("before", 7.5)
     for hold, x, most in (("fore", 8, 45), ("aft", 3, 45)):
-        y, off = mcp.run(AT_SEA, timeout=20, x=x).split()
+        y, off = mcp.run(AT_SEA, timeout=20, x=x, low=1, high=3).split()
         hole = f"row {y}, {off} m off the calm sea"
         if scene.blast:
             if hold == "aft": x = 5
@@ -1309,7 +1376,7 @@ def run(mcp, scene, log):
         if scene.boat:
             mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave)
         if scene.sinking:
-            mcp.run(FERRY, timeout=60, place=scene.place)
+            mcp.run(LINER if scene.liner else FERRY, timeout=90, place=scene.place)
         if scene.dry_room or scene.flooding or scene.water_hole:
             mcp.run(ROOM, timeout=60, place=scene.place)
         # the shaders come when the sea is first drawn, beside the game (13 s when none are shipped); the timer reports every 5 s
@@ -1398,7 +1465,7 @@ def run(mcp, scene, log):
             faults += wrong
             now.update(numbers)
         if scene.sinking:
-            wrong, numbers = (_film if scene.film else _sinking)(mcp, scene, folder)
+            wrong, numbers = (_film_liner if scene.liner else _film if scene.film else _sinking)(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.open_boat:

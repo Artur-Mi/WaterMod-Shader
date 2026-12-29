@@ -79,6 +79,8 @@ static MyObjectBuilder_CubeBlock Block(string type, string subtype, int x, int y
     var b = (MyObjectBuilder_CubeBlock)MyObjectBuilderSerializer.CreateNewObject(MyObjectBuilderType.Parse("MyObjectBuilder_" + type), subtype);
     b.Min = new SerializableVector3I(x, y, z); b.BlockOrientation = new SerializableBlockOrientation(forward, up); b.Owner = b.BuiltBy = MySession.Static.LocalPlayerId; return b;
 }
+// The middle of the ship that sinks, m from the middle of its first block
+static Vector3D Mid { get { return (Vector3D?)AppDomain.CurrentDomain.GetData("wms-mid") ?? new Vector3D(12.5, 5, 5); } }
 static MyCubeGrid Boat { get { return MyEntities.GetEntities().OfType<MyCubeGrid>().FirstOrDefault(g => !g.MarkedForClose && g.DisplayName == "WaterShader boat"); } }
 // Drives a grid round a circle through the place's origin, rolling, pitching and heaving: set each tick, whatever the physics say
 [MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
@@ -152,6 +154,7 @@ class Flooder : MySessionComponentBase
 class Filmer : MySessionComponentBase
 {
     public MyCubeGrid Grid; public string Folder; public bool Dives; public int Taken; public double Top;
+    public Vector3D Size; public double Spot;       // of a large ship (m), and where along her it looks as long as her deck is dry
     static readonly PropertyInfo Frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
     int ticks, last; long drawn; bool notes = true; double low = 6, far = 27, aim = -1; Vector3D? at; Vector3D ahead;
     public Filmer() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
@@ -159,9 +162,12 @@ class Filmer : MySessionComponentBase
     {
         if (Folder == null || Grid == null || Grid.MarkedForClose) return;
         var middle = Arena.PositionComp.GetPosition(); double radius = (double)Get(Sea, "Radius"); var m = Grid.WorldMatrix;
-        var p = Vector3D.Transform(new Vector3D(12.5, 5, 5), m) - middle; var up = Vector3D.Normalize(p); double height = p.Length() - radius;
+        var p = Vector3D.Transform(Mid, m) - middle; var up = Vector3D.Normalize(p); double height = p.Length() - radius;
         if (at == null) { at = up * radius; ahead = Vector3D.Normalize(Vector3D.Reject(m.Right, up)); }
         var corners = new Vector3D[8]; ((BoundingBoxD)Grid.PositionComp.LocalAABB).GetCorners(corners); Top = corners.Max(c => (Vector3D.Transform(c, m) - middle).Length()) - radius;
+        if (Size.X > 0) Along(middle, radius, m, up, height);
+        else
+        {
         double under = Dives ? MathHelper.Clamp((2 - Top) / 5, 0, 1) : 0; under *= under * (3 - 2 * under);
         // Softly: she rolls and pitches, the camera does not
         at = at.Value + (up * radius - at.Value) * 0.02; low += (MathHelper.Lerp(6, Top - 4, under) - low) * 0.025; far += (MathHelper.Lerp(27, 21, under) - far) * 0.02;
@@ -169,10 +175,24 @@ class Filmer : MySessionComponentBase
         double turn = 0.15 - 0.00012 * ticks++; var level = Vector3D.Normalize(Vector3D.Reject(ahead, up)); var side = Vector3D.Cross(level, up);
         MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, middle + at.Value + up * low - (side * Math.Cos(turn) + level * Math.Sin(turn)) * far);
         MySpectatorCameraController.Static.SetTarget(middle + at.Value + up * aim, up);
+        }
         if (Folder != "" && notes) try { Note(height); } catch (Exception e) { notes = false; System.IO.File.WriteAllText(Folder + "/steps-stopped.txt", e.ToString()); }      // only a record: it must not end the scene
         int now = MySession.Static.GameplayFrameCounter; long frame = (long)Frame.GetValue(null);
         if (Folder == "" || now - last < 2 || frame < drawn + 2) return;      // no folder: only to be watched
         VRageRender.MyRenderProxy.TakeScreenshot(new Vector2(0.8f), Folder + "/" + now + ".jpg", false, true, false); last = now; drawn = frame; Taken++;
+    }
+    // A large ship: from near where the sea meets her deck (rooms burst only for an eye within 60 m). While that closes over her, for 8 s out of 16 from where all of her is seen
+    void Along(Vector3D middle, double radius, MatrixD m, Vector3D up, double height)
+    {
+        Func<double, Vector3D> deck = x => Vector3D.Transform(new Vector3D(x - 1.25, Size.Y - 1.25, Size.Z / 2 - 1.25), m) - middle;
+        double bow = deck(Size.X).Length() - radius, stern = deck(0).Length() - radius;
+        if (bow < 0 != stern < 0) Spot = Size.X * stern / (stern - bow);
+        far = ticks++ == 0 ? Spot : far + (Spot - far) * 0.02;
+        var q = Vector3D.Normalize(deck(far)); var level = Vector3D.Normalize(Vector3D.Reject(ahead, up)); var side = Vector3D.Cross(level, up);
+        aim += (Math.Max(height, -6) - aim) * 0.03; low = (bool)Static("Render.HullFluid", "sinking") ? low + 1 : 0;
+        bool all = low % 960 >= 480; at = at.Value + (up * radius - at.Value) * 0.05;
+        MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, middle + (all ? at.Value + up * 28 - side * 105 + level * 25 : q * radius + up * 13 - side * 36 + level * 24));
+        MySpectatorCameraController.Static.SetTarget(middle + (all ? at.Value + up * aim : q * radius + up - level * 6), up);
     }
     // steps.csv beside the pictures: what the simulation was told at every tick. Its water boiled up once without a reason that was found (filmsinking, 2026-12-29)
     void Note(double height)
@@ -180,7 +200,7 @@ class Filmer : MySessionComponentBase
         string file = Folder + "/steps.csv"; Func<object, string> n = o => Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
         if (!System.IO.File.Exists(file)) System.IO.File.WriteAllText(file, "tick;height;bow speed;turning;room;sinking;calm;level;box down;step s;steps owed;hull at 0;hull spin;box move;room steps\n");
         var burst = Static("Bridge.DryRooms", "Burst"); var box = Static("Render.HullFluid", "box"); var h = Get(box, "H");
-        System.IO.File.AppendAllText(file, string.Join(";", new[] { MySession.Static.GameplayFrameCounter, height, Grid.Physics == null ? 0 : (object)Grid.Physics.GetVelocityAtPoint(Vector3D.Transform(new Vector3D(26, 5, 5), Grid.WorldMatrix)).Length(),
+        System.IO.File.AppendAllText(file, string.Join(";", new[] { MySession.Static.GameplayFrameCounter, height, Grid.Physics == null ? 0 : (object)Grid.Physics.GetVelocityAtPoint(Vector3D.Transform(new Vector3D(Size.X > 0 ? Size.X : 26, 5, 5), Grid.WorldMatrix)).Length(),
             Grid.Physics == null ? 0 : (object)Grid.Physics.AngularVelocity.Length(), burst == null ? -1 : Get(burst, "Number"), Static("Render.HullFluid", "sinking"), burst == null ? -1 : Get(burst, "Calm"), burst == null ? "" : Get(burst, "Level"),
             Get(box, "sunk"), Get(Static("Render.HullFluid", "k"), "Dt"), Static("Render.HullFluid", "halves"), Get(h, "HullAt0"), Get(h, "HullSpin"), Get(h, "BoxMove"), Static("Render.HullFluid", "roomSteps") }.Select(n)) + "\n");
     }
