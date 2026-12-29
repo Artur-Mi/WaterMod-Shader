@@ -220,7 +220,7 @@ foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, 
     var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
     text = "rooms=" + rooms.Length + "|holes=" + ((Array)Get(r, "Mouths")).Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False"; sea = N(Convert.ToSingle(Get(r, "Sea")));
 }
-Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
+Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|wreck=" + (Static("Bridge.DryRooms", "Burst") != null && !(bool)Static("Render.HullFluid", "RoomShown")) + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
 """
 
 # M8 step 7b: a ship that floats by itself, 11 x 5 x 5 blocks, a heavy bottom and a bulkhead: a hold of 3 blocks ahead, one of 5 behind it. The mod
@@ -1118,7 +1118,7 @@ def _sinking(mcp, scene, folder):
     """(faults, numbers): a ship that floats by itself, holed at the waterline ahead, then aft: it floods, goes down by the bow and sinks. The mod leaves out
     the water in it, the test adds that (Flooder). With scene.blast explosions make the holes: one beside the bow hold, then a larger one amidships that may break
     her in two. Pictures from outside, from near the hole and from in the hold; how they look is judged by eye."""
-    faults, now, dry = [], {}, []
+    faults, now, dry, wrecks = [], {}, [], 0
     flood = lambda: dict(x.split("=", 1) for x in mcp.run(FLOOD, timeout=20).split("|"))
     lies = lambda: dict(x.split("=", 1) for x in mcp.run(FERRY_LIES, timeout=20).split("|"))
     for _ in range(25):                                      # as in _flooding
@@ -1157,8 +1157,10 @@ def _sinking(mcp, scene, folder):
             way.append(f"{float(at['height']):.1f} m, bow {float(at['bow']):.0f}, heel {float(at['heel']):.0f}, {float(at['speed']):.1f} m/s, {float(at[hold]) * 100:.0f} %")
             wet.append(float(at[hold]))
             bursts += state["burst"] == "True"
-            shot(f"{hold}_{n:02}_{'burst' if state['burst'] == 'True' else 'calm'}", (x - 5) * 2.5)
-            if wet[-1] > 0.98 and _looks_dry(folder, f"{hold}_{n:02}_"): dry.append(f"{hold}_{n:02}")
+            wrecks += state["wreck"] == "True"
+            shot(f"{hold}_{n:02}_{'burst' if state['burst'] == 'True' else 'wreck' if state['wreck'] == 'True' else 'calm'}", (x - 5) * 2.5)
+            # The larger explosion leaves no hold to look around in
+            if not (scene.blast and hold == "aft") and wet[-1] > 0.98 and _looks_dry(folder, f"{hold}_{n:02}_"): dry.append(f"{hold}_{n:02}")
             if state["flood_failed"] == "True" or float(at["height"]) < -20 or wet[-1] > 0.98 and n > 5 and wet[-4] > 0.98:
                 break
             if scene.blast and hold == "fore" and (wet[-1] > 0.25 or n > 3): break      # the second one while she still fills
@@ -1168,6 +1170,7 @@ def _sinking(mcp, scene, folder):
         if max(wet) < (0.05 if scene.blast and hold == "fore" else 0.5): faults.append(f"{hold}: it did not flood ({max(wet) * 100:.0f} %)")
         if state["flood_failed"] == "True": faults.append("the flooding switched itself off"); break
         if float(at["height"]) < -20: break
+    now["runs out"] = f"{wrecks} readings"
     if dry: faults.append("a full hold looks dry from inside: " + ", ".join(dry))
     now["flood_failed"], now["sank"] = state["flood_failed"], at["height"]
     if float(at["height"]) > float(now["afloat"]["height"]) - 1: faults.append("with its holds holed it does not go down")

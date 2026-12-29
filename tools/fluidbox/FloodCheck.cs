@@ -214,6 +214,31 @@ namespace FluidBox
                 double took = 0;
                 for (; took < 9 && fade.Running; took += Tick) fade.Next(twice.Flood.Rooms[0], sea, 0, 10, Tick, goes);
                 say($"blast: a second hit from another side, the simulation calms in {took:0.0} s", twice.Flood?.Burst != null && !goes && took > 2 && took < 3 ? 0 : 1, 0, "wrong");
+                // All of one end is gone, and the deck: no room any more. The same box runs out with the walls that are left
+                {
+                    bool Steel(Vector3I p) => p.X >= -1 && p.X <= 3 && p.Y >= -1 && p.Y < m.Y && p.Z >= -1 && p.Z <= m.Z && (p.X == -1 || p.Y == -1 || p.Z == -1 || p.Z == m.Z);
+                    var shape = DryShape.Read(new Vector3I(-1, -1, -1), new Vector3I(3, m.Y - 1, m.Z), Block, Steel, (p, q) => Steel(p) || Steel(q));
+                    var rest = Again(shape, up, sea, leaking);
+                    var was = leaking.Flood.Burst;
+                    var left = BurstRoom.Wreck(shape, rest, was);
+                    Vector3 Middle(int x, int y, int z) => new Vector3(x, y, z) * Block;
+                    float inWall = Math.Max(left.Open.At(Middle(-1, 1, 1)), left.Open.At(Middle(1, -1, 1))), free = Math.Min(left.Open.At(Middle(m.X, 1, 1)), left.Open.At(Middle(1, m.Y, 1)));
+                    say("blast: it runs out in the same box", left.GoesOnFrom(was) && left.Open.Size == was.Open.Size && left.Low == was.Low ? 0 : 1, 0, "wrong");
+                    say("blast: the walls that are left are there, those that are gone are not", inWall < -0.5f && free > 0.5f ? 0 : 1, 0, "wrong");
+                    var runsOut = new BurstTime();
+                    runsOut.Start();
+                    // So wide a hole fills it by hand within a second: the level is up while the sea still runs in
+                    var filled = leaking.Copy().Flood.Rooms[0];
+                    filled.Water = 0.99 * filled.Total;
+                    for (int i = 0; i < 10; i++) runsOut.Next(filled, sea, 1, 10, Tick);
+                    double lasts = 0, full = 0;
+                    for (; lasts < 20 && runsOut.Running; lasts += Tick)
+                    {
+                        runsOut.Wreck(1, 10, Tick);
+                        if (runsOut.Calm == 0) full = lasts;
+                    }
+                    say($"blast: the sea runs in for {full:0.0} s, over after {lasts:0.0} s", full > 3.5 && full < 4.5 && lasts > 6 && lasts < 7 ? 0 : 1, 0, "wrong");
+                }
             }
 
             // Its time: starts in the nearly empty room, runs until the level is up, then fades; and gives way to a ship that sails off

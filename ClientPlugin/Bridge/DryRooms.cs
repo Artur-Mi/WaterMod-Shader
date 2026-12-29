@@ -378,7 +378,9 @@ public static class DryRooms
     private static BurstTime burstTime;
     private static Entry burstIn;
     private static BurstRoom burstRoom;
-    private static int burstNumber;             // of that room, in the grid's newest reading
+    private static int burstNumber;             // of that room, in the grid's newest reading; 0: it is gone
+    private static bool wrecked;
+    private static volatile BurstRoom wreck;    // what is left of it then, once that is worked out
 
     private static void EndBurst()
     {
@@ -386,6 +388,35 @@ public static class DryRooms
         burstIn = null;
         burstRoom = null;
         burst = null;
+        wrecked = false;
+        wreck = null;
+    }
+
+    /// <summary>
+    /// A ship blown open so wide that its hold is no room any more, or one that is full: the water is the sea's now. It does not stop at once,
+    /// but runs in over the walls that are left, and calms down.
+    /// </summary>
+    private static void FollowWreck(Vector3D eye)
+    {
+        burstNumber = 0;
+        if (!wrecked)
+        {
+            wrecked = true;
+            Log.Info($"Flooding: '{burstIn.Grid.DisplayName}': the room is the sea's now, the simulation runs out");
+            DryShape shape = burstIn.Shape;
+            DryVolume rooms = burstIn.Volume;
+            BurstRoom before = burstRoom;
+            if (shape != null)
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    // Without it the walls stay as they were for these few seconds
+                    try { wreck = BurstRoom.Wreck(shape, rooms, before); }
+                    catch (Exception e) { Log.Error(e, "What is left around a flooded room could not be worked out"); }
+                });
+        }
+        var left = wreck;
+        if (left != null && left.GoesOnFrom(burstRoom)) burstRoom = left;
+        burstTime.Wreck(Speed(burstIn.Grid), Distance(burstIn.Grid, burstRoom, eye), 1f / 60);
     }
 
     private static void FollowBurst(Vector3D eye)
@@ -401,8 +432,13 @@ public static class DryRooms
             else if (flood != null)
                 foreach (var r in flood.Rooms)
                     if (r.Hold && room == null) room = r;
-            if (!bursts || room == null || !on && flood.Burst != null && room.Number == flood.BurstNumber && BurstTime.Starts(room, room.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, flood.Burst, eye)))
+            // Another box, for the same room or, with that one gone, for the next
+            FloodRoom other = on || flood?.Burst == null ? null : flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
+            if (!bursts || burstIn.Grid.Closed || !entries.Contains(burstIn)
+                || other != null && (room == null || room == other) && BurstTime.Starts(other, other.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, flood.Burst, eye)))
                 burstTime.Running = false;
+            else if (room == null)
+                FollowWreck(eye);
             else
             {
                 if (on) burstRoom = flood.Burst;
@@ -450,11 +486,15 @@ public static class DryRooms
             velocity = grid.Physics.GetVelocityAtPoint(grid.WorldMatrix.Translation);
             spin = grid.Physics.AngularVelocity;
         }
-        var now = burstIn.Volume.Flood;
-        // Full, it has no surface any more. That of the last reading, in a ship that has turned since, would leave air under its highest corner
-        var its = now.Rooms[burstNumber - Flood.FirstNumber];
-        Vector3 level = its.Surface(now.Up, now.Cell).Middle;
-        if (its.Sea > its.Top) level += now.Up * (4 * MathHelper.Clamp((float)(its.Water / its.Total - 0.97) / 0.029f, 0, 1));
+        Vector3 level = 0.5f * (burstRoom.RoomLow + burstRoom.RoomHigh);
+        if (burstNumber != 0)
+        {
+            var now = burstIn.Volume.Flood;
+            // Full, it has no surface any more. That of the last reading, in a ship that has turned since, would leave air under its highest corner
+            var its = now.Rooms[burstNumber - Flood.FirstNumber];
+            level = its.Surface(now.Up, now.Cell).Middle;
+            if (its.Sea > its.Top) level += now.Up * (4 * MathHelper.Clamp((float)(its.Water / its.Total - 0.97) / 0.029f, 0, 1));
+        }
         burst = new BurstState
         {
             Ship = new HullState(grid.EntityId, planet, burstRoom.Open, burstIn.RenderId, grid.WorldMatrix, velocity, spin, ahead, up), Room = burstRoom,

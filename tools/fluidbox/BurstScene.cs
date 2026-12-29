@@ -210,13 +210,14 @@ namespace FluidBox
             }
             void Over(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1 = null) => Dispatch(cs, to, t0, t1, (2 * s.Nx + 3) / 4, (2 * s.Ny + 3) / 4, (2 * s.Nz + 3) / 4);
 
+            bool gone = false;
             // --calmlevel M: with --calm, the level it calms to stands so high over the sea (m), as after minutes of flooding
             float calmLevel = Program.F(o, "calmlevel", -99);
             BurstState State(float calm)
             {
                 Vector3 level = its.Surface(up, flood.Cell).Middle;
                 if (calm > 0 && calmLevel > -99) level.Y = Sea + calmLevel;
-                return new BurstState { Ship = ship, Room = room, Number = flood.BurstNumber, Level = level, Calm = calm };
+                return new BurstState { Ship = ship, Room = room, Number = gone ? 0 : flood.BurstNumber, Level = level, Calm = calm };
             }
             box.Place(ship, room, water, world);
             box.Step(ship, water, world, 1234.5);
@@ -269,8 +270,26 @@ namespace FluidBox
             var last = new Dictionary<string, double>();
             var from = world;
             if (sink) { steps = 30 * (int)Program.F(o, "seconds", 40); times = new float[0]; }
+            // --wreck S: after so long all that stands on her floor ahead of the first 5 m is gone, and the simulation runs out (BurstRoom.Wreck)
+            int wreckAt = (int)Math.Round(Program.F(o, "wreck", -1) * 30);
             for (int n = 1; n <= steps; n++)
             {
+                if (n == wreckAt)
+                {
+                    bool Left(Vector3I p) => Steel(p, true) && (p.Y == 0 || p.X < 3);
+                    room = BurstRoom.Wreck(DryShape.Read(Vector3I.Zero, new Vector3I(16, 3, 6), Block, Left, (p, q) => Left(p) || Left(q)), null, room);
+                    gone = true;
+                    ship = Ship(room.Open, world);
+                    hull.Use(box, room.Open);
+                    box.Place(ship, room, water, world);
+                    box.Step(ship, water, world, 1234.5);
+                    box.SetRoom(State(0), water, world, 1234.5);
+                    fluid.SendConstants();
+                    open = new FieldOnGpu(gpu, room.Open, s.Nx * s.Nz);
+                    gpu.Field = null;
+                    gpu.Run(swell, fluid.SimCb, (s.Nx * s.Nz + 255) / 256, new GpuBuffer[0], new[] { open.Swell }, fluid.HullCb);
+                    gpu.Field = open;
+                }
                 if (sink)
                 {
                     // Where it lies a step later, and how it moves there
@@ -376,6 +395,13 @@ namespace FluidBox
                     Console.WriteLine($"  {n / 30 - 4} to {n / 30} s: {Since(stepping)}; surface: {Since(drawing)}");
                 }
 
+                if (wreckAt > 0 && n >= wreckAt - 15 && n <= wreckAt + 165 && (n - wreckAt) % 15 == 0)
+                {
+                    var all = fluid.ReadParticles();
+                    int there = Count(all, box, s, out int stuck, out float fast);
+                    var wild = all.Where(p => p.PadP > 0).Select(p => Math.Sqrt(p.Vx * p.Vx + p.Vy * p.Vy + p.Vz * p.Vz)).OrderByDescending(v => v).Skip(200).First();
+                    Console.WriteLine($"    {(n - wreckAt) / 30f,4:0.0} s after the hull went: {there * s.Dx * s.Dx * s.Dx / 8,4:0} m3 where the room was, {all.Count(p => p.PadP > 0)} particles, {stuck} in a wall, fastest {fast:0.0} m/s, all but 200 under {wild:0.0}");
+                }
                 foreach (float at in times.Where(x => (int)Math.Round(x * 30) == n))
                 {
                     var parts = fluid.ReadParticles();

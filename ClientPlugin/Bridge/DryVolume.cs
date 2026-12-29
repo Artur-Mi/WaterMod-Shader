@@ -231,7 +231,7 @@ public sealed class DryVolume
     }
 
     /// <summary>Is anything solid in this cell of a position, for cells of a quarter, a half (or a whole: then the sides alone count)?</summary>
-    private static bool Solid(ulong walls, int x, int y, int z, int fine)
+    internal static bool Solid(ulong walls, int x, int y, int z, int fine)
     {
         if (fine == 4)
             return (walls >> (x + 4 * (y + 4 * z)) & 1) != 0;

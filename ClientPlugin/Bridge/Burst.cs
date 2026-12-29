@@ -174,6 +174,39 @@ public sealed class BurstRoom
         return true;
     }
 
+    /// <summary>
+    /// The room is gone: an explosion took so much around it that the sea has it. The same box with the walls that are left, for the water to run in over them.
+    /// </summary>
+    /// <param name="shape">the grid as it is now</param>
+    /// <param name="rooms">its rooms now, null: none. What is still dry stays shut</param>
+    public static BurstRoom Wreck(DryShape shape, DryVolume rooms, BurstRoom before)
+    {
+        int fine = Math.Max(1, (int)Math.Round(shape.Block / before.cell));
+        var g = new DryLattice(shape, fine);
+        Vector3I n = before.size, m = g.Size, away = Vector3I.Round((before.Low - g.Origin) / g.Cell);
+        var room = (BurstRoom)before.MemberwiseClone();
+        room.solid = new byte[before.solid.Length];
+        var now = new bool[before.solid.Length];
+        for (int z = 0, i = 0; z < n.Z; z++)
+        for (int y = 0; y < n.Y; y++)
+        for (int x = 0; x < n.X; x++, i++)
+        {
+            Vector3I c = away + new Vector3I(x, y, z);
+            if (c.X < 0 || c.Y < 0 || c.Z < 0 || c.X >= m.X || c.Y >= m.Y || c.Z >= m.Z) continue;
+            int b = c.X / fine + shape.Size.X * (c.Y / fine + shape.Size.Y * (c.Z / fine));
+            bool wall = (shape.Sides[b] & DryShape.ClosedBit) != 0 || shape.Walls[b] != 0 && DryVolume.Solid(shape.Walls[b], c.X % fine, c.Y % fine, c.Z % fine, fine);
+            if (!wall && rooms != null)
+            {
+                Vector3I r = Vector3I.Floor((g.Origin + (new Vector3(c) + 0.5f) * g.Cell - rooms.Origin) / rooms.Cell);
+                wall = rooms.NumberAt(r.X, r.Y, r.Z) != 0;
+            }
+            now[i] = wall;
+            room.solid[i] = (byte)(wall ? 2 : 0);
+        }
+        room.Open = new HullField(n, before.cell, before.Low, now);
+        return room;
+    }
+
     /// <summary>The same box around the same room: water that is in it stays.</summary>
     public bool GoesOnFrom(BurstRoom other) => other != null && other.Shut == Shut;
 }
@@ -186,7 +219,7 @@ public sealed class BurstState
     /// <summary>The ship, with the room's open walls as its volume.</summary>
     public HullState Ship;
     public BurstRoom Room;
-    /// <summary>What <see cref="DryVolume.Data"/> has in its cells.</summary>
+    /// <summary>What <see cref="DryVolume.Data"/> has in its cells. 0: the room is gone (<see cref="BurstRoom.Wreck"/>), all of it is the sea's.</summary>
     public int Number;
     /// <summary>No station: the water may pull it down.</summary>
     public bool Floats;
@@ -203,9 +236,10 @@ public struct BurstTime
     private const float Fresh = 0.12f;                          // of the room: with more in it a burst would start from water that is not there
     private const float MostSpeed = 6, Away = 60, FarAway = 90; // m/s; m from the room
     private const float Longest = 120, Fading = 2.5f;           // s
+    private const float Rushing = 4;                            // s: so long the sea runs in over a wreck (measured: tools/fluid.py surface --wreck)
 
     public bool Running;
-    private float calm, time;
+    private float calm, time, gone;
     public float Calm => calm * calm * (3 - 2 * calm);
 
     public static bool Starts(FloodRoom room, float sea, float speed, float distance) =>
@@ -218,6 +252,20 @@ public struct BurstTime
     {
         time += seconds;
         bool full = room.Water > 0.97f * room.Total, over = !on || room.Shut || full || sea - room.Level < CalmHead || time > Longest || speed > 1.5f * MostSpeed || distance > FarAway;
+        Fade(over, seconds);
+    }
+
+    /// <summary>Instead of <see cref="Next"/>, once the room is gone.</summary>
+    public void Wreck(float speed, float distance, float seconds)
+    {
+        // A hole that wide lets the level up within a second, and the room is full before its water has run in
+        if (gone == 0 && calm < 0.15f) calm = 0;
+        gone += seconds;
+        Fade(gone > Rushing || speed > 1.5f * MostSpeed || distance > FarAway, seconds);
+    }
+
+    private void Fade(bool over, float seconds)
+    {
         calm = over || calm > 0 ? calm + seconds / Fading : 0;
         if (calm >= 1) Running = false;
     }

@@ -288,13 +288,14 @@ public static class HullFluid
     /// <summary>After every step.</summary>
     private static void MakeSurface(MyRenderContext rc)
     {
+        roomSteps++;
+        if (burst.Number == 0) return;
         Clear(rc, roomSum);
         Run(rc, Kernel.RoomSplat, Groups(k.NumParticles), roomSum, t0: particles, t1: flag);
         RunIn(rc, Kernel.RoomField, surfaces[0], roomSum, flag);
         RunIn(rc, Kernel.RoomSmooth, surfaces[1], surfaces[0]);
         RunIn(rc, Kernel.RoomSmooth, surfaces[5 - surfaceNow], surfaces[1]);
         surfaceNow = 5 - surfaceNow;
-        roomSteps++;
     }
 
     /// <summary>Every frame, after <see cref="BlendPatch"/> and as that outside the timer's brackets.</summary>
@@ -423,6 +424,15 @@ public static class HullFluid
         args = sprayArgs;
         planetId = ship?.PlanetId ?? 0;
         return (PatchShown || RoomShown) && sprayThere && viewReady && Config.Current.HullSpray;
+    }
+
+    /// <summary>Going down is no sailing: the foam of a ship that sinks stays where she was.</summary>
+    private static bool SailsOff()
+    {
+        var its = HullShape.Current;
+        if (its == null) return false;
+        Vector3D v = its.Velocity;
+        return (v - box.Y * Vector3D.Dot(v, box.Y)).LengthSquared() > 4;
     }
 
     /// <summary>The trail goes on fading between two maps and after the ship has stopped. False: nothing left of it.</summary>
@@ -935,7 +945,7 @@ public static class HullFluid
                 double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
                 inRoom = !view && PrepareRoom(waters);
                 // The foam of a burst that is over fades first: another box would wipe it off at once
-                bool fading = !inRoom && burst == null && laidOutRoom != null && foamThere && foamSeconds < 10 && !(HullShape.Current?.Velocity.LengthSquared() > 4);
+                bool fading = !inRoom && burst == null && laidOutRoom != null && foamThere && foamSeconds < 10 && !SailsOff();
                 if (!inRoom && burst == null && !fading)
                     laidOutRoom = null;
                 bool there = inRoom || !fading && PrepareShip(waters, Math.Min(since, 0.1) * pace);
@@ -1000,8 +1010,9 @@ public static class HullFluid
                 secondHalfPending = !second;
             }
             // The debug view compares the plain sea with the simulation's swell
-            roomShown = inRoom && roomSteps > 0;
-            patchShown = real && !view && (inRoom ? roomShown : strength > 0);
+            // Once the room is gone, the sea shows all of its water
+            roomShown = inRoom && roomSteps > 0 && burst.Number != 0;
+            patchShown = real && !view && (inRoom ? roomSteps > 0 : strength > 0);
             if (patchShown)
                 BlendPatch(rc);
             if (roomShown)

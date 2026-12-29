@@ -892,4 +892,12 @@ from inside and through the window from outside; two rooms with a door between; 
     That is what the pictures suggest; it has not been seen to go away in the game.
   - `blast`: 18 blocks gone, and the bulkhead with them, so both holds were one room of 1188 m³. She filled by the stern, stood up at 58° and sank. The test looked for two rooms, read 0 % and never set off the second explosion. It takes a
     joined room now, sets the second one off while she still fills, counts the parts that keep rooms, and in both scenes a full hold that looks dry is a fault (blue against red in the picture's lower half; it finds the wrong pictures of both runs).
-  - These fixes are built and checked offline, **not played yet**.
+  - These fixes were built and checked offline, and played in the run below.
+- 2026-12-29, **both a fourth time** (same settings, 38 to 57 fps). `sinking` passes, `blast` fails by a false alarm of the new rule.
+  - Seen in `sinking`: both full holds stay under water after the simulation has ended (`fore_12`, `fore_13`, `aft_13`), and the teal piece over the hole is gone (`fore_03`, `fore_06`).
+  - Seen in `blast`: the second explosion came with her 31 % full, took 155 blocks and broke her in two; one part of 28 blocks kept its rooms, as meant. The rule for a dry-looking hold then looked at a place where no hold was left: it leaves that one out now.
+  - *But foam and churned water were gone from one picture to the next (0.2 s) as she broke.* So wide a hole lets the level by hand up within a second; then the room is the sea's, and the simulation ended at that tick. The foam went too, as she sank faster than
+    2 m/s, which counted as sailing off. Now the simulation runs on in the same box with the walls that are left (`BurstRoom.Wreck`): the sea runs in for 4 s, calms down in 2.5 s, and its foam fades after that. The sea's own surface shows it, as there is no room any more. Only level speed counts as sailing off.
+    Offline, with most of the hull gone 4 s after the hole was made: stable, nothing in a wall, the gap full after 4 s (`--wreck 4`, 2860 m³).
+  - Not found: seen up through the hold's churned water in the first seconds (`fore_01_burst_in`), bright plates show several times over, in torn layers. Taking what is behind for nearer than 60 m did not clearly change it offline, so that was left out.
+  - The run-out is built and checked offline, **not played yet**.

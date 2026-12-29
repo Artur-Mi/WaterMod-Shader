@@ -60,12 +60,13 @@ line here.
   a hole at the waterline, from inside and outside, while the sea runs in and once it is calm). The sea and the jet met in the middle; flat pale panels were left at the hole's sides during the burst, over the whole hole while it
   calmed, and a flat band under a sharp line once it was calm. The first two are fixed offline, not played yet; the band has to be looked at in that run, as its cause is not known.
 - **Inside the hold of a ship that sinks** (2026-12-29, scene `sinking`, [M8](milestones/m8-hull-water.md#progress-log)): the dry floor under a black ceiling is gone in the second run. That run showed the full hold turn from dark to bright
-  at once and the sky in the water's underside: both gone in the third run. That one showed a full hold dry for some seconds once the simulation had ended, which goes for every flooded room with the eye under its water, and still the jagged
-  teal piece over the hole. Both fixed offline, not played yet.
+  at once and the sky in the water's underside: both gone in the third run. That one showed a full hold dry for some seconds once the simulation had ended, and still the jagged teal piece over the hole:
+  both gone in the fourth run. Still there: up through a hold's churned water bright plates show several times over, in torn layers. Cause not known.
 - **Holed ships do not sink in the Water Mod by how full they are**: a room that is not airtight loses all of its lift at once. That is the mod's physics, which this plugin leaves alone; the scene `sinking` adds it for the test only.
 - **An explosion that takes a large part of a ship** (2026-12-29, asked by the user, [M8](milestones/m8-hull-water.md#progress-log)): found by reading the code, fixed and checked offline: a part that
-  broke off, or a ship whose middle moved by more than 3 m, was full of sea at once; a second hit made the rushing water vanish in one frame. The scene `blast` was played twice the same day, with 46 and
-  18 blocks gone, but no part of 20 blocks broke off and the second hit came too late or never, so these three have not been played. Left: after a later hit, a room that is more than an eighth full only rises; one room at a
+  broke off, or a ship whose middle moved by more than 3 m, was full of sea at once; a second hit made the rushing water vanish in one frame. The scene `blast` was played three times the same day. In the last
+  the second hit came while she flooded, took 155 blocks and broke her in two, and a part of 28 blocks kept its rooms. But as she broke, the rushing water and all foam were gone within 0.2 s: now they run out over what is left
+  of her, checked offline, not played yet. Left: after a later hit, a room that is more than an eighth full only rises; one room at a
   time is simulated, the others only rise; parts of less than 20 blocks have no rooms. At the hole's edge the sea has thicker foam than the water inside.
 - **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
