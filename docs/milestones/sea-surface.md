@@ -416,7 +416,7 @@ The user saw doubled shadows on the sea, on High. Built and measured offline (`p
 
 ### A soft shadow on the seabed (2026-12-29)
 
-The user found the ship's shadow in clear shallows unrealistic: on the seabed its edge was cut out sharp and stood still. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --scatter 4`) and **played in the game** (`shipshadow`, 2026-12-29). Left: the user's word on the look.
+The user found the ship's shadow in clear shallows unrealistic: on the seabed its edge was cut out sharp and stood still. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --scatter 4`) and **played in the game** (`shipshadow`, 2026-12-29); the user finds it good (2026-12-29).
 
 - **Why it was sharp:** the game draws that shadow, as if there were no water. In a real sea every wave the light comes through bends it by about a quarter of the wave's slope. So the edge lies off by a quarter of the slope times the way through
   the water: waves longer than that patch of the surface shift it to and fro, shorter ones spread it.
