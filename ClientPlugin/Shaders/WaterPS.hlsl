@@ -33,7 +33,7 @@ float3 SkyLight(float3 up, float farFactor)
 #include "HullFoam.hlsli"
 
 // The last word on what goes into the picture. One pixel that holds no number (0 / 0) or an endless one, and the game's glow makes a black octagon of
-// it, a third of the picture high. max and min give the other side for no number. With NO_DEBUG or not: it costs two instructions
+// it, a third of the picture high. max and min give the other side for no number
 float4 Whole(float4 c, float least) { return min(max(c, least), 6e4); }
 #include "WaterLights.hlsli"
 #ifdef DRY_ROOMS

@@ -426,7 +426,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // the sea, it made water shoot in and out again as a jet. No air can be there: the hull is right above it, it lies
     // below the calm level, and no neighbour is open air. In a room that floods there can: under its ceiling, in its hole.
 #ifdef HULL_FIELD
-    if (RoomPlane.z == 0)
+    if (RoomPlane.z <= 0)
 #endif
     if (Open[FaceIndex(1, c + E[1])] < 1 && c.y + 1 <= RestY && water >= 1 && air == 0) { Fluid[i] = 1; return; }
 #endif
@@ -1614,6 +1614,7 @@ RWStructuredBuffer<float4> Pot : register(u2);
 #endif
 static const float CollarWide = 2.5, CollarRate = 70;     // cells; new particles per cell and second
 static const float RoomTorn = 0.16, SeaTorn = 0.10;
+static const float WashTorn = 0.24, BoilTorn = 0.20, AirTorn = 0.10, BoilDepth = 9;     // m of water over the steel
 
 [numthreads(GROUP, 1, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -1680,6 +1681,25 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             float atSea = SeaTorn * smoothstep(0.2, 1.0, length(vi.xz)) * (0.1 + 2.4 * torn * torn);
             if (atSea > collar) { collar = atSea; short_ = 0.4; }       // soon in the room, or it would wander off over the still sea
         }
+    }
+    [branch] if (RoomPlane.z < 0 && c.y < RestY + 3)
+    {
+        // A ship that goes under: white where the sea washes along and over steel that sinks away under it, and for as long as her air
+        // boils up from below. In torn patches, those of the wash smaller and shorter
+        float3 pm = ((float3)c + 0.5) * Dx;
+        float falls = saturate((-HullVelAt(pm).y - 0.2) / 1.3), away = HullSdf(pm);
+        [branch] if (falls > 0 && ni.w > 0)
+        {
+            float wash = Rand((uint)(c.x / 2) * 73856093u ^ (uint)(c.z / 2) * 19349663u ^ (uint)(Frame / 8) * 83492791u);
+            wash = WashTorn * saturate(1.5 - away / (CollarWide * Dx)) * (0.25 + 0.75 * saturate((length(vi) - 1) / 3)) * (0.1 + 2.4 * wash * wash);
+            float over = 0;
+            [unroll] for (int h = 1; h <= 6; h++) over = max(over, HullSdf(pm - float3(0, 1.5 * h, 0)) < 0 ? 1 - (1.5 * h - 1.5) / BoilDepth : 0);
+            float boil = Rand((uint)(c.x / 3) * 73856093u ^ (uint)(c.z / 3) * 19349663u ^ (uint)(Frame / 20) * 83492791u);
+            boil = BoilTorn * over * (0.05 + 2.6 * boil * boil * boil);
+            collar = falls * max(wash, boil);
+        }
+        else if (falls > 0 && away < 1.5 * Dx)
+            collar = AirTorn * falls;       // bubbles that stream off her
     }
 #endif
     if (phiK <= 0 && collar <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
@@ -1753,6 +1773,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #ifdef HULL_FIELD
 #define PATCH_MOST HullSpin.w
 #define PATCH_ROOM (RoomPlane.z > 0)
+#define PATCH_SINKS (RoomPlane.z < 0)
+#define PATCH_DEPTH(c) HullSdf((float3(c) + 0.5) * Dx)
 #define PATCH_STEEL(c) (HullSdf((float3(c) + 0.5) * Dx) < 0)
 #else
 #define PATCH_MOST Dx
@@ -1778,7 +1800,7 @@ float ToSides(float2 b)
     float2 size = N.xz * Dx;
 #ifdef HULL_FIELD
     // Around a room these are its walls. With the room gone (its number is 0) the foam spreads over the open sea, on all sides
-    [branch] if (RoomPlane.z > 0) return RoomPlane.y > 0 ? 1 : smoothstep(0, 4, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
+    [branch] if (RoomPlane.z != 0) return RoomPlane.z > 0 && RoomPlane.y > 0 ? 1 : smoothstep(0, 4, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
 #endif
     return smoothstep(0, 5, size.x - b.x) * smoothstep(0, 4, min(b.y, size.y - b.y));
 }
@@ -1820,7 +1842,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float2 t = float2(dot(FoamBoxU.xyz, m), dot(FoamBoxV.xyz, m)) - 0.5;
     float depth = BoxSize.w - d.PosLife.y * Dx;
     float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
-    if (foam || RoomPlane.z > 0) a *= ToSides(d.PosLife.xz * Dx);      // around a wreck the bubbles, too
+    if (foam || RoomPlane.z != 0) a *= ToSides(d.PosLife.xz * Dx);      // around a wreck the bubbles, too
     float r = foam ? 1.0 + 1.1 * ((FoamHash(id.x * 7 + 3) & 0xffffff) / 16777216.0) : 2.2 + 1.5 * saturate(depth);
     // A texel is larger than a fleck of foam: share its area (r in eighths of a metre) between the four around it
     int2 b = (int2)floor(t); float2 f = t - b; a *= r * r * 1.571 / 4 * 256;
@@ -1850,12 +1872,14 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float inside = saturate(min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)) / 1.5);
     int i = 2 * (c.x + FOAM_N * c.y);
     float2 now = float2(FoamSum[i], FoamSum[i + 1]) / 256.0;
-    // The sea that closes over a wreck is white all over: at its thickest some water shows between, or it looks like snow. As the sea calms it opens into a web, and fades from there
-    float2 thin = RoomPlane.z > 0 && RoomPlane.y == 0 ? float2(0.8, lerp(0.88, 0.6, RoomHigh.w)) : 1;
+    // The sea that closes over a wreck or a ship is white all over: at its thickest some water shows between, or it looks like snow. As the sea calms it opens into a web, and fades from there
+    float2 thin = RoomPlane.z > 0 && RoomPlane.y == 0 ? float2(0.8, lerp(0.88, 0.6, RoomHigh.w)) : RoomPlane.z < 0 ? float2(0.6, 0.86) : 1;
     now = thin.y * (1 - exp(-now * float2(FoamGain, 0.10) * thin.x));
     // Inside, the particles carry the foam: follow them within a few frames. Behind, it stays where it was left (coming
     // up at once: a boat at 10 m/s is a metre further after 0.1 s; going slowly, so that it does not flicker)
-    float2 follow = 1 - exp(-FoamParams.w * (now > old ? 60 : 5));
+    // Around a ship that goes under (RoomPlane.y: for so long) foam lies there already, of a room that burst: that fades by itself
+    float down = RoomPlane.z < 0 ? lerp(0.3, 5, saturate(RoomPlane.y / 8)) : 5;
+    float2 follow = 1 - exp(-FoamParams.w * (now > old ? 60 : down));
     float2 kept = old * exp(-FoamParams.w / float2(FoamFade, FoamFade * 0.5));
     New[c] = lerp(kept, lerp(old, now, follow), inside);
 }

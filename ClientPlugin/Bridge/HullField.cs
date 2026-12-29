@@ -42,6 +42,8 @@ public sealed class HullField
     public readonly Vector3 Min, Max;
     /// <summary>The hull's outline layer by layer, for the debug view: pairs of points, grid frame (m).</summary>
     public readonly Vector3[] Lines;
+    /// <summary>Points spread over the hull as it is seen along the up axis, from its positive end and from the other (m, grid frame): one of the two is the deck.</summary>
+    public readonly Vector3[] Upper = new Vector3[0], Lower = new Vector3[0];
 
     /// <summary>How full the cells of one block are, from the corner points of its convex shape (block units, -1 to 1).</summary>
     public static byte[] CoverageOf(IReadOnlyList<Vector3> corners, int sub)
@@ -118,6 +120,8 @@ public sealed class HullField
         for (int i = 0; i < d.Length; i++)
             Distance[i] = (short)(MathHelper.Clamp(d[i] / Range, -1f, 1f) * short.MaxValue);
         Lines = Outline(d, upAxis);
+        Upper = Side(d, upAxis, true);
+        Lower = Side(d, upAxis, false);
     }
 
     /// <summary>From cells that are solid or not, as they are (<see cref="BurstRoom"/>). x runs fastest, then y; origin: the low corner of the first.</summary>
@@ -134,6 +138,27 @@ public sealed class HullField
         for (int i = 0; i < d.Length; i++)
             Distance[i] = (short)(MathHelper.Clamp(d[i] / Range, -1f, 1f) * short.MaxValue);
         Lines = new Vector3[0];
+    }
+
+    private Vector3[] Side(float[] d, int up, bool upper)
+    {
+        const int most = 12;                    // points along each of the other two axes
+        int[] size = { Size.X, Size.Y, Size.Z }, step = { 1, Size.X, Size.X * Size.Y };
+        int a = (up + 1) % 3, b = (up + 2) % 3, na = size[a] - 2 * Pad, nb = size[b] - 2 * Pad, pa = Math.Min(na, most), pb = Math.Min(nb, most);
+        var points = new List<Vector3>();
+        for (int j = 0; j < pb; j++)
+        for (int i = 0; i < pa; i++)
+        {
+            int ca = Pad + (2 * i + 1) * na / (2 * pa), cb = Pad + (2 * j + 1) * nb / (2 * pb), c = upper ? size[up] - 1 : 0, on = upper ? -1 : 1;
+            while (c >= 0 && c < size[up] && d[ca * step[a] + cb * step[b] + c * step[up]] >= 0) c += on;
+            if (c < 0 || c >= size[up]) continue;
+            var v = Vector3.Zero;
+            v.SetDim(a, ca + 0.5f);
+            v.SetDim(b, cb + 0.5f);
+            v.SetDim(up, upper ? c + 1 : c);
+            points.Add(Origin + v * Cell);
+        }
+        return points.ToArray();
     }
 
     private int[] Fill(List<Block> blocks, Vector3I lo, int sub, int f)
@@ -344,8 +369,13 @@ public sealed class HullState
     /// <summary>Unit axes of the grid's frame: the hull's bow and its upper side.</summary>
     public readonly Vector3I Ahead, Up;
 
-    public HullState(long gridId, long planetId, HullField field, uint renderId, MatrixD world, Vector3 velocity, Vector3 spin, Vector3I ahead, Vector3I up)
+    /// <summary>The sea closes over it (<see cref="Plunge"/>): how much of the water around all of it shows, 0 to 1, and which time that is.</summary>
+    public readonly float Sinks;
+    public readonly int SinkNumber;
+
+    public HullState(long gridId, long planetId, HullField field, uint renderId, MatrixD world, Vector3 velocity, Vector3 spin, Vector3I ahead, Vector3I up, float sinks = 0, int sinkNumber = 0)
     {
+        Sinks = sinks; SinkNumber = sinkNumber;
         GridId = gridId; PlanetId = planetId; Field = field; RenderId = renderId; World = world;
         Velocity = velocity; Spin = spin; Ahead = ahead; Up = up;
     }

@@ -88,6 +88,7 @@ ClientPlugin/
     Burst.cs                 M8 step 7b: the largest of those rooms for the simulation: its walls as volumes of distances, when it starts and ends.
                              Numbers only: the prototype checks it
     HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
+    Plunge.cs                M8 step 7c: when the sea closes over that ship, and how much of that water shows. Numbers only: the prototype checks it
     HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.
                              Numbers only: the prototype checks it
     ModWakeHiding.cs         M8: leaves the mod's wake sprites out at the ship with simulated water: a postfix on the mod's
@@ -252,7 +253,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
 | t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |
 | b12 (vertex and pixel stage); t8, t9, t21 (pixel stage) | M8 step 7b: the box; the water's surface in that room (3D texture, R16F, cells half as large as the simulation's), the room as at t10, the scene's depth | `BurstSurface.Draw`, unbound after it | the sea's first step |
-| b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves or water bursts into a room | `HullFluid.BindView`, `UnbindView` | surface, volume |
+| b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves or goes under, or water bursts into a room | `HullFluid.BindView`, `UnbindView` | surface, volume |
 | t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
 | b8, b12, t0 (vertex stage); b8, b12, t8, t22 (pixel stage) | M8 step 7: the list of drops (t0); the drops' pictures, then the half-size sum (t8); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullSpray.Draw`, `Unbind` | spray |

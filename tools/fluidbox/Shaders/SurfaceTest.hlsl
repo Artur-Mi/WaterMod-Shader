@@ -9,6 +9,7 @@ cbuffer Test : register(b0)
     float4 From;                // xyz: where a shadow map's rays start, w: their length (0: this is the camera's picture)
     float4 BoxLo[24], BoxHi[24];  // in the place's axes (east, up from the sea, north); BoxLo[0].w: how many; BoxHi[0].w 1: with a sky, 2: without its air, a dark one
     float4 PaneLo, PaneHi;        // a window's glass, as thin a box; PaneLo.w: how much of what is behind it it covers (2: a black wall); PaneHi.w: a dark room, how bright its walls are
+    float4 BoxTurn;               // the boxes lie turned about the third axis: cos, sin; zw: where their zero is (east, up)
 };
 
 struct Corner { float4 Position : SV_Position; float2 At : TEXCOORD0; };
@@ -53,6 +54,9 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
         }
         before = t;
     }
+    float2 s = o.xy - BoxTurn.zw;
+    o.xy = float2(dot(s, BoxTurn.xy), dot(s, float2(-BoxTurn.y, BoxTurn.x))); d.xy = float2(dot(d.xy, BoxTurn.xy), dot(d.xy, float2(-BoxTurn.y, BoxTurn.x)));
+    float3 m = 0;
     [loop] for (uint b = 0; b < (uint)BoxLo[0].w; b++)
     {
         float3 a = (BoxLo[b].xyz - o) / d, c = (BoxHi[b].xyz - o) / d, near = min(a, c), far = max(a, c);
@@ -60,7 +64,7 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
         if (in_ > 0.01 && in_ < out_ && in_ < best)
         {
             best = in_; OnBox = true;
-            n = -sign(d) * (near == in_);
+            n = m = -sign(d) * (near == in_);
             paint = b % 2 ? float3(0.7, 0.7, 0.68) : float3(0.05, 0.13, 0.35);
             [branch] if (b >= 4 || BoxLo[0].w > 8)      // all of a ship
             {
@@ -71,6 +75,7 @@ float Hit(float3 o, float3 d, float reach, out float3 n, out float3 paint)
             }
         }
     }
+    if (OnBox) n = float3(m.x * BoxTurn.x - m.y * BoxTurn.y, m.x * BoxTurn.y + m.y * BoxTurn.x, m.z);
     [branch] if (PaneLo.w > 1)
     {
         float3 a = (PaneLo.xyz - o) / d, c = (PaneHi.xyz - o) / d, near = min(a, c), far = max(a, c);

@@ -54,7 +54,7 @@ public sealed class HullBox
     /// <summary>The whole hull at 0.5 m if it fits, else the bow part of it; bigger cells when that would be too short. fine: smaller ones first.</summary>
     public bool LayOut(float length, float beam, float draft, bool fine = false)
     {
-        haveLast = InRoom = false;
+        haveLast = InRoom = Sinks = false;
         H.RoomLow = H.RoomHigh = H.RoomPlane = Vector4.Zero;
         foreach (float dx in CellSizes)
         {
@@ -95,7 +95,7 @@ public sealed class HullBox
     /// </summary>
     public bool LayOut(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, bool fine, bool floats = false)
     {
-        haveLast = false;
+        haveLast = Sinks = false;
         InRoom = true;
         Lead = default;
         Shift = 0;
@@ -133,6 +133,87 @@ public sealed class HullBox
                 return true;
         }
         return false;
+    }
+
+    // ---- the box where a ship goes under (D26)
+
+    private const float Around = 9, SinkDepth = 8, SinkAir = 3;     // m of sea around the hull, of box under and over the sea
+    private const float SinkHighest = 0.8f;                         // m: as Highest, for the sea that closes over a deck
+    /// <summary>The box lies still where a ship goes under, and lets it go down through its floor.</summary>
+    public bool Sinks;
+    private Vector3D sinkMiddle, sinkAlong;
+    private float sinkSeconds;
+
+    /// <summary>Whether there are cells enough for a hull of that size (m), with its long side along the sea.</summary>
+    public static bool MaySink(Vector3 size)
+    {
+        float length = size.Max(), beam = size.X + size.Y + size.Z - length - size.Min(), coarsest = CellSizes[CellSizes.Length - 1];
+        return (length + 2 * Around) * (beam + 2 * Around) * (SinkDepth + SinkAir) < 0.95f * MaxCells * coarsest * coarsest * coarsest;
+    }
+
+    /// <summary>All of the hull as it lies now and as it would lie level, with sea around it. False: too large.</summary>
+    public bool LayOutSinking(HullState ship, WaterSnapshot water, in MatrixD world, bool fine)
+    {
+        haveLast = InRoom = false;
+        Sinks = true;
+        sinkSeconds = 0;
+        Lead = default;
+        Shift = 0;
+        sinkMiddle = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world);
+        Y = Vector3D.Normalize(sinkMiddle - water.Center);
+        // Along the ship; standing on end, along whichever way its deck looks
+        X = Vector3D.TransformNormal(new Vector3(ship.Ahead), world);
+        X -= Y * Vector3D.Dot(X, Y);
+        if (X.LengthSquared() < 0.1)
+        {
+            X = Vector3D.TransformNormal(new Vector3(ship.Up), world);
+            X -= Y * Vector3D.Dot(X, Y);
+        }
+        X.Normalize();
+        sinkAlong = X;
+        Z = Vector3D.Cross(X, Y);
+        Vector3 half = (ship.Field.Max - ship.Field.Min) / 2;
+        MatrixD m = world;
+        float Reach(Vector3D axis) => (float)(Math.Abs(Vector3D.Dot(m.Right, axis)) * half.X + Math.Abs(Vector3D.Dot(m.Up, axis)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, axis)) * half.Z);
+        float length = Vector3.Dot(half, Vector3.Abs(new Vector3(ship.Ahead))), beam = half.X + half.Y + half.Z - length - Vector3.Dot(half, Vector3.Abs(new Vector3(ship.Up)));
+        length = 2 * (Math.Max(length, Reach(X)) + Around);
+        beam = 2 * (Math.Max(beam, Reach(Z)) + Around);
+        H.RoomLow = H.RoomHigh = Vector4.Zero;
+        Highest = SinkHighest;
+        foreach (float dx in CellSizes)
+        {
+            if (dx < 0.5f && !fine) continue;
+            Dx = dx;
+            int rest = Cells(SinkDepth, dx);
+            Rest = rest * dx;
+            Nx = Cells(length, dx);
+            Ny = rest + Cells(SinkAir, dx);
+            Nz = Cells(beam, dx);
+            H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
+            H.RoomPlane = new Vector4(0, 0, -1, Ny * dx);
+            if ((long)Nx * Ny * Nz <= (fine ? MaxFineCells : MaxCells))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>It goes along with a ship that still drifts, as long as some of that is over the sea, but does not turn with it.</summary>
+    /// <param name="seconds">of game time since the last time</param>
+    public void PlaceSinking(HullState ship, WaterSnapshot water, in MatrixD world, float seconds)
+    {
+        Y = Vector3D.Normalize(sinkMiddle - water.Center);
+        Vector3D v = ship.Velocity, at = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world) - water.Center;
+        Vector3 half = (ship.Field.Max - ship.Field.Min) / 2;
+        double highest = at.Length() - water.Radius - Vector3D.Dot(Y, water.TideDirection) * water.TideHeight
+            + Math.Abs(Vector3D.Dot(world.Right, Y)) * half.X + Math.Abs(Vector3D.Dot(world.Up, Y)) * half.Y + Math.Abs(Vector3D.Dot(world.Backward, Y)) * half.Z;
+        sinkSeconds += seconds;
+        H.RoomPlane.Y = sinkSeconds;
+        sinkMiddle += (v - Y * Vector3D.Dot(v, Y)) * (seconds * MathHelper.Clamp(highest / 2, 0, 1.0));
+        Y = Vector3D.Normalize(sinkMiddle - water.Center);
+        X = Vector3D.Normalize(sinkAlong - Y * Vector3D.Dot(sinkAlong, Y));
+        Z = Vector3D.Cross(X, Y);
+        double level = water.Radius + Vector3D.Dot(Y, water.TideDirection) * water.TideHeight;
+        Corner = water.Center + Y * (level - Rest) - (X * Nx + Z * Nz) * (0.5 * Dx);
     }
 
     private bool Turn(HullState ship, BurstRoom room, WaterSnapshot water, in MatrixD world, out Vector3D middle, out double level)

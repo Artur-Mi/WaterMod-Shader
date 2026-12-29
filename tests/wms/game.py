@@ -234,7 +234,7 @@ foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, 
     var rooms = (Array)Get(flood, "Rooms"); var r = rooms.GetValue(0);
     text = "rooms=" + rooms.Length + "|holes=" + ((Array)Get(r, "Mouths")).Length + "|water=" + N(Convert.ToSingle(Get(r, "Water"))) + "|holds=" + N(Convert.ToSingle(Get(r, "Total"))) + "|level=" + N(Convert.ToSingle(Get(r, "Level"))) + "|shut=" + Get(r, "Shut") + "|dry=False"; sea = N(Convert.ToSingle(Get(r, "Sea")));
 }
-Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|wreck=" + (Static("Bridge.DryRooms", "Burst") != null && !(bool)Static("Render.HullFluid", "RoomShown")) + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
+Console.Write(text + "|sea=" + sea + "|burst=" + Static("Render.HullFluid", "RoomShown") + "|sinks=" + ((bool)Static("Render.HullFluid", "sinking") && (bool)Static("Render.HullFluid", "patchShown")) + "|wreck=" + (Static("Bridge.DryRooms", "Burst") != null && !(bool)Static("Render.HullFluid", "RoomShown")) + "|flood_failed=" + ((bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.BurstSurface", "failed") || (bool)Static("Bridge.DryRooms", "Failed") || (bool)Static("Render.DryWater", "failed") || (bool)Static("Render.FloodSurfaces", "failed")));
 """
 
 # M8 step 7b: a ship that floats by itself, 11 x 5 x 5 blocks, a heavy bottom and a bulkhead: a hold of 3 blocks ahead, one of 5 behind it. The mod
@@ -1213,14 +1213,15 @@ def _sinking(mcp, scene, folder):
     """(faults, numbers): a ship that floats by itself, holed at the waterline ahead, then aft: it floods, goes down by the bow and sinks. The mod leaves out
     the water in it, the test adds that (Flooder). With scene.blast explosions make the holes: one beside the bow hold, then a larger one amidships that may break
     her in two. Pictures from outside, from near the hole and from in the hold; how they look is judged by eye."""
-    faults, now, dry, wrecks = [], {}, [], 0
+    faults, now, dry, wrecks, sinks = [], {}, [], 0, 0
     flood, lies = lambda: _told(mcp, FLOOD), lambda: _told(mcp, FERRY_LIES)
     wrong, now["afloat"] = _afloat(mcp)
     if wrong: return wrong, now
 
-    def shot(name, x):
+    def shot(name, x, within=True):
         """x: of the hole, m from the ship's middle"""
         for view, inside, eye, target in (("out", False, (-4, 8, -27), (1, -1, 0)), ("near", False, (x + 6, 2.6, -13), (x, -0.4, -4)), ("in", True, (x + 9.5, 8.2, 8.2), (x + 12.5, 4, 0))):
+            if inside and not within: continue
             mcp.run(FOLLOW, timeout=20, inside=inside, eye=eye, target=target)
             (folder / f"{name}_{view}.jpg").write_bytes(mcp.picture())
 
@@ -1242,7 +1243,10 @@ def _sinking(mcp, scene, folder):
             wet.append(float(at[hold]))
             bursts += state["burst"] == "True"
             wrecks += state["wreck"] == "True"
-            shot(f"{hold}_{n:02}_{'burst' if state['burst'] == 'True' else 'wreck' if state['wreck'] == 'True' else 'calm'}", (x - 5) * 2.5)
+            under = state["sinks"] == "True"
+            sinks += under
+            # An eye in a hold that fills has the simulation there: that would stop the one around her (D26)
+            shot(f"{hold}_{n:02}_{'burst' if state['burst'] == 'True' else 'under' if under else 'wreck' if state['wreck'] == 'True' else 'calm'}", (x - 5) * 2.5, not under or wet[-1] > 0.98)
             # The larger explosion leaves no hold to look around in
             if not (scene.blast and hold == "aft") and wet[-1] > 0.98 and _looks_dry(folder, f"{hold}_{n:02}_"): dry.append(f"{hold}_{n:02}")
             if state["flood_failed"] == "True" or float(at["height"]) < -20 or wet[-1] > 0.98 and n > 5 and wet[-4] > 0.98:
@@ -1250,11 +1254,12 @@ def _sinking(mcp, scene, folder):
             if scene.blast and hold == "fore" and (wet[-1] > 0.25 or n > 3): break      # the second one while she still fills
             mcp.run(WAIT, timeout=30, ticks=45)
         now[hold] = {"hole": hole, "way": way, "bursts": f"{bursts} of {len(way)} readings"}
-        if not bursts and not (scene.blast and hold == "aft"): faults.append(f"{hold}: the simulation did not show the water that came in")
+        if not bursts and not sinks and not (scene.blast and hold == "aft"): faults.append(f"{hold}: the simulation did not show the water that came in")
         if max(wet) < (0.05 if scene.blast and hold == "fore" else 0.5): faults.append(f"{hold}: it did not flood ({max(wet) * 100:.0f} %)")
         if state["flood_failed"] == "True": faults.append("the flooding switched itself off"); break
         if float(at["height"]) < -20: break
-    now["runs out"] = f"{wrecks} readings"
+    now["runs out"], now["goes under"] = f"{wrecks} readings", f"{sinks} readings"
+    if not sinks: faults.append("the simulation did not show the sea closing over her")
     if scene.blast:
         # The sea has closed over her: the white it leaves has to go, too
         left, white = [], []

@@ -174,11 +174,13 @@ public static class HullFluid
         for (int i = 0; i < patches.Length; i++)
             patches[i] = MyManagers.RwTextures.CreateUav("WaterHullPatch" + i, 2 * nx, 2 * nz, Format.R16G16B16A16_Float);
         foamSum = Make("FoamSum", 2 * HullBox.FoamN * HullBox.FoamN, 4);
-        for (int i = 0; i < foams.Length; i++)
-            foams[i] = MyManagers.RwTextures.CreateUav("WaterHullFoam" + i, HullBox.FoamN, HullBox.FoamN, Format.R16G16_Float);
-        box.DropFoam();             // the first map takes nothing from the one before
-        foamSeconds = 0;
-        foamThere = false;
+        // The map lies still in the world: what a burst or another ship left goes on in it
+        if (foams[0] == null)
+        {
+            for (int i = 0; i < foams.Length; i++)
+                foams[i] = MyManagers.RwTextures.CreateUav("WaterHullFoam" + i, HullBox.FoamN, HullBox.FoamN, Format.R16G16_Float);
+            DropFoam();
+        }
         sprayList = Make("SprayList", SprayMost, 36);
         sprayArgs = MyManagers.Buffers.CreateIndirectArgsBuffer("WaterHullSprayArgs", 4, 4);
         if (!room)
@@ -354,7 +356,7 @@ public static class HullFluid
     /// <summary>Every frame. Outside the timer's brackets: some 0.01 ms.</summary>
     private static void BlendPatch(MyRenderContext rc)
     {
-        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), inRoom ? 1 - burst.Calm : strength, k.Dt, box.Lead.Speed);
+        box.H.PatchParams = new Vector4(MathHelper.Clamp((float)((secondHalfPending ? 1 : 0) + halves) / 2, 0, 1), inRoom ? 1 - burst.Calm : sinking ? ship.Sinks : strength, k.Dt, box.Lead.Speed);
         BeginHalf(rc);
         RunOver(rc, Kernel.PatchBlend, 2 * k.Nx, 2 * k.Nz, patches[4], patches[5 - patchNow], patches[patchNow]);
     }
@@ -363,8 +365,6 @@ public static class HullFluid
     {
         for (int i = 0; i < patches.Length; i++)
             MyManagers.RwTextures.DisposeTex(ref patches[i]);
-        for (int i = 0; i < foams.Length; i++)
-            MyManagers.RwTextures.DisposeTex(ref foams[i]);
         for (int i = 0; i < surfaces.Length; i++)
         {
             surfaces[i]?.Dispose();
@@ -382,6 +382,21 @@ public static class HullFluid
     private static int foamNow;
     private static double foamSeconds;          // since the last map, of game time
     private static bool foamThere;
+
+    /// <summary>The next map takes nothing from the one before.</summary>
+    private static void DropFoam()
+    {
+        box.DropFoam();
+        foamSeconds = 0;
+        foamThere = false;
+    }
+
+    private static void DisposeFoam()
+    {
+        for (int i = 0; i < foams.Length; i++)
+            MyManagers.RwTextures.DisposeTex(ref foams[i]);
+        DropFoam();
+    }
 
     /// <summary>After every step of a real ship: what its foam and bubbles say inside the box, and what they left outside, fading.</summary>
     private static void MakeFoam(MyRenderContext rc)
@@ -426,19 +441,10 @@ public static class HullFluid
         return (PatchShown || RoomShown) && sprayThere && viewReady && Config.Current.HullSpray;
     }
 
-    /// <summary>Going down is no sailing: the foam of a ship that sinks stays where she was.</summary>
-    private static bool SailsOff()
-    {
-        var its = HullShape.Current;
-        if (its == null) return false;
-        Vector3D v = its.Velocity;
-        return (v - box.Y * Vector3D.Dot(v, box.Y)).LengthSquared() > 4;
-    }
-
     /// <summary>The trail goes on fading between two maps and after the ship has stopped. False: nothing left of it.</summary>
     private static bool FadeFoam()
     {
-        bool left = foamThere && foamSeconds < FoamGone && particles != null;
+        bool left = foamThere && foamSeconds < FoamGone && foams[0] != null;
         box.H.FoamParams.X = left ? (float)Math.Exp(-foamSeconds / FoamFade) : 0;
         return left;
     }
@@ -666,13 +672,12 @@ public static class HullFluid
     private static bool tooWide, laidOutFine;
 
     /// <summary>
-    /// The ship and its box as they are drawn in this frame. The place comes from the renderer's own object of the grid:
-    /// the game thread may already be a tick further than what is on the screen. False: no ship to simulate.
+    /// The ship, its sea and where it is drawn in this frame. The place comes from the renderer's own object of the grid:
+    /// the game thread may already be a tick further than what is on the screen. False: there is none.
     /// </summary>
-    /// <param name="seconds">of game time since the last frame</param>
-    private static bool PrepareShip(WaterSnapshot[] waters, double seconds)
+    private static bool Find(HullState its, WaterSnapshot[] waters)
     {
-        ship = HullShape.Current;
+        ship = its;
         shipWater = null;
         if (ship == null)
             return false;
@@ -685,7 +690,15 @@ public static class HullFluid
         var drawn = MyIDTracker<MyActor>.FindByID(ship.RenderId);
         if (drawn != null && Vector3D.DistanceSquared(drawn.LastWorldMatrix.Translation, ship.World.Translation) < 50 * 50)
             shipWorld = drawn.LastWorldMatrix;
+        return true;
+    }
 
+    /// <summary>The ship's own box, around it wherever it sails. False: no ship to simulate.</summary>
+    /// <param name="seconds">of game time since the last frame</param>
+    private static bool PrepareShip(WaterSnapshot[] waters, double seconds)
+    {
+        if (!Find(HullShape.Current, waters))
+            return false;
         var f = ship.Field;
         Vector3 size = f.Max - f.Min;
         bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
@@ -695,6 +708,7 @@ public static class HullFluid
             if (!tooLarge)
                 laidOutRoom = null;     // the box is the ship's now. (A room that is too large is not asked again)
             laidOutFor = ship.GridId;
+            laidOutSink = 0;
             laidOutFine = fine;
             laidOutAhead = ship.Ahead;
             laidOutUp = ship.Up;
@@ -709,6 +723,38 @@ public static class HullFluid
         return box.Place(ship, shipWater, shipWorld);
     }
 
+    // ---- a ship that goes under (step 7c, D26)
+
+    private const double SinkSpeed = 10;        // m/s, as BurstSpeed: 25 steps a second (looked at offline)
+    private static bool sinking;
+    private static int laidOutSink;
+
+    /// <summary>The same for a ship the sea closes over: a box that lies still around all of it. False: none does.</summary>
+    private static bool PrepareSinking(WaterSnapshot[] waters, double seconds)
+    {
+        var its = HullShape.Current;
+        if (its == null || its.Sinks <= 0 || !Config.Current.HullWater || !Find(its, waters))
+            return false;
+        bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
+        if (laidOutSink != ship.SinkNumber || laidOutFine != fine)
+        {
+            laidOutSink = ship.SinkNumber;
+            laidOutFine = fine;
+            laidOutFor = 0;
+            if (!tooLarge)
+                laidOutRoom = null;     // as in PrepareShip
+            Release();
+            tooWide = !box.LayOutSinking(ship, shipWater, shipWorld, fine);
+            Log.Info(tooWide ? "Hull water: too large a ship to simulate how it goes under" : $"Hull water: a ship goes under; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m");
+        }
+        if (tooWide)
+            return false;
+        box.PlaceSinking(ship, shipWater, shipWorld, (float)seconds);
+        strength = 0;
+        moving = false;
+        return true;
+    }
+
     // ---- a room that floods (step 7b, D22)
 
     private static BurstState burst;
@@ -721,23 +767,14 @@ public static class HullFluid
         burst = DryRooms.Burst;
         if (burst == null || !Config.Current.Flooding || !Config.Current.HullWater)
             return false;
-        ship = burst.Ship;
-        shipWater = null;
-        foreach (var w in waters)
-            if (w.PlanetId == ship.PlanetId)
-                shipWater = w;
-        if (shipWater == null)
+        if (!Find(burst.Ship, waters))
             return false;
-        shipWorld = ship.World;
-        var drawn = MyIDTracker<MyActor>.FindByID(ship.RenderId);
-        if (drawn != null && Vector3D.DistanceSquared(drawn.LastWorldMatrix.Translation, ship.World.Translation) < 50 * 50)
-            shipWorld = drawn.LastWorldMatrix;
         bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
         if (laidOutRoom != burst.Room.Shut || laidOutFine != fine)
         {
             laidOutRoom = burst.Room.Shut;
             laidOutFine = fine;
-            laidOutFor = 0;
+            laidOutFor = laidOutSink = 0;
             Release();
             tooLarge = !box.LayOut(ship, burst.Room, shipWater, shipWorld, fine, burst.Floats);
             Vector3 size = burst.Room.RoomHigh - burst.Room.RoomLow;
@@ -788,7 +825,7 @@ public static class HullFluid
         if (restingSince == 0)
             restingSince = now;
         else if (now - restingSince > 30 * Stopwatch.Frequency)
-            Release();
+            ReleaseAll();
     }
 
     /// <summary>The camera is where a ship's waves may wash over it: whether it is under water is for each pixel to say.</summary>
@@ -886,7 +923,8 @@ public static class HullFluid
         burst = null;
         strength = 0;
         lastStamp = 0;
-        laidOutFor = 0;
+        laidOutFor = laidOutSink = 0;
+        DropFoam();
     }
 
     /// <summary>The buffers for this layout and the hull's volume.</summary>
@@ -896,6 +934,7 @@ public static class HullFluid
         {
             particles = null;                   // a new device: the game has already thrown all of them away
             DisposePatches();
+            DisposeFoam();
         }
         if (particles != null && k.Nx == box.Nx && k.Ny == box.Ny && k.Nz == box.Nz && k.Dx == box.Dx && inRoom == (shutTexture != null))
         {
@@ -930,8 +969,8 @@ public static class HullFluid
         bool view = Config.Current.DebugView == WaterDebugView.HullWater, real = view || Config.Current.HullWater;
         if (!real && !Config.Current.HullWaterProbe)
         {
-            Release();
-            laidOutFor = 0;
+            ReleaseAll();
+            laidOutFor = laidOutSink = 0;
             laidOutRoom = null;
             return;
         }
@@ -943,17 +982,17 @@ public static class HullFluid
             if (real)
             {
                 double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
+                double passed = Math.Min(since, 0.1) * pace;
                 inRoom = !view && PrepareRoom(waters);
-                // The foam of a burst that is over fades first: another box would wipe it off at once
-                bool fading = !inRoom && burst == null && laidOutRoom != null && foamThere && foamSeconds < 18 && !SailsOff();      // 18 s: nothing of it shows any more
-                if (!inRoom && burst == null && !fading)
+                if (!inRoom && burst == null)
                     laidOutRoom = null;
-                bool there = inRoom || !fading && PrepareShip(waters, Math.Min(since, 0.1) * pace);
+                sinking = !inRoom && !view && PrepareSinking(waters, passed);
+                bool there = inRoom || sinking || PrepareShip(waters, passed);
                 if (there)
                     pace = shipWater.TicksPerSecond / 60;
                 lastFrame = now;
                 foamSeconds += since * pace;
-                if (!there || !inRoom && !MakesWaves(Math.Min(since, 0.1) * pace) && !view)
+                if (!there || !inRoom && !sinking && !MakesWaves(passed) && !view)
                 {
                     Rest(now);
                     box.H.PatchParams = Vector4.Zero;
@@ -967,9 +1006,9 @@ public static class HullFluid
             }
             else
             {
-                inRoom = false;
+                inRoom = sinking = false;
                 PrepareProbe();
-                laidOutFor = 0;
+                laidOutFor = laidOutSink = 0;
                 laidOutRoom = null;
             }
             double seconds = lastStamp == 0 ? 0 : (now - lastStamp) / (double)Stopwatch.Frequency;
@@ -978,7 +1017,7 @@ public static class HullFluid
                 box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
             if (real)
                 seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
-            stepTime.SetSpeed(inRoom ? BurstSpeed : real ? SpeedInBox() : ProbeSpeed, box.Dx);
+            stepTime.SetSpeed(inRoom ? BurstSpeed : sinking ? SinkSpeed : real ? SpeedInBox() : ProbeSpeed, box.Dx);
             stepTime.Add(seconds);
             if (starting)
             {
@@ -1012,7 +1051,7 @@ public static class HullFluid
             // The debug view compares the plain sea with the simulation's swell
             // Once the room is gone, the sea shows all of its water
             roomShown = inRoom && roomSteps > 0 && burst.Number != 0;
-            patchShown = real && !view && (inRoom ? roomSteps > 0 : strength > 0);
+            patchShown = real && !view && (inRoom ? roomSteps > 0 : sinking || strength > 0);
             if (patchShown)
                 BlendPatch(rc);
             if (roomShown)
@@ -1068,6 +1107,14 @@ public static class HullFluid
         rc.CopySubresourceRegion(whiteCounter, 0, all, readBack, 0, 32);
         readPending = true;
         return text;
+    }
+
+    /// <summary>The foam too: nothing of it is left to see, or nobody wants it.</summary>
+    private static void ReleaseAll()
+    {
+        Release();
+        if (foams[0] != null)
+            DisposeFoam();
     }
 
     private static void Release()

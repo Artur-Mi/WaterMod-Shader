@@ -222,6 +222,17 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     (`RoomMouth.hlsli`). `Flood.Find` keeps the holes in walls as rectangles of 6 m at most (`FloodMouth`); up to 8 a room and 32 in all are drawn, each a patch of 20 × 12 squares. A hole that is under water on both sides
     has nothing to join.
   - *The sea's height is asked at each room's own holes* and no longer at the grid's middle: on a long station a wave is up at one end and down at the other.
+- **D26. Where the sea closes over a ship, the water around all of her is simulated** (the user, 2026-12-29: "then the simulation in the surface is just the tiny box of the hole?"; to "Should I simulate the water around the whole ship while
+  she goes under?": "Yes, build it"). Once her holds were full nothing was simulated any more: the deck went down through a flat sea without a ripple.
+  - *When* (`Plunge`, on the game thread): when at least 12 % of her upper side is about to be under and goes down faster than 0.5 m/s, until all of her is 2.5 m down for 4 s. By her own motion, whatever the reason: a hole, a dive. Not for a
+    low raft that bobs, nor for a ship that sails under at more than 5 m/s, which keeps her bow wave.
+  - *The box* (`HullBox.LayOutSinking`) lies still over the place, with 9 m of sea around the hull, 8 m under the sea and 3 m over it, and lets her go down through its floor. It drifts along with her as long as some of her is up. Cells of
+    0.5 m for ships of up to about 35 x 12 m, 0.75 m up to 140 x 15 m, 1 m up to 250 x 30 m; larger ones go down as before.
+  - *What is drawn* is step 5's height patch. Three rules are other than around a ship that sails: the top of the water is looked for from above; a deck that is under the sea and still dry is a pit, 3.5 m deep at most; and the
+    simulated sea stays under 0.8 m of height (the user: "the sea is going too much up… only spray goes up, and foam too").
+  - *Foam* comes where the sea washes along steel that sinks away under it, and in torn patches as long as her air boils up from less than 9 m below. It opens and fades like that over a wreck.
+  - *One simulation*: a burst in one of her rooms gives way within 2.5 s and no new one starts, unless the eye is in a room of hers. A hold that is gone all at once runs out first. The foam map outlives the box now, so what a burst has
+    left goes on.
 - **D9. The hull is a volume, not a list of boxes.** The game thread takes the list of the grid's blocks; another thread
   works out, at a quarter of a large block (0.625 m; small blocks whole), how full each cell is with the shapes of fact
   6; cells closed off from the sides count as solid, layer by layer, so an open boat stays dry. The GPU looks it up in
@@ -381,6 +392,8 @@ at the box's edge; off is exactly M7.
 Check (scene `flooding`): the test room holed: the water comes in at the hole, rises, never jumps, at the hand-over neither;
 from inside and through the window from outside; two rooms with a door between; the cost while it fills.
 
+**Step 7c: a ship that goes under.** D26. Check (scenes `sinking`, `filmsinking`, `filmblast`): the sea runs in over the deck and closes, white; the foam opens and fades; no jump when it starts or ends; the cost.
+
 **Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the probe removed, a boat scene for the tests, the docs.
 
 ### 8. Rules for the implementation
@@ -413,6 +426,7 @@ from inside and through the window from outside; two rooms with a door between; 
 - Waves end at the box's edge; only foam goes on. After a hard stop low ripples can still end in a line ahead of the foam.
 - On long hulls, the bow only.
 - One breach at a time is simulated, and none on small ships; other rooms fill as a flat level. While a burst runs, no ship has a bow wave.
+- One ship at a time goes under in simulated water, and of one that breaks in two one part.
 - What bursts in does not push loose things or the ship, and cargo in its way counts as wall only where its block fills the cells.
 - Flooding does not change how the ship floats, and is not the same second for second for all players.
 - An open boat with a gap wider than a quarter of a block under the waterline, or made of several grids, has the sea inside.
@@ -919,3 +933,9 @@ from inside and through the window from outside; two rooms with a door between; 
   - `waterhole`: the sea and the room's water meet in the hole, from outside and from inside, without panels at its sides, while it bursts and once it is calm; 0 to 183 m³ in 24 readings, the simulation shown in 19.
   - The flat band under a sharp line in front of the wall is the **wall's shadow**: with the sun of the test (0.3, 1, 0.2) and the wall's top 6.25 m over the grid's middle its edge falls on that line all along the picture.
   - In that shadow the foam is darker than the water and purple: see [known issues](../known-issues.md).
+- 2026-12-29, **the sea closes over a ship** (step 7c, D26; the user, after watching both sinkings in view: "hmm, not bad", then "Yes, build it"). Built and checked offline, **not played in the game yet**.
+  - Offline (`tools/fluid.py surface --waterline 5 --plunge 1|2`, the ship of the scene `sinking` with a house and two crates on deck): by the bow, as she went down in the game, it runs from 1.8 to 23.8 s, and she is all under after 17.3 s;
+    level, from 0.9 to 12.4 s, under after 4.3 s. The sea runs in over the deck from all sides, stands off the last dry part by up to 3.3 m and closes, 0.7 m high at the most. No water in her steel, no broken pixel.
+  - Cost there: 3.4 ms a step, 25 steps a second, about 1.4 ms a frame at 60 fps, as much as beside a ship under way: about 5 fps of 60 on the GTX 1050 Ti, and only while she goes under.
+  - `fluid.py field` checks when it runs: not for a low raft in waves, a ship that sails under or one that is down long since; and that it comes and goes softly. The burst's own pictures (`--wreck 1`) differ from those with the kernels
+    from before no more than two runs of the same kernels do.

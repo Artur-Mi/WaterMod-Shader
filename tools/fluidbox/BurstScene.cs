@@ -14,7 +14,7 @@ namespace FluidBox
     /// M8 step 7b (D22): water that bursts into the hold of a big ship, as the plugin runs it (HullFluid.cs in a room): the same reading of the
     /// blocks, box, kernels and rate. SurfaceScene draws its moments with the sea's own shaders (--waterline 5).
     /// </summary>
-    sealed class BurstScene
+    class BurstScene
     {
         const float Block = 2.5f;
         /// <summary>The sea over the middle of the lowest blocks (m).</summary>
@@ -40,7 +40,8 @@ namespace FluidBox
         BurstRoom room;
         bool gone;
         /// <summary>--wreck S, and that long ago: she has no room any more.</summary>
-        public bool Gone => gone;
+        public virtual bool Gone => gone;
+        protected BurstScene() { }
         /// <summary>A deck over the front of the hold, so that it is dark, and a window beside the hole: a wall that is not drawn.</summary>
         readonly bool roof;
         /// <summary>The hole reaches from under the sea to half a metre over it.</summary>
@@ -466,7 +467,7 @@ namespace FluidBox
             gpu.Field = null;
         }
 
-        static string Short(StageTimer t) => string.Join(", ", t.Order.Select(x => $"{x} {t.TotalMs[x] / t.Frames:0.00}")) + $": {t.Order.Sum(x => t.TotalMs[x]) / t.Frames:0.00} ms";
+        protected static string Short(StageTimer t) => string.Join(", ", t.Order.Select(x => $"{x} {t.TotalMs[x] / t.Frames:0.00}")) + $": {t.Order.Sum(x => t.TotalMs[x]) / t.Frames:0.00} ms";
 
         /// <summary>Particles in the room, those more than a quarter of a metre deep in steel.</summary>
         int Count(Particle[] parts, HullBox box, FluidSettings s, out int inWall, out float fastest)
@@ -486,7 +487,7 @@ namespace FluidBox
         }
 
         /// <summary>What the sea's shaders are told of it, the ship lying at world.</summary>
-        public HullConstants Constants(Moment m, WaterSnapshot water, in MatrixD world, Vector3D camera)
+        public virtual HullConstants Constants(Moment m, WaterSnapshot water, in MatrixD world, Vector3D camera)
         {
             var box = new HullBox();
             var ship = Ship(room.Open, world);
@@ -510,7 +511,7 @@ namespace FluidBox
             return (t, new ShaderResourceView(gpu.Device, t), new UnorderedAccessView(gpu.Device, t));
         }
 
-        static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Foam(Gpu gpu) => Map(gpu, HullBox.FoamN, HullBox.FoamN, Format.R16G16_Float);
+        protected static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Foam(Gpu gpu) => Map(gpu, HullBox.FoamN, HullBox.FoamN, Format.R16G16_Float);
         /// <summary>--profile 1: the sea's height straight out from the hole's middle and 2.5 m beside it (m): the simulation's, and as it is drawn.</summary>
         static void Profile(Texture2D patch, ClientPlugin.Render.HullBox box, FluidSettings s)
         {
@@ -544,7 +545,7 @@ namespace FluidBox
             }
         }
 
-        static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Patch(Gpu gpu, FluidSettings s) => Map(gpu, 2 * s.Nx, 2 * s.Nz, Format.R16G16B16A16_Float);
+        protected static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Patch(Gpu gpu, FluidSettings s) => Map(gpu, 2 * s.Nx, 2 * s.Nz, Format.R16G16B16A16_Float);
         static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Map(Gpu gpu, int width, int height, Format format)
         {
             var t = new Texture2D(gpu.Device, new Texture2DDescription

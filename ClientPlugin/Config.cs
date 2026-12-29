@@ -249,7 +249,7 @@ public class Config : INotifyPropertyChanged
     }
 
     [Separator("Dynamic water")]
-    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. On from the High preset on. Costs only while a ship moves near you, but then a good part of the frame rate on a slower graphics card.")]
+    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. Where a ship goes under, the sea runs in over its deck and closes. On from the High preset on. Costs only while a ship moves or sinks near you, but then a good part of the frame rate on a slower graphics card.")]
     public bool HullWater
     {
         get => hullWater;

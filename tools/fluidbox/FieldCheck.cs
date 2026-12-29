@@ -59,6 +59,7 @@ namespace FluidBox
             Shapes();
             Pace();
             Boxes();
+            PlungeCheck.Run(Say);
             for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
             Placement(gpu, 5, true);
             DryCheck.Run(gpu, Say);

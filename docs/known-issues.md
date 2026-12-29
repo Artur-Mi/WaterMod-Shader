@@ -72,6 +72,8 @@ line here.
   of her (played the same day). The foam that leaves stood too long, as one white sheet with straight edges: it fades sooner now (played). In one picture of that run
   a black octagon stood over the wreck for less than 0.3 s: the game's glow around a pixel without a number in it. Its source is not found; the plugin's shaders cannot put one out any more. Left: after a later hit, a room that is more than an eighth full only rises; one room at a
   time is simulated, the others only rise; parts of less than 20 blocks have no rooms. At the hole's edge the sea has thicker foam than the water inside.
+- **A ship went down through a flat sea** (2026-12-29, asked by the user, [M8, D26](milestones/m8-hull-water.md#progress-log)): only the water at a hole was simulated, nothing once the holds were full. The sea around all of her is
+  now, while she goes under. Checked offline, not played yet.
 - **The sea before a hole looked flat** (2026-12-29, reported by the user): foam now drifts in with the current. Checked offline, not played yet.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is

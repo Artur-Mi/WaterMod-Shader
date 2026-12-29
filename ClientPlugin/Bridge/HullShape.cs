@@ -38,6 +38,9 @@ public static class HullShape
     private static MatrixD lastWorld;
     private static bool haveLast;
     private static uint renderId;
+    private static Plunge plunge;
+    private static int plunges;
+    private static float lastSwell;
 
     // The volume being built. Everything a build needs goes in with it, so a late one of another ship is recognised.
     private sealed class Build
@@ -69,6 +72,14 @@ public static class HullShape
         building = built = null;
         haveLast = false;
         renderId = uint.MaxValue;
+        plunge = default;
+    }
+
+    /// <summary>The sea closes over this ship now, and the water around all of it is simulated.</summary>
+    public static bool Sinks(MyCubeGrid g)
+    {
+        var its = current;
+        return its != null && its.Sinks > 0 && its.GridId == g.EntityId;
     }
 
     /// <summary>Every tick, after the bridge.</summary>
@@ -104,9 +115,10 @@ public static class HullShape
             return;
         }
         Vector3D eye = camera.Position;
-        if (grid != null && (grid.Closed || grid.MarkedForClose || !Touches(grid, waters, out _) || Score(grid, eye) <= 0))
+        // One that goes under stays the one until the sea has closed over it, however deep it is by then
+        if (grid != null && (grid.Closed || grid.MarkedForClose || !plunge.Running && !Touches(grid, waters, out _) || Score(grid, eye) <= 0))
             Drop();
-        if (tick % LookEvery == 0 && (grid == null || tick - chosenAt >= KeepTicks))
+        if (tick % LookEvery == 0 && !plunge.Running && (grid == null || tick - chosenAt >= KeepTicks))
             Choose(eye, waters);
         if (grid == null)
             return;
@@ -114,16 +126,53 @@ public static class HullShape
         MatrixD world = grid.WorldMatrix;
         Motion(world, out Vector3 velocity, out Vector3 spin);
         lastWorld = world;
+        bool goesOn = haveLast;
         haveLast = true;
 
-        Touches(grid, waters, out var water);
+        if (!Touches(grid, waters, out var water))
+            foreach (var w in waters)
+                if (w.PlanetId == planetId) water = w;
+        if (water == null)
+        {
+            Drop();
+            return;
+        }
         planetId = water.PlanetId;
         Vector3D seaUp = Vector3D.Normalize(world.Translation - water.Center);
         TurnAxes(world, seaUp, velocity);
         UpdateField();
         if (renderId == uint.MaxValue || tick % LookEvery == 0)
             renderId = RenderRoot(grid);
-        current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up);
+        if (built != null)
+            FollowPlunge(water, world, seaUp, velocity, spin, goesOn);
+        current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up, plunge.Strength, plunges);
+    }
+
+    // ---- when it goes under (D26)
+
+    private static void FollowPlunge(WaterSnapshot water, MatrixD world, Vector3D seaUp, Vector3 velocity, Vector3 spin, bool goesOn)
+    {
+        var field = built.Field;
+        if (!HullBox.MaySink(field.Max - field.Min))
+            return;
+        float swell = 0;
+        if (water.HasWaveTimer && water.WaveHeight != 0)
+        {
+            WaveNoiseMirror.Split(seaUp, water.Radius, water.WaveTimer, water.WaveScale, out var cell, out var frac);
+            swell = (float)(WaveNoiseMirror.NoiseGrad(cell, frac).W * water.WaveHeight * water.WaveHeightMultiplier);
+        }
+        double height = Vector3D.Distance(world.Translation, water.Center) - water.Radius - Vector3D.Dot(seaUp, water.TideDirection) * water.TideHeight - swell;
+        float rise = Vector3.Dot(velocity, (Vector3)seaUp), rate = goesOn ? (swell - lastSwell) * MyEngineConstants.UPDATE_STEPS_PER_SECOND : 0;
+        lastSwell = swell;
+        MatrixD back = MatrixD.Transpose(world);
+        Vector3 localUp = (Vector3)Vector3D.TransformNormal(seaUp, back), localSpin = (Vector3)Vector3D.TransformNormal(spin, back);
+        bool before = plunge.Running;
+        plunge.Next(up.X + up.Y + up.Z > 0 ? field.Upper : field.Lower, localUp, (float)height, rise - rate, Plunge.Turning(localSpin, localUp),
+            (velocity - (Vector3)seaUp * rise).Length(), 1f / MyEngineConstants.UPDATE_STEPS_PER_SECOND);
+        if (plunge.Running == before)
+            return;
+        if (plunge.Running) plunges++;
+        Log.Info($"Hull water: the sea {(plunge.Running ? "closes" : "has closed")} over '{grid.DisplayName}'");
     }
 
     // ---- which ship (D7)

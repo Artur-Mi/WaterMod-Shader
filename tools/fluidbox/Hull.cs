@@ -157,15 +157,28 @@ namespace FluidBox
             Field = field;
         }
 
+        /// <summary>The box's constants already say how the hull moves (HullBox.Step).</summary>
+        public bool Placed;
+
         float[] FieldConstants()
         {
+            if (Placed)
+            {
+                Moved = true;
+                MoveCos = fieldBox.H.BoxMove.X; MoveSin = fieldBox.H.BoxMove.Y; MoveTx = fieldBox.H.BoxMove.Z; MoveTz = fieldBox.H.BoxMove.W;
+                return Raw(fieldBox.H);
+            }
             // At the box's corner: the velocity of the middle, and the turning's part
             fieldBox.SetMotion(new VRageMath.Vector3(Vx, Vy, Vz) + VRageMath.Vector3.Cross(new VRageMath.Vector3(0, -YawRate, 0), new VRageMath.Vector3(-X, -Y, -Z)),
                 new VRageMath.Vector3(0, -YawRate, 0));
             fieldBox.H.BoxMove = new VRageMath.Vector4(MoveCos, MoveSin, MoveTx, MoveTz);
-            var bytes = new byte[System.Runtime.InteropServices.Marshal.SizeOf(fieldBox.H)];
+            return Raw(fieldBox.H);
+        }
+        static float[] Raw(ClientPlugin.Render.HullConstants all)
+        {
+            var bytes = new byte[System.Runtime.InteropServices.Marshal.SizeOf(all)];
             var h = System.Runtime.InteropServices.GCHandle.Alloc(bytes, System.Runtime.InteropServices.GCHandleType.Pinned);
-            System.Runtime.InteropServices.Marshal.StructureToPtr(fieldBox.H, h.AddrOfPinnedObject(), false);
+            System.Runtime.InteropServices.Marshal.StructureToPtr(all, h.AddrOfPinnedObject(), false);
             h.Free();
             var c = new float[bytes.Length / 4];
             Buffer.BlockCopy(bytes, 0, c, 0, bytes.Length);

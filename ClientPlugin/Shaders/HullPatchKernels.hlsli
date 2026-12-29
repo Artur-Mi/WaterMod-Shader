@@ -8,6 +8,7 @@
 //   K_PSLOPE     height over the sea and its slopes, averaged over a moment
 #define PN (N.xz * 2)
 #define TOPSCALE 4096.0
+#define DRY 1000000                     // Top of a dry deck under the sea: -DRY - how far under (m, TOPSCALE)
 int TIndex(int2 c) { return c.x + N.x * c.y; }
 
 #if defined(K_TOP)
@@ -29,6 +30,30 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         [loop] while (at > least && Flag[c.x + N.x * (at - 1 + N.y * c.y)] <= 0 && !PATCH_STEEL(int3(c.x, at - 1, c.y))) at--;
         bool sea = at > least && Flag[c.x + N.x * (at - 1 + N.y * c.y)] > 0;
         Top[TIndex(c)] = sea ? at : -1 - at;
+        return;
+    }
+#endif
+#if defined(PATCH_SINKS)
+    [branch] if (PATCH_SINKS)
+    {
+        // Over a deck that goes under: from above too, past what still stands over the sea, down to water two cells deep or a sheet of it on steel.
+        // Steel that rises through the sea is filled in from around it; a deck under the sea that no water has run over yet is as high as it is
+        int rest = (int)round(PATCH_REST / Dx), least = max((int)BandY, 0), at = N.y;
+        #define WET(row) (Flag[c.x + N.x * ((row) + N.y * c.y)] > 0)
+        bool wet = false, dry = false; float depth = 0;
+        [loop] for (; at > least; at--)
+        {
+            wet = WET(at - 1) && (at - 1 <= least || WET(at - 2) || PATCH_STEEL(int3(c.x, at - 2, c.y)));
+            if (wet) break;
+            [branch] if (at <= rest + 1)
+            {
+                depth = PATCH_DEPTH(int3(c.x, at - 1, c.y));
+                if (depth < 0) { dry = true; break; }
+            }
+        }
+        // How far under the sea that deck lies (m)
+        float under = PATCH_REST - ((at - 0.5) * Dx - depth);
+        Top[TIndex(c)] = wet || !dry ? at : under > 0 ? -DRY - (int)(under * TOPSCALE) : -1 - at;
         return;
     }
 #endif
@@ -87,6 +112,10 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     int top = Top[TIndex(c / 2)], high = High[2 * (c.x + PN.x * c.y)];
     // A few particles at a breaking edge are not a wall of water: the less there is, the lower
     float y = high > 0 ? high / TOPSCALE - Thin * (1 - saturate(High[2 * (c.x + PN.x * c.y) + 1] / 256.0 / Full)) : top - 1;
+#if defined(PATCH_SINKS)
+    // The sea is drawn a little under a dry deck, so that it hides it
+    [branch] if (top <= -DRY) { float under = (-DRY - top) / TOPSCALE; Out[c] = float4(-under - 0.08 - 0.4 * saturate(2 * under), 1, 0, 0); return; }
+#endif
     Out[c] = top < 0 ? 0 : float4(y * Dx - PATCH_REST - PatchBias, 1, 0, 0);
 }
 #endif
@@ -126,6 +155,9 @@ float Low(float h)
 {
 #if defined(PATCH_ROOM)
     if (PATCH_ROOM && h < 0) return max(h, -2.5);
+#endif
+#if defined(PATCH_SINKS)
+    if (PATCH_SINKS && h < 0) return max(h, -3.5);
 #endif
     float most = h > 0 ? PATCH_MOST : 2 * PATCH_MOST; return sign(h) * most * (1 - exp(-abs(h) / most));
 }
