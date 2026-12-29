@@ -900,4 +900,10 @@ from inside and through the window from outside; two rooms with a door between; 
     2 m/s, which counted as sailing off. Now the simulation runs on in the same box with the walls that are left (`BurstRoom.Wreck`): the sea runs in for 4 s, calms down in 2.5 s, and its foam fades after that. The sea's own surface shows it, as there is no room any more. Only level speed counts as sailing off.
     Offline, with most of the hull gone 4 s after the hole was made: stable, nothing in a wall, the gap full after 4 s (`--wreck 4`, 2860 m³).
   - Not found: seen up through the hold's churned water in the first seconds (`fore_01_burst_in`), bright plates show several times over, in torn layers. Taking what is behind for nearer than 60 m did not clearly change it offline, so that was left out.
-  - The run-out is built and checked offline, **not played yet**.
+  - The run-out was built and checked offline, and played in the run below.
+- 2026-12-29, **`blast` a fifth time** (same settings, 40 to 53 fps): passes. 12 blocks went, then 161 with her a quarter full; she broke in two and sank.
+  - Seen: the churned water, spray and foam stay as she breaks, and the sea closes over her. The user: a sinking ship does leave such foam, *but it should fade*.
+  - The run-out ended after 2 s instead of 6.5: until the grid was read again (half a second) the level by hand was up and the calming had begun, which then went on. Now it goes back to the rushing water and stays there its 4 s.
+  - The foam was one closed white sheet, cut off straight at the box's sides, and stayed so for 5 s after the water had calmed (its map fades with 7 s, but the pattern only opens under a half). Around a wreck it now fades out over the last 4 m to all sides,
+    lets a little water through at its thickest, and opens into a web while the sea calms (`HullFluidCS.hlsl`, `K_FOAM`). Drawn offline (`--wreck 2 --view 9 --upto 15`): thick for 4 s after the hull is gone, a web after 6, traces after 12, gone after 16.
+  - The scene goes on now until the foam is gone and fails when it is not. **Not played yet.**

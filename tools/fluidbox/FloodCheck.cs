@@ -230,13 +230,16 @@ namespace FluidBox
                     // So wide a hole fills it by hand within a second: the level is up while the sea still runs in
                     var filled = leaking.Copy().Flood.Rooms[0];
                     filled.Water = 0.99 * filled.Total;
-                    for (int i = 0; i < 10; i++) runsOut.Next(filled, sea, 1, 10, Tick);
-                    double lasts = 0, full = 0;
+                    for (int i = 0; i < 40; i++) runsOut.Next(filled, sea, 1, 10, Tick);
+                    double lasts = 0, full = 0, most = runsOut.Calm, before = most, jump = 0;
                     for (; lasts < 20 && runsOut.Running; lasts += Tick)
                     {
                         runsOut.Wreck(1, 10, Tick);
                         if (runsOut.Calm == 0) full = lasts;
+                        jump = Math.Max(jump, Math.Abs(runsOut.Calm - before));
+                        before = runsOut.Calm;
                     }
+                    say($"blast: {100 * most:0} % calm when the hold is gone, no jump from there", most > 0.1 && jump < 0.03 ? 0 : 1, 0, "wrong");
                     say($"blast: the sea runs in for {full:0.0} s, over after {lasts:0.0} s", full > 3.5 && full < 4.5 && lasts > 6 && lasts < 7 ? 0 : 1, 0, "wrong");
                 }
             }

@@ -945,7 +945,7 @@ public static class HullFluid
                 double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
                 inRoom = !view && PrepareRoom(waters);
                 // The foam of a burst that is over fades first: another box would wipe it off at once
-                bool fading = !inRoom && burst == null && laidOutRoom != null && foamThere && foamSeconds < 10 && !SailsOff();
+                bool fading = !inRoom && burst == null && laidOutRoom != null && foamThere && foamSeconds < 18 && !SailsOff();      // 18 s: nothing of it shows any more
                 if (!inRoom && burst == null && !fading)
                     laidOutRoom = null;
                 bool there = inRoom || !fading && PrepareShip(waters, Math.Min(since, 0.1) * pace);

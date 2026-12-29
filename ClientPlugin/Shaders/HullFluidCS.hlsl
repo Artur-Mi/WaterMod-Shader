@@ -1777,7 +1777,8 @@ float ToSides(float2 b)
 {
     float2 size = N.xz * Dx;
 #ifdef HULL_FIELD
-    if (RoomPlane.z > 0) return 1;      // around a room these are its walls
+    // Around a room these are its walls. With the room gone (its number is 0) the foam spreads over the open sea, on all sides
+    [branch] if (RoomPlane.z > 0) return RoomPlane.y > 0 ? 1 : smoothstep(0, 4, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
 #endif
     return smoothstep(0, 5, size.x - b.x) * smoothstep(0, 4, min(b.y, size.y - b.y));
 }
@@ -1849,7 +1850,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float inside = saturate(min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)) / 1.5);
     int i = 2 * (c.x + FOAM_N * c.y);
     float2 now = float2(FoamSum[i], FoamSum[i + 1]) / 256.0;
-    now = 1 - exp(-now * float2(FoamGain, 0.10));
+    // The sea that closes over a wreck is white all over: at its thickest some water shows between, or it looks like snow. As the sea calms it opens into a web, and fades from there
+    float2 thin = RoomPlane.z > 0 && RoomPlane.y == 0 ? float2(0.8, lerp(0.88, 0.6, RoomHigh.w)) : 1;
+    now = thin.y * (1 - exp(-now * float2(FoamGain, 0.10) * thin.x));
     // Inside, the particles carry the foam: follow them within a few frames. Behind, it stays where it was left (coming
     // up at once: a boat at 10 m/s is a metre further after 0.1 s; going slowly, so that it does not flicker)
     float2 follow = 1 - exp(-FoamParams.w * (now > old ? 60 : 5));

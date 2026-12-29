@@ -171,7 +171,10 @@ namespace FluidBox
             Burst(20, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
             Burst(20, "eye under its water", new Vector3(8.4f, 0.9f, 6), new Vector3(8.75f, 2.6f, 13)),
             Burst(20, "eye at its surface", new Vector3(8.4f, 2.45f, 6), new Vector3(8.75f, 2.4f, 15)),
+            // With --wreck 2: the sea runs in, calms, and the foam fades
+            Wreck(4), Wreck(6), Wreck(8), Wreck(11), Wreck(14), Wreck(18), Wreck(22),
         };
+        static View Wreck(float at) => Burst(at, "what is left of her", new Vector3(34, 15, 30), new Vector3(20, 5, 8));
         static View Hole(float level, string from, Vector3 eye, Vector3 target)
         {
             var v = Burst(level, from, eye, target);
@@ -353,6 +356,7 @@ namespace FluidBox
         public static void Run(Gpu gpu, Dictionary<string, string> opt, string outDir, string plugin, string gameShaders)
         {
             int only = (int)Program.F(opt, "view", -1), frames = (int)Program.F(opt, "frames", 60), shadows = (int)Program.F(opt, "shadows", 2);
+            int upTo = (int)Program.F(opt, "upto", only);      // --view N --upto M: those from N to M
             bool pictures = Program.F(opt, "pictures", 1) > 0, waterline = Program.F(opt, "waterline", 0) > 0, flooded = Program.F(opt, "waterline", 0) == 4, holed = Program.F(opt, "waterline", 0) == 7, bursting = holed || Program.F(opt, "waterline", 0) == 5,
                 boats = Program.F(opt, "waterline", 0) == 6, room = flooded || bursting || boats || Program.F(opt, "waterline", 0) == 2;
             float covers = waterline ? Program.F(opt, "glass", 0) : 0;       // a pane in the window, drawn after it all as the game does: how much it covers. 2: a black wall there instead
@@ -363,7 +367,7 @@ namespace FluidBox
             var views = boats ? Holds : holed ? Holed : bursting ? Program.F(opt, "high", 0) > 0 ? HighBurst : Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : Views;
             int face = (int)Program.F(opt, "place", 0);
             var ctx = gpu.Ctx;
-            var times_ = views.Where((v, i) => only < 0 || i == only).Select(v => v.At).Distinct().ToArray();
+            var times_ = views.Where((v, i) => only < 0 || i >= only && i <= upTo).Select(v => v.At).Distinct().ToArray();
             var burst = !bursting ? null : new BurstScene(gpu, opt, times_, holed ? times_ : null);
             var versions = new List<Version>();
             var wanted = (opt.TryGetValue("of", out var of) ? of : "now").Split(',');
@@ -614,7 +618,7 @@ namespace FluidBox
                 double[] total = new double[versions.Count], totalEye = new double[versions.Count];
                 for (int n = 0; n < views.Length; n++)
                 {
-                    if (only >= 0 && n != only) continue;
+                    if (only >= 0 && (n < only || n > upTo)) continue;
                     var view = views[n];
                     view.Swell = Program.F(opt, "swell", view.Swell);
                     // The place: somewhere between the planet's poles, with its own level axes
@@ -805,6 +809,7 @@ namespace FluidBox
                                     var lit = volume.Flood.Rooms[number - ClientPlugin.Bridge.Flood.FirstNumber];
                                     r.Set("WaterDryRooms.LitLow", new Vector4((lit.Low - volume.Origin) / volume.Cell, number)); r.Set("WaterDryRooms.LitHigh", new Vector4((lit.High - volume.Origin) / volume.Cell, 0.9f * lit.Sky));
                                 }
+                                if (bursting && burst.Gone) r.Set("WaterDryRooms.DryHead", 0, 0, 0, 0);
                                 if (flooded)
                                 {
                                     r.Set("WaterDryRooms.DryHead", Bits(1), Bits(view.Level < 0.3 ? 1 : 0), Bits(1), Bits(view.Level < 0 ? 1 : 0));      // as DryVolume.IsNear
@@ -961,7 +966,7 @@ namespace FluidBox
                             ctx.DrawInstanced(holed && v.Joined ? floodVertices : 6, holed ? moment.Flat.Length : 1, 0, 0);
                             ctx.VertexShader.SetConstantBuffer(11, null);
                         }
-                        if (bursting && !holed && !v.NoBurst)
+                        if (bursting && !holed && !v.NoBurst && !burst.Gone)
                         {
                             // As BurstSurface.Draw
                             ctx.VertexShader.Set(v.FloodVs); ctx.PixelShader.Set(v.FloodPs);
@@ -1109,7 +1114,7 @@ namespace FluidBox
                 if (pictures)
                     for (int i = 0; i < rows.Count; i++)
                     {
-                        string file = Path.Combine(outDir, "surface" + (opt.TryGetValue("tag", out var tag) ? "-" + tag : "") + "-" + (only >= 0 ? only : i) + ".png");
+                        string file = Path.Combine(outDir, "surface" + (opt.TryGetValue("tag", out var tag) ? "-" + tag : "") + "-" + (only >= 0 ? only + i : i) + ".png");
                         rows[i].Save(file);
                         Console.WriteLine(file);
                     }

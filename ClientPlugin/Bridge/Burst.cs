@@ -240,6 +240,7 @@ public struct BurstTime
 
     public bool Running;
     private float calm, time, gone;
+    private bool again;
     public float Calm => calm * calm * (3 - 2 * calm);
 
     public static bool Starts(FloodRoom room, float sea, float speed, float distance) =>
@@ -258,10 +259,12 @@ public struct BurstTime
     /// <summary>Instead of <see cref="Next"/>, once the room is gone.</summary>
     public void Wreck(float speed, float distance, float seconds)
     {
-        // A hole that wide lets the level up within a second, and the room is full before its water has run in
-        if (gone == 0 && calm < 0.15f) calm = 0;
+        // A hole that wide lets the level up within a second, and until the grid is read again the water has begun to calm: it had not run in yet
+        if (gone == 0) again = calm < 0.5f;
         gone += seconds;
-        Fade(gone > Rushing || speed > 1.5f * MostSpeed || distance > FarAway, seconds);
+        bool over = !again || gone > Rushing || speed > 1.5f * MostSpeed || distance > FarAway;
+        if (!over) calm = Math.Max(calm - 2 * seconds / Fading, 0);
+        else Fade(true, seconds);
     }
 
     private void Fade(bool over, float seconds)

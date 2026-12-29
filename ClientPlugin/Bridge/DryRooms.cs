@@ -423,6 +423,7 @@ public static class DryRooms
     {
         if (burstTime.Running)
         {
+            // (Once a wreck is under all the way it is none of the entries any more)
             var flood = burstIn.Grid.Closed || !entries.Contains(burstIn) ? null : burstIn.Volume?.Flood;
             // Its walls may have changed since: more holes, a door. With another box the water could not stay. While little is in there it starts anew in that;
             // later it calms down to the level in the walls it had
@@ -434,7 +435,7 @@ public static class DryRooms
                     if (r.Hold && room == null) room = r;
             // Another box, for the same room or, with that one gone, for the next
             FloodRoom other = on || flood?.Burst == null ? null : flood.Rooms[flood.BurstNumber - Flood.FirstNumber];
-            if (!bursts || burstIn.Grid.Closed || !entries.Contains(burstIn)
+            if (!bursts || burstIn.Grid.Closed
                 || other != null && (room == null || room == other) && BurstTime.Starts(other, other.Sea, Speed(burstIn.Grid), Distance(burstIn.Grid, flood.Burst, eye)))
                 burstTime.Running = false;
             else if (room == null)

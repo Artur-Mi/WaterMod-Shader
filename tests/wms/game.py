@@ -212,6 +212,10 @@ Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap
 """
 
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
+FOAM = """
+Console.Write((bool)Static("Render.HullFluid", "foamShown") ? N(((Vector4)Get(Get(Static("Render.HullFluid", "box"), "H"), "FoamParams")).X) : "0");
+"""
+
 FLOOD = """
 string text = "rooms=0|holes=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
 foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
@@ -1114,6 +1118,13 @@ def _looks_dry(folder, name):
     return blue < 2.5 * max(red, 1)
 
 
+def _white(picture):
+    """How much of its lower part is as bright as foam (%). The sun's glitter counts, too."""
+    from PIL import Image
+    grey = Image.open(picture).convert("RGB").crop((0, 330, 1440, 900)).getchannel("R")
+    return 100 * sum(grey.histogram()[130:]) / (grey.size[0] * grey.size[1])
+
+
 def _sinking(mcp, scene, folder):
     """(faults, numbers): a ship that floats by itself, holed at the waterline ahead, then aft: it floods, goes down by the bow and sinks. The mod leaves out
     the water in it, the test adds that (Flooder). With scene.blast explosions make the holes: one beside the bow hold, then a larger one amidships that may break
@@ -1171,6 +1182,17 @@ def _sinking(mcp, scene, folder):
         if state["flood_failed"] == "True": faults.append("the flooding switched itself off"); break
         if float(at["height"]) < -20: break
     now["runs out"] = f"{wrecks} readings"
+    if scene.blast:
+        # The sea has closed over her: the white it leaves has to go, too
+        left, white = [], []
+        for n in range(14):
+            left.append(float(mcp.run(FOAM, timeout=20)))
+            shot(f"fade_{n:02}", 5)
+            white.append(_white(folder / f"fade_{n:02}_near.jpg"))
+            if left[-1] < 0.07: break                        # HULL_FOAM_LEAST: it covers nothing
+            mcp.run(WAIT, timeout=30, ticks=90)
+        now["foam"] = ", ".join(f"{a:.2f} ({b:.0f} % white)" for a, b in zip(left, white))
+        if left[-1] >= 0.07: faults.append(f"the foam over the wreck does not fade ({left[-1]:.2f} is left)")
     if dry: faults.append("a full hold looks dry from inside: " + ", ".join(dry))
     now["flood_failed"], now["sank"] = state["flood_failed"], at["height"]
     if float(at["height"]) > float(now["afloat"]["height"]) - 1: faults.append("with its holds holed it does not go down")

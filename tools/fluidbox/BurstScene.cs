@@ -22,7 +22,7 @@ namespace FluidBox
 
         public sealed class Moment
         {
-            public float Time, Calm;
+            public float Time, Calm, Foamy = 1;
             public ShaderResourceView Surface, Foam;
             public DryLevels Levels;
             public Vector3 Level;
@@ -38,6 +38,9 @@ namespace FluidBox
         public ShaderResourceView Shut;
         public bool Fine;
         BurstRoom room;
+        bool gone;
+        /// <summary>--wreck S, and that long ago: she has no room any more.</summary>
+        public bool Gone => gone;
         /// <summary>A deck over the front of the hold, so that it is dark, and a window beside the hole: a wall that is not drawn.</summary>
         readonly bool roof;
         /// <summary>The hole reaches from under the sea to half a metre over it.</summary>
@@ -75,11 +78,11 @@ namespace FluidBox
         /// <summary>--blast R: instead of the hole, all blocks within R blocks of a place at that side are gone.</summary>
         float blast;
         /// <summary>The blocks that are left, as few boxes as a greedy search finds.</summary>
-        void Rubble()
+        void Rubble(Func<Vector3I, bool> stands)
         {
             Solids.Clear();
             var left = new HashSet<Vector3I>();
-            for (int z = 0; z <= 6; z++) for (int y = 0; y <= 3; y++) for (int x = 0; x <= 16; x++) if (Steel(new Vector3I(x, y, z), true)) left.Add(new Vector3I(x, y, z));
+            for (int z = 0; z <= 6; z++) for (int y = 0; y <= 3; y++) for (int x = 0; x <= 16; x++) if (stands(new Vector3I(x, y, z))) left.Add(new Vector3I(x, y, z));
             int all = left.Count;
             while (left.Count > 0)
             {
@@ -133,7 +136,7 @@ namespace FluidBox
             else { Solid(5, 6, 3, 3, 6, 6); Solid(7, 15, 1, 3, 6, 6); Solid(0, 9, 4, 4, 0, 6); }
             Solid(9, 9, 1, 2, 1, 2); Solid(9, 9, 1, 2, 4, 5);
             foreach (var c in Crates) Solid(c.X, c.X, c.Y, c.Y, c.Z, c.Z);
-            if (blast > 0) Rubble();
+            if (blast > 0) Rubble(p => Steel(p, true));
 
             Vector3 up = Vector3.Up;
             DryShape Read(bool holed) => DryShape.Read(Vector3I.Zero, sink ? new Vector3I(10, 4, 4) : new Vector3I(16, roof ? 4 : 3, 6), Block, p => Steel(p, holed), (p, q) => Steel(p, holed) || Steel(q, holed));
@@ -210,7 +213,9 @@ namespace FluidBox
             }
             void Over(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1 = null) => Dispatch(cs, to, t0, t1, (2 * s.Nx + 3) / 4, (2 * s.Ny + 3) / 4, (2 * s.Nz + 3) / 4);
 
-            bool gone = false;
+            gone = false;
+            var runsOut = new BurstTime();
+            float faded = 0;            // s since it has run out
             // --calmlevel M: with --calm, the level it calms to stands so high over the sea (m), as after minutes of flooding
             float calmLevel = Program.F(o, "calmlevel", -99);
             BurstState State(float calm)
@@ -279,6 +284,8 @@ namespace FluidBox
                     bool Left(Vector3I p) => Steel(p, true) && (p.Y == 0 || p.X < 3);
                     room = BurstRoom.Wreck(DryShape.Read(Vector3I.Zero, new Vector3I(16, 3, 6), Block, Left, (p, q) => Left(p) || Left(q)), null, room);
                     gone = true;
+                    runsOut.Start();
+                    Rubble(Left);
                     ship = Ship(room.Open, world);
                     hull.Use(box, room.Open);
                     box.Place(ship, room, water, world);
@@ -333,6 +340,8 @@ namespace FluidBox
                         if (its.Water > 0.985 * its.Total) break;
                     }
                 }
+                if (gone && runsOut.Running) runsOut.Wreck(1, 10, s.Dt);
+                else if (gone) faded += s.Dt;
                 box.PlaceFoam(s.Dt);
                 fluid.Step(stepping);
                 drawing.Begin();
@@ -358,17 +367,19 @@ namespace FluidBox
                 drawing.Mark("patch");
                 // Each frame, not each step
                 box.H.PatchParams = new Vector4(1, 1, s.Dt, 0);
-                box.SetRoom(State(0), water, world, 1234.5);
+                box.SetRoom(State(runsOut.Calm), water, world, 1234.5);
                 fluid.SendConstants();
                 Flat(patchBlend, patches[4].uav, patches[5 - patchNow].srv, patches[patchNow].srv);
                 ctx.ComputeShader.SetShaderResource(2, patches[4].srv);
                 Over(blend, surfaces[4].uav, surfaces[5 - now].srv, surfaces[now].srv);
                 ctx.ComputeShader.SetShaderResource(2, null);
                 drawing.Mark("each frame");
+                if (faded > 0) goto still;      // the map stays as it is and fades (HullFluid.FadeFoam)
                 foamSum.Clear();
                 Dispatch(foamSplat, foamSum.Uav, fluid.Diffuse.Srv, null, (s.WhitePool + 255) / 256, 1, 1);
                 Dispatch(foam, foams[1 - foamNow].uav, foamSum.Srv, foams[foamNow].srv, HullBox.FoamN / 8, HullBox.FoamN / 8, 1);
                 foamNow = 1 - foamNow;
+                still:
                 drawing.Mark("foam");
                 drawing.End();
                 flood.Run(s.Dt, sink ? Vector3.Dot(up, its.Door) - (float)(Vector3D.Transform((Vector3D)its.Door, world).Length() - radius) : Sea);
@@ -409,7 +420,8 @@ namespace FluidBox
                     float cell = s.Dx * s.Dx * s.Dx / 8;
                     var m = new Moment { Time = at, Level = its.Surface(up, flood.Cell).Middle };
                     flood.Show(up, out m.Levels);
-                    float calm = Program.F(o, "calm", 0);
+                    float calm = gone ? faded > 0 ? 1 : runsOut.Calm : Program.F(o, "calm", 0);
+                    m.Foamy = (float)Math.Exp(-faded / 7);
                     box.H.PatchParams = new Vector4(1, 1 - calm, s.Dt, 0);
                     box.SetRoom(State(calm), water, world, 1234.5);
                     fluid.SendConstants();
@@ -481,9 +493,10 @@ namespace FluidBox
             if (!box.LayOut(ship, room, water, world, Fine, sink) || !box.Place(ship, room, water, world)) throw new Exception("no box");
             box.Step(ship, water, world, water.WaveTimer);
             box.PlaceFoam(0);
-            box.SetRoom(new BurstState { Ship = ship, Room = room, Number = Volume.Flood.BurstNumber, Level = m.Level, Calm = m.Calm }, water, world, water.WaveTimer);
+            box.SetRoom(new BurstState { Ship = ship, Room = room, Number = gone ? 0 : Volume.Flood.BurstNumber, Level = m.Level, Calm = m.Calm }, water, world, water.WaveTimer);
+            if (gone) box.H.RoomPlane = Vector4.Zero;       // as HullFluid.BindView
             box.SetView(camera);
-            box.H.FoamParams.X = 1;
+            box.H.FoamParams.X = m.Foamy;
             box.H.PatchParams = new Vector4(1, m.Patch != null ? 1 - m.Calm : 0, 1 / 30f, 0);
             return box.H;
         }
