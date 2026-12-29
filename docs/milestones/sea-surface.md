@@ -62,7 +62,7 @@ Not mirrored: the clouds (the game keeps them out of its sky maps), and things o
 
 - **Beside a hull, in its shade:** the way into the water there stays under the ship, so neither of the two shadow lookups of the last
   fix found light. Three more, around the point, now let light in sideways (up to 60 %), and what stands under water in the shade gets
-  the light of the water around it. Only pixels in shadow within 300 m pay.
+  the light of the water around it. Only pixels in shadow within 300 m pay. (The lookups drew copies of a ship's shadow: [replaced](#one-shadow-of-a-ship-2026-12-29).)
 - **Black dashes on the window's waterline,** also possible when the head goes under: the exact waves say "under water", the
   drawn mesh passes a hair lower, and the ray climbs into the sky. The pass took all light away over 10 km of water but gave light for
   the centimetre it was. The way now ends where the ray leaves the water.
@@ -394,6 +394,20 @@ Scenes `dryroom`, `waterline` and `below`, all pass, no error in the log. GTX 10
 - **The shadow maps** that `ShadowCascadeSkipPatch` keeps the game drawing: without them no more fps at the window (85.9), but 86.8 on the open sea (80.8 with them) and 127.6 under water (119.7).
 - **No white line** in 38 pictures from 4 to 5 cm over the open sea and 12 of a swimmer by a beach. `waterline` first failed on two things that are none: the edge of a cloud on the horizon, and a
   glint 48 pixels long. Such lines are there with all foam off too, and stand out from the sea by no more than two thirds of what the foam did. The scene now counts only what is as bright as the foam was.
+
+### One shadow of a ship (2026-12-29)
+
+The user saw doubled shadows on the sea, on High. Built and measured offline (`python3 tools/fluid.py surface --shade 1 --scatter 4`), **not played yet**.
+
+- **The cause was ours, not the game's shadow maps.** Light in the water comes from metres below, so a ship's shadow was softened with the sun's light at five more places: two along the view, three around. They were the same five for each pixel, a single
+  hard look each, so each drew the ship's outline once more, shifted. It has been so since that softening came, on every preset with refraction (Medium and up).
+- **Two outlines are real:** through clear shallows one sees the shadow on the seabed as well as the one on the surface. But light that the water scatters has no edge at the surface: the shade stands in the water from one outline to the other. It
+  is now worked out so: up to 12 places along the view, spread by how much of the light comes from there, and 12 around, out to 1.3 mean ways of the light. The surface's own shadow keeps 5 % of that light; the mirror and the glitter follow it as before.
+- **A map of its own** (`SeaShadePS.hlsl`, `SeaShade.cs`), one texel for 8 × 8 pixels, drawn between the sea's two steps; the sea reads it smoothly. If the first six looks agree, all lit or all dark, it stops there.
+- **What did not do:** the same looks in the sea's own shader, 5 to 8 of each kind, moved at random for each pixel. The copies were gone there, too, but a hill's shade cost 4.5 to 6.3 ms more, and so it did when it stopped after four looks.
+- **Cost** (GTX 1050 Ti, 1440 × 900, against the last commit): the seven usual views +0.02 to +0.07 ms, less than 0.5 fps at 60; the beach in the hill's shade 1.3 to 1.5 ms **less**, about 5 fps at 60. Six views of ships' shadows -0.14 to +0.27 ms, less than 1 fps.
+- **The look:** no pixel of the seven views is more than 6 of 255 off, nor more than 5 in 34 at the waterline, out of a dry room, off beaches and at an open boat. In a ship's shadow over 2, 6 and 15 m and over deep water there is one shape; over deep water it is a soft band that goes down from the ship.
+- While its shader loads, or if it fails, the water has the surface's shadow alone: one shape, with a hard edge, and darker beside a hull.
 
 ## Still open
 

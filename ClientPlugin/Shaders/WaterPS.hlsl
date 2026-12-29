@@ -54,6 +54,10 @@ float3 SkyLight(float3 up, float farFactor)
 // Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
 Texture2D<float4> SceneColor : register(t20);
 Texture2D<float> SceneDepth : register(t21);
+#ifndef WATER_VOLUME
+// How much of the sun's light gets into the water that is seen at a place, times y; y: how much sea there is (SeaShadePS.hlsl)
+Texture2D<float2> SeaShade : register(t3);
+#endif
 #ifdef WATER_VOLUME
 // The main depth after the sea was drawn (M6 volume pass): the first thing each view ray meets, sea surface included.
 Texture2D<float> MainDepth : register(t22);
@@ -215,26 +219,7 @@ float SunShadow(float3 worldPosition, uint2 pixel)
     return SunShadow(worldPosition, pixel, map);
 }
 
-// The same some metres from a place that SunShadow found, with a single look: for light that reaches a place scattered through water, and for
-// the light on the seabed, where no edge shows. In the same map, or the first larger one that reaches there.
-// How this is written matters: adding the step in the map's own space, which looks cheaper, made the whole shader 10 % slower on a GTX 1050 Ti
-// (python tools/fluid.py surface), also where none of it runs.
-float SunShadowBeside(float3 worldPosition, int map)
-{
-#ifdef NO_SHADOWS
-    return 1;
-#else
-    worldPosition *= 1 - csm_.ZBias;
-    float3 at = WorldToShadowmap(worldPosition, csm_.CascadeMatrix[map]);
-    [loop] while (map < csm_.CascadeCount && any(at != saturate(at)))
-    {
-        map++;
-        at = WorldToShadowmap(worldPosition, csm_.CascadeMatrix[min(map, MAX_SHADOW_CASCADES - 1)]);
-    }
-    float lit = CSM.SampleCmpLevelZero(ShadowmapSampler, float3(at.xy, map), at.z);
-    return map >= csm_.CascadeCount ? 1 : 1 - (1 - lit) * (1 - frame_.Light.shadowFadeout);
-#endif
-}
+#include "SunBeside.hlsli"
 
 // Light the water body scatters towards the eye along a ray under water (M6). The light from above at depth z is
 // E0 * exp(-K z) (K = absorption), so the radiance of an endless water body there is S * E0 * exp(-K z); along the ray
@@ -793,7 +778,7 @@ float4 WaterSurfacePS(float4 position)
         float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
         float3 bodyLight = sunLight * sunUp / M_PI + SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // What shines out of the water comes from metres below, where sunlight that went in beside a shadow arrives too: a
-        // ship's shadow on deep water is only a little darker, a mountain's as dark as ever. A part stays with the surface.
+        // ship's shadow on deep water is only a little darker, a mountain's as dark as ever (SeaShadePS.hlsl).
         float3 waterLight = bodyLight;
         float ownPath = pathBehind;         // of that, in the water this is the surface of
 #ifdef DRY_ROOMS
@@ -838,31 +823,20 @@ float4 WaterSurfacePS(float4 position)
             waterLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * (RoomSun * sunUp / M_PI)
                 + SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         }
-        [branch] if (!Indoors && shadow < 0.99 && sunUp > 0.05)
-#else
-        [branch] if (shadow < 0.99 && sunUp > 0.05)
 #endif
+        float inShade = 1 - shadow;         // what the water here is short of light
+#ifndef NO_SHADOWS
+        [branch] if (!Indoors && SeaColor.w > 0 && sunUp > 0)
         {
-            float3 into = normalize(behind - P - V * 1e-4);
-            float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);
-            float3 first = P + into * min(0.29 * seen, 0.25 * ownPath), second = P + into * min(1.39 * seen, 0.75 * ownPath);
-            float lit = 0.5 * (SunShadowBeside(first, shadowMap) + SunShadowBeside(second, shadowMap));
-            // Light also comes sideways, out of the lit water around: right beside a hull the way down stays in its shade, and
-            // the strip along the waterline was nearly black. Three points a mean way of the light from here.
-            [branch] if (lit < 0.95 && dist < 300)
-            {
-                float3 away = normalize(up * dot(toSun, up) - toSun + V * 1e-3), side = cross(away, up);
-                float r = min(seen, 8);
-                float3 beside[3] = { P + away * r, P + (side * 0.866 - away * 0.5) * r, P - (side * 0.866 + away * 0.5) * r };
-                float around = 0;
-                [unroll] for (int b = 0; b < 3; b++)
-                {
-                    around += SunShadowBeside(beside[b], shadowMap) / 3;
-                }
-                lit = 1 - (1 - lit) * (1 - 0.6 * around);
-            }
-            waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((1 - shadow) * 0.8 * lit * sunUp / M_PI);
+            // One place in the water after another, not the surface's own shadow: that is one more outline, beside the one on the seabed
+            float2 wide;
+            SeaShade.GetDimensions(wide.x, wide.y);
+            float2 shade = SeaShade.SampleLevel(LinearSampler, position.xy / (SHADE_CELL * wide), 0);
+            float lit = shade.y > 0 ? shade.x / shade.y : shadow;
+            waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((lit - shadow) * 0.95 * sunUp / M_PI);
+            inShade = 1 - lit;
         }
+#endif
 
         // Deep water: nothing behind survives the absorption (< 0.1 %): skip the seabed and caustics (M5 cost).
         float minSigma = min(Absorption.r, min(Absorption.g, Absorption.b));
@@ -899,7 +873,7 @@ float4 WaterSurfacePS(float4 position)
         float3 seabedLight = exp(-Absorption.rgb * vertical);
         // What stands in the shade under water still gets the light of the water around it (0.4: a painted hull). Not at the
         // waterline itself, or it would part from the dry hull above.
-        float bounced = 0.4 * (1 - shadow) * saturate(vertical * 3);
+        float bounced = min(0.6 * inShade, 0.4) * saturate(vertical * 3);
         float3 body = refracted * seabedLight * transmit + ScatterColor.rgb * SkyParams.z * waterLight * (1 - (ownPath < pathBehind ? exp(-Absorption.rgb * ownPath) : transmit * (1 - bounced)));
 #ifdef DRY_ROOMS
         body += beyond;

@@ -108,6 +108,7 @@ public static class WaterRenderer
     private static IDepthStencilState shadeDepth;
     private static readonly SeaParts parts = new SeaParts();
     private static int surfaceVariant;
+    private static bool shadeInWater;           // SeaShade, for the sea of this frame
     private static bool loggedCopySize;
 
     private static readonly OceanQuadtree quadtree = new OceanQuadtree();
@@ -164,6 +165,7 @@ public static class WaterRenderer
         FloodSurfaces.ResetForSession();
         BurstSurface.ResetForSession();
         GlassMap.ResetForSession();
+        SeaShade.ResetForSession();
         failureMessage = null;
         handled = new WaterSnapshot[0];
     }
@@ -763,6 +765,7 @@ public static class WaterRenderer
             paneDepth = GlassMap.Draw(rc, true);
 
         surfaceVariant = variant;
+        shadeInWater = refraction && shadowVariant != 0 && sea != null && SeaShade.Ready();
         ShaderSet.Prepare(variant, dryFrame);
         rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
         rc.SetBlendState(null);
@@ -837,6 +840,11 @@ public static class WaterRenderer
             rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
             rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
         }
+        if (shadeInWater)
+        {
+            SeaShade.Draw(rc);
+            rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
+        }
         rc.SetDepthStencilState(ShadeDepth());
         if (dryFrame)
             DryWater.SetTriangle(rc);
@@ -851,6 +859,7 @@ public static class WaterRenderer
         }
         rc.PixelShader.SetSrv(SeaDepthSlot, null);
         rc.PixelShader.SetSrv(SeaSwellSlot, null);
+        SeaShade.Unbind(rc);
         rc.SetScreenViewport();
     }
 
@@ -903,6 +912,7 @@ public static class WaterRenderer
         seaSwell = null;
         paneDepth?.Release();
         paneDepth = null;
+        SeaShade.Release();
         placeTargets[0] = placeTargets[1] = null;
         // With an underwater volume pass to come, the copies stay borrowed until it ran.
         if (!volumePending)
@@ -931,6 +941,7 @@ public static class WaterRenderer
         SeaAir.Unbind(rc);
         CausticMap.Unbind(rc);
         SeaMirrorMap.Unbind(rc);
+        SeaShade.Unbind(rc);
         rc.PixelShader.SetSrv(SeaDepthSlot, null);      // DrawSea took them off already, unless it failed
         rc.PixelShader.SetSrv(SeaSwellSlot, null);
         rc.PixelShader.SetSrv(SceneColorSlot, null);
@@ -965,7 +976,7 @@ public static class WaterRenderer
             CameraFrac = new Vector4(st.Frac, NearClip()),
             UnderwaterParams = new Vector4(st.Side, (float)-st.Height, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
             SunDirAmbient = new Vector4(toSun, 0.04f),
-            SeaColor = new Vector4(fog, 1f),
+            SeaColor = new Vector4(fog, shadeInWater ? 1f : 0f),
             SunColor = new Vector4(sun, 0f),
             WaveParams = new Vector4((float)amplitude, (float)(water.Radius * noisePerMetre), (float)noisePerMetre, waves ? 1f : 0f),
         };

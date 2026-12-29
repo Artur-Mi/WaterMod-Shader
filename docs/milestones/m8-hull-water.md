@@ -811,7 +811,7 @@ from inside and through the window from outside; two rooms with a door between; 
   - Cost offline (GTX 1050 Ti, 1440 × 900): 1.1 to 1.4 ms where the boat fills the screen (62 fps become 57 to 58), next to nothing when it is small, nothing without a boat.
   - **Tested in the game** 2026-12-29 (new scene `boatwindow`: an open steel hull with a 3 × 3 window at each end, its dark side out, over a seabed 11 m down): passes. From over the hold and over its rail there is water behind the glass
     up to the waterline (`over_wet` 1.0), like that seen from in the hold; from outside the pane is dark below the waterline, too (`tinted` 0.87 of the light without the tint: the water before the pane glows itself). The first
-    two tries failed by the scene's own faults: the camera 200 m off, where no rooms are read, and a check above the waterline. On the user's own boat: not seen yet.
+    two tries failed by the scene's own faults: the camera 200 m off, where no rooms are read, and a check above the waterline. The user, asked about both windows on their own boat: "looks good" (2026-12-29).
   - Cost in the game (GTX 1050 Ti, 1440 × 900, High, taking turns every second): the tint with its map of dark panes 61.3 → 60.4 fps from over the hold and 60.4 → 59.8 from outside. Everything that dry rooms do here, both fixes included, against a sea
     that stands in the hold: 64.5 → 60.4 and 65.4 → 59.8 fps. The water behind the window has no switch of its own, so its share of that is not known.
 - 2026-12-28, **Ultra's foam** (fault from an earlier run). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice

@@ -3,7 +3,7 @@
 cbuffer Test : register(b0)
 {
     float4 Right, Up, Ahead;    // of the camera, or of a shadow map; w: half the picture's width and height at 1 m (a shadow map: half its size, m), near plane
-    float4 East, Top, North;    // the place's own axes in the world; East.w: the camera's height over the sea; Top.w: 1 / the sea's diameter
+    float4 East, Top, North;    // the place's own axes in the world; East.w: the camera's height over the sea; Top.w: 1 / the sea's diameter; North.w 1: things cast shadows on each other and the seabed
     float4 Place;               // x: metres east to the shore, y: how steep it is, z: height of the hill behind it, w: 1 = the island is there
     float4 Sun;                 // xyz: towards the sun, w: exposure
     float4 From;                // xyz: where a shadow map's rays start, w: their length (0: this is the camera's picture)
@@ -88,7 +88,15 @@ Seen __pixel_shader(Corner i)
     float t = Hit(float3(0, East.w, 0), float3(dot(d, East.xyz), dot(d, Top.xyz), dot(d, North.xyz)), 9000, n, paint);
     Seen o;
     float3 sun = float3(dot(Sun.xyz, East.xyz), dot(Sun.xyz, Top.xyz), dot(Sun.xyz, North.xyz));
-    o.Color = float4(paint * (OnBox && PaneHi.w > 0 ? 0.5 * PaneHi.w : saturate(dot(n, sun)) * 3 + 0.5), 1);
+    float lit = saturate(dot(n, sun));
+    [branch] if (North.w > 0 && t < 200 && lit > 0)
+    {
+        float3 l = float3(dot(d, East.xyz), dot(d, Top.xyz), dot(d, North.xyz)), n2, paint2;
+        bool on = OnBox;
+        lit *= Hit(float3(0, East.w, 0) + l * t + n * 0.03, sun, 60, n2, paint2) >= 60;
+        OnBox = on;
+    }
+    o.Color = float4(paint * (OnBox && PaneHi.w > 0 ? 0.5 * PaneHi.w : lit * 3 + 0.5), 1);
     if (t >= 9000 && BoxHi[0].w > 0) o.Color.rgb = lerp(float3(0.75, 0.85, 1), float3(0.16, 0.33, 0.75), sqrt(saturate(dot(d, Top.xyz)))) * (BoxHi[0].w > 1 ? 0.002 : 0.9);      // as TEST_AIR
     o.Depth = t < 9000 ? Ahead.w / (t * dot(d, Ahead.xyz)) : 0;
     return o;

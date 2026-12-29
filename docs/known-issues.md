@@ -59,8 +59,8 @@ line here.
 - **Glass and water** (2026-12-28, [M8, D23 and D24](milestones/m8-hull-water.md#progress-log)): played three times. The tint of a window from under water in a closed room, a cockpit's canopy
   under water, windows turned either way and a transparent LCD were right in the last run's pictures; the user has not judged them yet. Daylight on the ceiling of a dark room that is
   full to the sea's level, and a pale slab on its water when the window's dark side is in, were gone in the last run. Not looked at in the game since: a flooded room that is open to the sky (its water must stay bright).
-- **A boat's windows seen from over the sea** (2026-12-28, reported by the user from their own game, [M8](milestones/m8-hull-water.md#progress-log)): bare seabed behind a window under the water line, seen from over
-  the open hold, and no tint on a window under the sea's surface, seen from outside. Fixed; both right in the scene `boatwindow` (2026-12-29). Left: a look at the user's own boat.
+- **A ship's shadow on the sea was several shifted copies of itself** (2026-12-29, reported by the user, [sea-surface](milestones/sea-surface.md#one-shadow-of-a-ship-2026-12-29)): fixed, checked offline only. Look at a ship hovering
+  over clear shallows, over deep water, and at the strip of water in a hull's shade.
 - **The sea's underside ended in a straight edge** 20 to 30 m off, with the eye about 2 m under water (2026-12-28, [M8](milestones/m8-hull-water.md#progress-log)): fixed, checked offline only. Look at it from 1 to 5 m under.
 - **M1:** the 30-minute soak with no exceptions.
 - **M2:** smooth wave motion at low frame rates; waves freezing on pause; a small grid floating on the drawn surface.
