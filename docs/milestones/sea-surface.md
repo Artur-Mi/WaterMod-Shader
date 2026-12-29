@@ -397,7 +397,7 @@ Scenes `dryroom`, `waterline` and `below`, all pass, no error in the log. GTX 10
 
 ### One shadow of a ship (2026-12-29)
 
-The user saw doubled shadows on the sea, on High. Built and measured offline (`python3 tools/fluid.py surface --shade 1 --scatter 4`), **not played yet**.
+The user saw doubled shadows on the sea, on High. Built and measured offline (`python3 tools/fluid.py surface --shade 1 --scatter 4`), then **played in the game** (below).
 
 - **The cause was ours, not the game's shadow maps.** Light in the water comes from metres below, so a ship's shadow was softened with the sun's light at five more places: two along the view, three around. They were the same five for each pixel, a single
   hard look each, so each drew the ship's outline once more, shifted. It has been so since that softening came, on every preset with refraction (Medium and up).
@@ -407,7 +407,12 @@ The user saw doubled shadows on the sea, on High. Built and measured offline (`p
 - **What did not do:** the same looks in the sea's own shader, 5 to 8 of each kind, moved at random for each pixel. The copies were gone there, too, but a hill's shade cost 4.5 to 6.3 ms more, and so it did when it stopped after four looks.
 - **Cost** (GTX 1050 Ti, 1440 × 900, against the last commit): the seven usual views +0.02 to +0.07 ms, less than 0.5 fps at 60; the beach in the hill's shade 1.3 to 1.5 ms **less**, about 5 fps at 60. Six views of ships' shadows -0.14 to +0.27 ms, less than 1 fps.
 - **The look:** no pixel of the seven views is more than 6 of 255 off, nor more than 5 in 34 at the waterline, out of a dry room, off beaches and at an open boat. In a ship's shadow over 2, 6 and 15 m and over deep water there is one shape; over deep water it is a soft band that goes down from the ship.
-- While its shader loads, or if it fails, the water has the surface's shadow alone: one shape, with a hard edge, and darker beside a hull.
+- While its shader loads, or if it fails, the water has the surface's shadow alone: one shape on the surface with a hard edge, the one on the seabed beside it, and darker beside a hull.
+- **Tested in the game** 2026-12-29 (new scene `shipshadow`, preset High): one shadow of a hovering ship over 5, 8 and 14 m of water and over the deep sea, soft over deep water, with the seabed's edge in the shallows; one in the water beside a hull.
+  `dryroom` and `boat` pass as before.
+  Without the map the same views show two crosses, one on the surface and one on the seabed. The user has yet to judge it.
+- **Cost in the game** (GTX 1050 Ti, 1440 × 900), against no such map at all, taking turns every second: 55.1 → 54.5 fps over 5 m of water, 73.6 → 72.4 over the deep sea, 58.1 → 57.6 beside a hull, 65.6 → 63.7 at the test boat with its lamps on; +0.17 to +0.38 ms of the sea's GPU time. The five looks it replaces cost
+  about as much offline, and more in a hill's shade; that was not measured in the game.
 
 ## Still open
 

@@ -141,6 +141,10 @@ if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exc
 for (int i = 0; i < 120; i++) yield return null;
 """
 
+SETTLE = """
+Sun("ship", $sun$); MySession.Static.LocalCharacter.PositionComp.SetPosition(At("ship", new Vector3D(0, 400, 0))); for (int i = 0; i < 30; i++) yield return null;
+"""
+
 # M8 step 7b: an open hull of steel, 5 x 5 blocks and 4 high, with a window of 3 x 3 blocks at each end, dark side out. It gets a place of its own,
 # "hull": out from the beach, over the first ground that is deep enough
 HULL_WINDOWS = """
@@ -163,6 +167,41 @@ if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exc
 AppDomain.CurrentDomain.SetData("wms-middle", new Vector3D(5, 5, 5));
 for (int i = 0; i < 240; i++) yield return null;
 Console.Write(N(ground) + " " + Boat.BlocksCount);
+"""
+
+# A ship that hangs in the air: a hull of 20 x 7.5 m, wings and a tower. "ship" is where it hangs: point number $spot$ of 40000 all over the planet
+# (two with a bottom of old grass, where no trees grow), 0: off the beach over 14 m of water, -1: the deep sea
+SHIP = """
+if (Boat != null) { Boat.Close(); yield return null; }
+var from = Place("shore"); var c = Arena.PositionComp.GetPosition(); var radius = (double)Get(Sea, "Radius"); double ground = 0; int spot = $spot$; bool found = spot != 0;
+if (spot < 0) AppDomain.CurrentDomain.SetData("wms-ship", Place("sea"));
+if (spot > 0)
+{
+    double y = 1 - 2 * (spot + 0.5) / 40000, r = Math.Sqrt(1 - y * y), a = spot * 2.399963229728653; var up = new Vector3D(Math.Cos(a) * r, y, Math.Sin(a) * r); ground = Ground(up);
+    AppDomain.CurrentDomain.SetData("wms-ship", MatrixD.CreateWorld(c + up * radius, Vector3D.Normalize(Vector3D.CalculatePerpendicularVector(up)), up));
+}
+for (double z = 10; z < 1500 && !found; z += 3)
+{
+    var up = Vector3D.Normalize(At("shore", new Vector3D(0, 0, z)) - c); ground = Ground(up);
+    if (ground > -14) continue;
+    AppDomain.CurrentDomain.SetData("wms-ship", MatrixD.CreateWorld(c + up * radius, Vector3D.Normalize(Vector3D.Reject(from.Forward, up)), up)); found = true;
+}
+if (!found) throw new Exception("no ground 14 m deep under the sea off the test beach");
+var grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(typeof(MyObjectBuilder_CubeGrid));
+grid.GridSizeEnum = MyCubeSize.Large; grid.IsStatic = true; grid.DisplayName = "WaterShader boat"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene;
+for (int x = 0; x < 8; x++) for (int y = 0; y < 2; y++) for (int z = 0; z < 3; z++) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, y, z));
+for (int x = 3; x < 5; x++) for (int z = -3; z < 6; z++) if (z < 0 || z > 2) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", x, 0, z));
+for (int y = 2; y < 4; y++) grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", 5, y, 1));
+var place = Place("ship"); grid.PositionAndOrientation = new MyPositionAndOrientation(At("ship", new Vector3D(-8.75, $height$, -2.5)), place.Forward, place.Up);
+if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the ship");
+for (int i = 0; i < 90; i++) yield return null;
+Console.Write(N(ground));
+"""
+
+# The map of the shade in the water, off and on again as if it had failed: then the water has the surface's own shadow
+SHADE = """
+Of("Render.SeaShade").GetField("failed", BF).SetValue(null, !$on$); yield return null; yield return null; yield return null;
+Console.Write(Static("Render.SeaShade", "state") + " " + Static("Render.SeaShade", "failed"));
 """
 
 # The tint of glass under the sea, off and on again as if it had failed
@@ -615,6 +654,9 @@ foreach (var how in $order$.Split(','))
 WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
 
 
+SHADE_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.SeaShade").GetField("failed", BF).SetValue(null, how == "off"); for (int i = 0; i < 20;')
+
+
 def _light(picture, left, top, right, bottom):
     """Mean brightness (0..255) of a part of the picture."""
     import io
@@ -847,6 +889,51 @@ def _boat_windows(mcp, scene, folder):
     return faults, now
 
 
+def _ship_shadow(mcp, scene, folder):
+    """(faults, numbers): pictures of a ship's shadow over more and more water, with the map of the shade in the water and without; its cost."""
+    faults, now = [], {}
+
+    def shot(name, eye, target):
+        mcp.run(AIM, timeout=20, place="ship", eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=60)
+        picture = mcp.picture()
+        (folder / f"{name}.jpg").write_bytes(picture)
+        return picture
+
+    mean = lambda values: sum(values) / len(values)
+    over = ((-8, 24, -32), (-5, 0, -2))                      # the sun's glitter out of the way
+    for name, spot, view in (("shallow", 18790, over), ("middle", 20113, over), ("low", 0, over), ("deep", -1, over), ("beside", 18790, ((-6, 13, -24), (-3, 0, -4)))):
+        now[name + "_ground"] = mcp.run(SHIP, timeout=60, spot=spot, height=-0.25 if name == "beside" else 9).strip()
+        mcp.run(SETTLE, timeout=30, sun=scene.sun)
+        mcp.run(AIM, timeout=20, place="ship", eye=view[0], target=view[1])
+        mcp.run(WAIT, timeout=60, ticks=720)                 # until the ground there has its shape: at first it is a hill where the sea should be
+        shot(name, *view)
+        state = mcp.run(SHADE, timeout=20, on=True).strip()
+        if state != "2 False":
+            faults.append(f"the map of the shade in the water is not there ({state})")
+            break
+        mcp.run(SHADE, timeout=20, on=False)
+        shot(name + "_off", *view)
+        mcp.run(SHADE, timeout=20, on=True)
+        if name not in ("shallow", "deep", "beside"): continue
+        mcp.run(FPS, fps=1000)
+        try:                                                 # they take turns, as in _each_level
+            rounds = []
+            for order in ("on,off", "off,on") * 8:
+                rows = [x.split() for x in mcp.run(SHADE_COST, timeout=60, order=order).strip("|").split("|")]
+                rounds.append({x[0]: (1000 * float(x[2]) / int(x[1]), float(x[3]) / max(int(x[4]), 1)) for x in rows})
+            for how in ("on", "off"):
+                now[f"{name}_fps_{how}"] = round(1000 / mean([r[how][0] for r in rounds]), 1)
+            for what, i in (("frame", 0), ("sea", 1)):
+                more = [r["on"][i] - r["off"][i] for r in rounds]
+                error = (sum((x - mean(more)) ** 2 for x in more) / (len(more) - 1) / len(more)) ** 0.5
+                now[f"{name}_{what}_ms_more"] = f"{mean(more):+.2f} ±{error:.2f}"
+        finally:
+            mcp.run(FPS, fps=60)
+            state = mcp.run(SHADE, timeout=20, on=True).strip()
+    return faults, now
+
+
 def _flooding(mcp, scene, folder):
     """(faults, numbers): the room fills through its door bit by bit, drains when that is shut again, and fills to the sea when a block breaks.
     The simulation shows the water that bursts in (D22); how fast it fills is Flood.cs's either way."""
@@ -1001,6 +1088,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.boat_windows:
             wrong, numbers = _boat_windows(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.ship_shadow:
+            wrong, numbers = _ship_shadow(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.flooding:
