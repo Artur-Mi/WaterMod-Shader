@@ -416,7 +416,7 @@ The user saw doubled shadows on the sea, on High. Built and measured offline (`p
 
 ### A soft shadow on the seabed (2026-12-29)
 
-The user found the ship's shadow in clear shallows unrealistic: on the seabed its edge was cut out sharp and stood still. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --scatter 4`) and **played in the game** (`shipshadow`, 2026-12-29), with the first step's shader put right by hand in the open game: see the last point.
+The user found the ship's shadow in clear shallows unrealistic: on the seabed its edge was cut out sharp and stood still. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --scatter 4`) and **played in the game** (`shipshadow`, 2026-12-29). Left: the user's word on the look.
 
 - **Why it was sharp:** the game draws that shadow, as if there were no water. In a real sea every wave the light comes through bends it by about a quarter of the wave's slope. So the edge lies off by a quarter of the slope times the way through
   the water: waves longer than that patch of the surface shift it to and fro, shorter ones spread it.
@@ -427,11 +427,11 @@ The user found the ship's shadow in clear shallows unrealistic: on the seabed it
 - **The light patterns on the seabed take their shadow from the same mask.** With a look of their own they ended at the old, hard edge, inside the soft one.
 - **It goes with the setting `Caustics`** (High and Ultra): both are what waves do to the light on the seabed. Off, everything is as it was: not one pixel changes in the seven usual views and in 53 at the waterline, through windows and at boats.
 - **Cost** (GTX 1050 Ti, 1440 × 900): seven usual views +0.1 to +0.4 ms, about 1 fps at 60; seven views with shadows on the seabed up to +0.6 ms, 2 fps at 60. That time is in the game's light pass, so the sea's own timer does not show it.
-  In the game, with the soft edge and without: 55.6 and 56.4 fps over 5 m of water, 64.8 and 66.6 over 8 m, 72.1 and 73.5 over the deep sea, 87.5 and 93.6 for a diver close before the shadow, whose edges fill much of the picture (+0.75 ms).
+  In the game, with the soft edge and without: 55.3 and 56.5 fps over 5 m of water, 67.1 and 69.4 over 8 m, 72.6 and 74.0 over the deep sea, 88.2 and 94.9 for a diver close before the shadow, whose edges fill much of the picture (+0.8 ms).
 - **The look:** over 6 m of water a band of some 30 cm in a calm sea, wider in a rough one, which ripples and sways by about as much; sharp over 2 m.
 - **Not right:** the floor of a dry hold below the sea's level counts as under water, so the edge of the sunlight on it gets a few centimetres softer and moves. Without the FFT waves (setting `SeaWaves` off) the edge is soft but stands still.
 - **The first run in the game still showed the hard edge:** both compiled files were offered before the first of the two shaders was made, so the search for edges got the other one's code and found none. Now each is offered right before its own, and `tests/run.py` fails when that is not so.
-  The scene was then played again in the same game with the right two shaders put in by hand: a soft edge that has moved after a second. The plugin as built since has not been through a start of the game yet.
+  Played again from a fresh start of the game: a soft edge that has moved after a second.
 
 ## Still open
 
