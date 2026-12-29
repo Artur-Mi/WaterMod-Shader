@@ -958,7 +958,7 @@ from inside and through the window from outside; two rooms with a door between; 
     (`HullState.SinksBy`): 0.3 s and 0.1 s in the second run. `blast` and both films fail now when it takes longer than 2 s, when it never comes, or when it begins anew half way.
   - Cost of the box that took over: 0.9 ms a frame with cells of 0.75 m (`filmblast`), 3 ms with 0.5 m (`blast`), so 3 to 9 fps of 60, for some 8 s; the burst before it costs 3 ms. No fps without the film's recording were taken this time.
   - *Seen in the films, fixed below:* around a room that floods the foam ended in a straight line at the box's edge (`filmsinking`, as the bow goes under). A deep hole in the sea had an edge like teeth (`filmblast` of the first run); the second run did not show it.
-- 2026-12-29, **straight foam edge and teeth** (the user: "Fix both edges"). Built and checked offline; not played.
+- 2026-12-29, **straight foam edge and teeth** (the user: "Fix both edges"). Built and checked offline; played below.
   - *The straight edge:* offline with foam laid over all of the box's sea (`--sink 1 --map 1 --boil 6`), 0.41 of the last metre before the box's edge was white, up to a line; now 0.00, and the patch is ragged. Fading the flecks alone was not enough: 0.19, still a rectangle.
   - *The teeth:* a wreck's box went down with it and drew its own, lower sea into the real one, a pit with upright walls. It stays now, and slopes are limited. Offline across the rim (`--high 1 --blast 3.7 --wreck 2.5 --rim 1`) the jagged wall is a round slope.
   - An ordinary flooding room differs from the pictures of the old kernels no more than two runs of those do. No cost that shows in the steps' times.
@@ -966,3 +966,7 @@ from inside and through the window from outside; two rooms with a door between; 
     not the box around the ship (1.5 s later) nor the second hole (2 s later). Offline none of these made it happen: the hold read anew as she tilts, a second hole, the level's rise in a full room, steps up to a tick early or late, the ship drawn 1 m off for one
     step, 17 and 19 steps a second. One thing showed: at 17 to 19 steps a second, as while a film is recorded, the full hold is packed 15 to 17 % too tight (489 and 498 m³ in 426); at 30 it is 4 %. The films now write what the simulation is told at every tick
     (`tests/out/<scene>/frames/steps.csv`), for the next time.
+- 2026-12-29, **both edges in the game** (`filmsinking filmblast`, High, filmed behind the other windows): both pass, no error in the log. The look is the user's call, not given yet.
+  - `filmblast`: no teeth at the edge of the hole, and the foam over the wreck breaks up unevenly at its sides until it is gone. The box around her takes over at once.
+  - `filmsinking`: no white rectangle. But the sea did not boil up this time, so **the thinned edge has not been put to the test in the game**: little foam lay before the hole. Nor has the fading of a box that goes down with its room: it stayed at the sea in both films.
+  - The recorder (`steps.csv`) shows a calm run: steps of 0.05 s while the hold fills, no jump of the hull, and the burst begins to calm (13.2 s after it began) as the sea starts to close over her. That is what to compare the next boil with.
