@@ -94,9 +94,16 @@ public sealed class FloodRoom
     public Vector3 Inlet;
     /// <summary>
     /// Up to its ceiling under the sea: it is the sea from now on. Or empty: air again. A room with a surface keeps it, at the sea's height: as the
-    /// sea it would have the swell in it, and mirror the sky under a roof.
+    /// sea it would have the swell in it, and mirror the sky under a roof. So does a full one near the eye with small holes only: as the sea it would
+    /// have the sea's daylight in it, all at once.
     /// </summary>
     public bool Done;
+    /// <summary>Up to its ceiling under the sea, so it has no surface.</summary>
+    public bool Full;
+    /// <summary>Its holes to the sea are too small for the daylight out there.</summary>
+    public bool Dim;
+    /// <summary>0 to 1: how much of the sky its water has over it, through an open top or holes; 0: under a closed ceiling.</summary>
+    public float Sky;
     /// <summary>The simulation is still at it (<see cref="BurstTime"/>): not done before that is.</summary>
     public bool Hold;
 
@@ -180,6 +187,9 @@ public sealed class Flood
             return true;
         }
     }
+
+    /// <summary>The eye is near enough to see into its rooms.</summary>
+    public bool Near;
 
     /// <summary>Some room is done: the grid must be read again.</summary>
     public bool Changed
@@ -267,7 +277,8 @@ public sealed class Flood
                 r.Water = MathHelper.Clamp(r.Water, 0, r.Total);
                 r.Level = r.LevelOf(r.Water);
                 bool empty = r.Water <= 1e-3 * r.Total;
-                r.Done = !r.Hold && (r.Shut ? empty : empty ? sea < r.Bottom : r.Water >= 0.999 * r.Total && sea > r.Top - Reached);
+                r.Full = !r.Shut && r.Water >= 0.999 * r.Total && sea > r.Top - Reached;
+                r.Done = !r.Hold && (r.Shut ? empty : empty ? sea < r.Bottom : r.Full && !(Near && r.Dim));
             }
         }
     }
@@ -321,13 +332,13 @@ public sealed class Flood
         foreach (var r in Rooms)
         {
             // Done, until the next reading: the sea's, or dry
-            if (r.Done) levels.Set(r.Number, r.Shut ? -DryLevels.All : DryLevels.All);
+            if (r.Done || r.Full) levels.Set(r.Number, r.Shut ? -DryLevels.All : DryLevels.All);
             else n++;
         }
         var list = n == 0 ? null : new FloodSurface[n];
         n = 0;
         foreach (var r in Rooms)
-            if (!r.Done)
+            if (!r.Done && !r.Full)
             {
                 list[n] = r.Surface(Up, Cell);
                 levels.Set(r.Number, Vector3.Dot(up, list[n++].Middle));
@@ -652,6 +663,15 @@ public sealed class Flood
             }
             room.Openings = new FloodOpening[openings.Count];
             openings.Values.CopyTo(room.Openings, 0);
+            float wide = 0, over = 0;
+            foreach (var o in room.Openings)
+                if (o.To == 0)
+                {
+                    if (o.Top) over += o.Area;
+                    else wide += o.Area;
+                }
+            room.Dim = wide + over < 0.25f * (float)Math.Pow(sum, 2 / 3.0);
+            room.Sky = Math.Min(1.2f * (over + 0.5f * wide) / Math.Max((float)sum / (top - bottom), cell * cell), 1);
             room.Door = doors > 0 ? door / doors : 0.5f * (room.Low + room.High);
             room.Sea = sea;
             var mouths = new List<FloodMouth>();

@@ -872,3 +872,14 @@ from inside and through the window from outside; two rooms with a door between; 
     A second hit from another side while the first still rushes in changes the simulation's walls, and its water vanished in one frame. While the room is nearly empty it starts anew; later it calms down in its old walls in 2.5 s.
   - *A white line along a wide hole's edge:* a steep face of the sea under foam was drawn as a breaking wave, which is right for a bow and wrong where the sea runs into a hole. Left out there (`steepWater` in `WaterPS.hlsl`).
   - New scene `blast`: the ship of `sinking`, holed by two explosions of the game's own. Offline neither the game's split nor `Afloat` can be tried, only what they call.
+- 2026-12-29, **`sinking` and `blast` in the game** (GTX 1050 Ti, 1440 × 900, High). Both pass, nothing switched itself off, no shader compiled.
+  - `blast`: the first explosion took 46 of the ship's blocks and opened both holds (53 and 229 m² of holes). The sea rushed in over the broken edge, she went down by the bow with foam around her and was under water in some 10 s, wreckage behind her.
+    A part that broke off was too small for rooms, and the second explosion found her 17 m down: a ship in two halves, and a second hit while it floods, are still to be played.
+  - `sinking`: the bow hold fills and the eye goes under where the water is, as offline. The simulation was shown in 24 of 28 readings.
+  - 37 to 55 fps while the sea bursts into a hold, 40 to 53 in `blast`.
+  - *Faults seen in the hold, fixed offline, **not played yet**:*
+    the full hold turned bright at once, as a full room became the sea, daylight and all. One with small holes only stays a room now while the eye is within 40 m (`FloodRoom.Full`, `Dim`), and keeps its own light.
+    From under water the surface showed the sky though there was steel over it, as white patches with dark edges. Now it shows that sky as far as the room is open to it (`FloodRoom.Sky`), else a dark wall.
+    At the very end the hold looked dry for a moment: the level that the burst calms down to was that of a reading half a second old, and in a ship that turns fast its highest corner stood over it. Full, that level lies over the ceiling now.
+  - Cost offline: 0.01 to 0.09 ms a frame, less than half a frame per second.
+  - Not found: a jagged teal piece over the hole while its upper edge goes under. It does not show offline.

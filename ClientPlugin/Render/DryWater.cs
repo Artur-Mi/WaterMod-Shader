@@ -164,7 +164,7 @@ public static class DryWater
                 continue;
             nearest = apart;
             c.LitLow = new Vector4((low - volume.Origin) / volume.Cell, rooms[i].Number);
-            c.LitHigh = new Vector4((high - volume.Origin) / volume.Cell, grid);
+            c.LitHigh = new Vector4((high - volume.Origin) / volume.Cell, grid + 0.9f * rooms[i].Sky);
         }
     }
 

@@ -387,7 +387,15 @@ float3 MirroredSky(float3 R, float gloss, float farFactor)
     SkyboxIBLCloseTex.GetDimensions(0, w, h, levels);
     float level = max((1 - gloss) * (levels - frame_.Light.SkipIBLevels), 0) + frame_.Light.SkipIBLevels;
     [branch] if (AirUp.w < 0 || Indoors)
-        return SampleIBL(float3(-R.x, R.y, R.z), level, farFactor) * frame_.Light.ambientSpecularFactor;
+    {
+        float3 around = SampleIBL(float3(-R.x, R.y, R.z), level, farFactor) * frame_.Light.ambientSpecularFactor;
+#ifdef DRY_ROOMS
+        // Under a closed ceiling there is steel up there, not that sky
+        [branch] if (Indoors)
+            around = lerp(AmbientDiffuse(1, R, farFactor) * (frame_.Light.ambientDiffuseFactor * 0.12), around, RoomSky());
+#endif
+        return around;
+    }
     SkyboxTex.GetDimensions(0, boxW, boxH, boxLevels);
     float3 box = SkyboxTex.SampleLevel(TextureSampler, ApplySkyboxOrientation(-R), level + max(log2((float)boxW / w), 0)).rgb * frame_.Light.skyboxBrightness;
     [branch] if (AirUp.w > 0)

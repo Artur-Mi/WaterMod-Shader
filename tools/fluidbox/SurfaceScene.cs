@@ -169,7 +169,7 @@ namespace FluidBox
             Burst(6, "along the wall", new Vector3(14, 6.6f, 11), new Vector3(8, 5.4f, 14.5f)),
             Burst(20, "from inside", new Vector3(8.4f, 7, 7), new Vector3(8.75f, 5.4f, 15)),
             Burst(20, "from outside", new Vector3(7, 7.6f, 24), new Vector3(8.75f, 5.2f, 13)),
-            Burst(20, "eye under its water", new Vector3(8.4f, 1.8f, 6), new Vector3(8.75f, 2.6f, 15)),
+            Burst(20, "eye under its water", new Vector3(8.4f, 0.9f, 6), new Vector3(8.75f, 2.6f, 13)),
             Burst(20, "eye at its surface", new Vector3(8.4f, 2.45f, 6), new Vector3(8.75f, 2.4f, 15)),
         };
         static View Hole(float level, string from, Vector3 eye, Vector3 target)
@@ -803,7 +803,7 @@ namespace FluidBox
                                     r.Set("WaterDryRooms.DryUp", new Vector4(levels.Up * volume.Cell, Vector3.Dot(levels.Up, volume.Origin)));
                                     r.Set("WaterDryRooms.DryLevel", new[] { levels.Low, levels.High });
                                     var lit = volume.Flood.Rooms[number - ClientPlugin.Bridge.Flood.FirstNumber];
-                                    r.Set("WaterDryRooms.LitLow", new Vector4((lit.Low - volume.Origin) / volume.Cell, number)); r.Set("WaterDryRooms.LitHigh", new Vector4((lit.High - volume.Origin) / volume.Cell, 0));
+                                    r.Set("WaterDryRooms.LitLow", new Vector4((lit.Low - volume.Origin) / volume.Cell, number)); r.Set("WaterDryRooms.LitHigh", new Vector4((lit.High - volume.Origin) / volume.Cell, 0.9f * lit.Sky));
                                 }
                                 if (flooded)
                                 {

@@ -18,7 +18,8 @@ cbuffer WaterDryRooms : register(DRY_REG)
     int4 DrySize[4];            // xyz cells, w where the grid's cells start in DryCells
     float4 DryUp[4];            // the sea's up per grid: dot(xyz, cells) + w is a height (m)
     float4 DryLevel[8];         // two per grid: how high the water stands in rooms 2 to 5 and 6 to 9 (step 7b)
-    float4 LitLow, LitHigh;     // the flooded room whose light RoomLightVS.hlsl measures: its cells, w its number (0: none) and its grid
+    float4 LitLow, LitHigh;     // the flooded room whose light RoomLightVS.hlsl measures: its cells, w its number (0: none) and its grid + 0.9 x how much of
+                                // the sky its water has over it (FloodRoom.Sky)
 };
 
 #define ROOM_WATER 16           // the w of SeaSwell where the water of such a room is drawn, far over any swell; up to 7 more: how high over the room's level (FloodPS.hlsl)
@@ -39,6 +40,8 @@ float3 DryPoint(uint g, float3 p)
     float4 q = float4(p, 1);
     return float3(dot(DryRow[3 * g], q), dot(DryRow[3 * g + 1], q), dot(DryRow[3 * g + 2], q));
 }
+
+float RoomSky() { return LitLow.w > 1 ? saturate(frac(LitHigh.w) / 0.9) : 1; }
 
 uint DryNumber(uint g, int3 c) { return all(c >= 0) && all(c < DrySize[g].xyz) ? DryCell(g, c) >> 4 : 0; }
 

@@ -355,6 +355,7 @@ public static class DryRooms
     // ---- the rooms that fill and drain (step 7b)
 
     private const int Settling = 600;           // ticks
+    private const double SeenInto = 40;         // m from the eye: from further off a wreck's full rooms may be the sea
 
     private static void Rise(Entry entry)
     {
@@ -363,6 +364,7 @@ public static class DryRooms
         MatrixD world = entry.Grid.WorldMatrix;
         foreach (var r in flood.Rooms)
             r.Sea = Vector3.Dot(flood.Up, r.Door) - (float)OverTheSea(Vector3D.Transform((Vector3D)r.Door, world), out _, out _);
+        flood.Near = entry.Distance < SeenInto * SeenInto;
         flood.Run(1f / 60);
         if (flood.Changed)
             entry.ReadAt = Math.Min(entry.ReadAt, tick - ReadEvery);     // a room is the sea now, or dry: ask at once
@@ -449,10 +451,14 @@ public static class DryRooms
             spin = grid.Physics.AngularVelocity;
         }
         var now = burstIn.Volume.Flood;
+        // Full, it has no surface any more. That of the last reading, in a ship that has turned since, would leave air under its highest corner
+        var its = now.Rooms[burstNumber - Flood.FirstNumber];
+        Vector3 level = its.Surface(now.Up, now.Cell).Middle;
+        if (its.Sea > its.Top) level += now.Up * (4 * MathHelper.Clamp((float)(its.Water / its.Total - 0.97) / 0.029f, 0, 1));
         burst = new BurstState
         {
             Ship = new HullState(grid.EntityId, planet, burstRoom.Open, burstIn.RenderId, grid.WorldMatrix, velocity, spin, ahead, up), Room = burstRoom,
-            Number = burstNumber, Floats = !grid.IsStatic, Level = now.Rooms[burstNumber - Flood.FirstNumber].Surface(now.Up, now.Cell).Middle, Calm = burstTime.Calm,
+            Number = burstNumber, Floats = !grid.IsStatic, Level = level, Calm = burstTime.Calm,
         };
     }
 

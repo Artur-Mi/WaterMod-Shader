@@ -1139,7 +1139,7 @@ def _sinking(mcp, scene, folder):
         hole = f"row {y}, {off} m off the calm sea"
         if scene.blast:
             if hold == "aft": x = 5
-            lost, parts = map(int, mcp.run(BLAST, timeout=30, at=(x, int(y), 0 if hold == "fore" else 2), radius=6 if hold == "fore" else 9, damage=12000 if hold == "fore" else 40000).split())
+            lost, parts = map(int, mcp.run(BLAST, timeout=30, at=(x, int(y), 0 if hold == "fore" else 2), radius=4 if hold == "fore" else 9, damage=8000 if hold == "fore" else 40000).split())
             hole += f", {lost} blocks gone, {parts} parts broke off"
             if lost < 4: return faults + [f"{hold}: the explosion took {lost} blocks only"], now
         elif mcp.run(HOLE, timeout=30, at=(x, int(y), 0)).strip() != "True":

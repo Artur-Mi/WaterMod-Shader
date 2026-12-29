@@ -338,12 +338,46 @@ namespace FluidBox
             say($"flooding: shut, it drains {part:P0} in {t:0.0} s", shut ? Math.Abs(t / (30 * part) - 1) : 1, 0.05, "");
             say("flooding: and is dry after that", v.Flood == null && v.IsDry(new Vector3(2.5f)) ? 0 : 1, 0, "wrong");
 
+            Stays(say, Box(n, null), Box(n, null, hole), sea);
             TwoRooms(say);
             Boat(say);
             Levels(gpu, say);
         }
 
         /// <summary>Two rooms of 3 x 3 x 3 with a wall between them that has an open door, one of them holed.</summary>
+        /// <summary>A full room with a small hole stays a room while the eye is near, or it would have the sea's daylight in it all at once.</summary>
+        static void Stays(Action<string, double, double, string> say, DryShape tight, DryShape holed, float sea)
+        {
+            int wrong = 0, asked = 0;
+            string which = "";
+            void Want(bool right) { asked++; if (!right) { wrong++; which += " " + asked; } }
+            void Fill(DryVolume x, float to) { for (int i = 0; i < 60 * 60; i++) { x.Flood.Near = true; x.Flood.Run(Tick, to); } }
+            var before = DryVolume.Build(tight, Vector3.Up, sea);
+            var v = Again(holed, Vector3.Up, sea, before);
+            float under = Math.Max(sea, v.Flood.Rooms[0].Top + 1);
+            Fill(v, under);
+            Want(v.Flood.Rooms[0].Full && !v.Flood.Rooms[0].Done && v.Flood.Rooms[0].Dim && v.Flood.Rooms[0].Sky < 0.3f);
+            var surfaces = v.Flood.Show(Vector3.Up, out var levels);
+            Want((surfaces == null || surfaces.Length == 0) && levels.Of(v.Flood.Rooms[0].Number) >= DryLevels.All);
+            Want(!v.Flood.Changed);
+            // Read again it is the same room, still full
+            v = Again(holed, Vector3.Up, under, v);
+            Want(v?.Flood?.Rooms.Length == 1);
+            if (v?.Flood == null) { say("flooding: a full dark room stays a room" + which, wrong, 0, "wrong"); return; }
+            Fill(v, under);
+            Want(v.Flood.Rooms[0].Full && !v.Flood.Rooms[0].Done);
+            // Lifted up: it has a surface again, and runs out
+            float low = v.Flood.Rooms[0].Bottom + 0.6f * (v.Flood.Rooms[0].Top - v.Flood.Rooms[0].Bottom);
+            Fill(v, low);
+            Want(!v.Flood.Rooms[0].Full && v.Flood.Show(Vector3.Up, out _)?.Length == 1);
+            // From far off it may be the sea
+            Fill(v, under);
+            v.Flood.Near = false;
+            v.Flood.Run(Tick, under);
+            Want(v.Flood.Rooms[0].Done && v.Flood.Changed);
+            say("flooding: a full dark room stays a room" + which, wrong, 0, "wrong");
+        }
+
         static void TwoRooms(Action<string, double, double, string> say)
         {
             string which = "";
@@ -406,6 +440,7 @@ namespace FluidBox
             Want(under?.Flood?.Rooms.Length == 1 && !under.Flood.Rooms[0].Shut);
             if (under?.Flood == null) { say("flooding: an open boat", wrong + 1, 0, "wrong"); return; }
             var hold = under.Flood.Rooms[0];
+            Want(!hold.Dim && hold.Sky > 0.99f);
             Want(hold.Openings.All(o => o.Height > 1.1f));
             double t = 0;
             for (; t < 60 && !hold.Done; t += Tick) under.Flood.Run(Tick, 1.65f);
