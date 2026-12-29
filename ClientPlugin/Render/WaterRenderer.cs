@@ -99,7 +99,7 @@ public static class WaterRenderer
     private const int MainDepthSlot = 22;
     private const int SeaDepthSlot = 4;         // the sea's first step, for its second: only while that draws
     private const int SeaSwellSlot = 22;
-    private const int PaneSlot = 31;            // dark glass, for the water in rooms before it
+    private const int PaneSlot = 31;            // dark glass, for the sea and the water in rooms before it
     private const int SeaSideSlot = 18;         // the first of them again, for the volume pass: which side of the sea is seen
     private static IBorrowedRtvTexture sceneColorCopy;
     private static IBorrowedDepthStencilTexture sceneDepthCopy, paneDepth;
@@ -302,20 +302,33 @@ public static class WaterRenderer
             if (Config.Current.Flooding && Config.Current.HullWater)
                 BurstSurface.Prepare();
         }
+        volumeOver = false;
         if (dryFrame)
+        {
             volumePlanet = dryPlanet;
+            // Nor when the eye is over the sea and looks down through an open hold: the same pass, only where the rooms are on the screen
+            if (volumePlanet < 0 && cameraStates[nearest].Height < 50)
+            {
+                Vector3 up = Vector3.Normalize((Vector3)(cameraPos - planets[nearest].Center));
+                var size = MyGBuffer.Main.LBuffer.Size;
+                Vector4 rect = DryWater.OnScreen(cameraPos, up, cameraStates[nearest].HeightAboveTide - (float)Math.Abs(cameraStates[nearest].Amplitude), ref viewProj, new Vector2(size.X, size.Y));
+                volumeOver = SeaParts.OnScreen(rect, size.X, size.Y, out volumePiece);
+                if (volumeOver)
+                    volumePlanet = nearest;
+            }
+        }
         else
             DryWater.Clear();
         cameraDry = DryWater.CameraDry;
 
-        bool nearWater = cameraDry;
+        bool nearWater = cameraDry || volumeOver && cameraStates[nearest].Height < 10;
         for (int i = 0; i < planets.Length; i++)
         {
             if (cameraStates[i].Height < Math.Max(2.0, 2 * cameraStates[i].Amplitude))
                 nearWater = true;
         }
         LocalLightSplit.WantedNext = settings.LocalLights == LocalLightsMode.Full && !Config.Current.UseModUnderwaterFog && nearWater;
-        bool refraction = settings.Refraction || volumePlanet >= 0;
+        bool refraction = settings.Refraction || volumePlanet >= 0 && !volumeOver;       // that pass needs no copies of the scene
         volumePending = volumePlanet >= 0 && !Config.Current.UseModUnderwaterFog;
 
         bool begun = false;
@@ -348,7 +361,7 @@ public static class WaterRenderer
                 }
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
-                DrawSea(rc, cameraPos, ref viewProj, rooms);
+                DrawSea(rc, cameraPos, ref viewProj, rooms, i == nearest);
                 if (volumePending && i == volumePlanet)
                 {
                     seaSide = seaDepth;     // the volume pass still asks it
@@ -372,6 +385,8 @@ public static class WaterRenderer
                 }
             }
             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
+            if (volumePending && !begun && volumeOver)
+                volumePending = false;      // no sea in view, so none behind a window either
             if (volumePending && !begun)
             {
                 GpuTimer.Begin(rc);
@@ -452,6 +467,9 @@ public static class WaterRenderer
     private static Vector3D volumeCamera;
     private static Matrix volumeViewProj;
     private static int volumeVariant;
+    // M8 step 4: that pass for an eye over the sea, only for what shows through a hold's windows, and where on the screen those can be
+    private static bool volumeOver;
+    private static SeaParts.Piece volumePiece;
 
     // M8 step 4: this frame has watertight rooms, and the camera is in or beside one.
     private static bool dryFrame, cameraDry;
@@ -493,7 +511,7 @@ public static class WaterRenderer
         finally
         {
             GpuTimer.Finish(rc);
-            glassPending = !failed && sceneDepthCopy != null && !(dryFrame && DryWater.EyeDry) && Config.Current.DebugView == WaterDebugView.None && GlassMap.Any
+            glassPending = !failed && sceneDepthCopy != null && !volumeOver && !(dryFrame && DryWater.EyeDry) && Config.Current.DebugView == WaterDebugView.None && GlassMap.Any
                 && ShaderSet.Ready(ShaderSet.BeforeGlass, dryFrame);
             if (!glassPending)
                 ReleaseCopies();
@@ -561,7 +579,7 @@ public static class WaterRenderer
     /// <summary>glass: null for the whole picture, else only the water before that, into the sum of all that is transparent.</summary>
     private static void DrawVolumeInternal(MyRenderContext rc, IBorrowedDepthStencilTexture glass = null)
     {
-        if (sceneColorCopy == null || sceneDepthCopy == null)
+        if (!volumeOver && (sceneColorCopy == null || sceneDepthCopy == null))
             return;
         if (volumeBlend == null)
         {
@@ -610,7 +628,7 @@ public static class WaterRenderer
         HullFluid.BindView(rc, volumeCamera);
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
-        rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+        rc.PixelShader.SetSrv(SceneDepthSlot, volumeOver ? MyGBuffer.Main.DepthStencil.SrvDepth : sceneDepthCopy.SrvDepth);     // where it draws there is no sea, so both are the same
         rc.PixelShader.SetSrv(MainDepthSlot, glass == null ? MyGBuffer.Main.DepthStencil.SrvDepth : glass.SrvDepth);
         rc.PixelShader.SetSrv(SeaSideSlot, seaSide);        // null, so 0 everywhere, when none of the sea was in view
 
@@ -625,7 +643,11 @@ public static class WaterRenderer
             rc.PixelShader.SetSrv(31, LocalLightSplit.Texture);
             rc.PixelShader.SetSrvs(0, MyGBuffer.Main);
         }
+        if (volumeOver)
+            rc.SetViewport(volumePiece.X, volumePiece.Y, volumePiece.Width, volumePiece.Height);
         rc.Draw(3, 0);
+        if (volumeOver)
+            rc.SetScreenViewport();
         if (split)
             rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
 
@@ -736,8 +758,8 @@ public static class WaterRenderer
             SeaMirrorMap.Update(rc, frameSettings.Reflections, sceneColorCopy, sceneDepthCopy, up, st.HeightAboveTide, (float)st.Amplitude, (float)sea.Radius);
         }
 
-        // The water in a room hides the window behind it, which the game draws later: it has to know of that dark glass (D23)
-        if (refraction && dryFrame && DryWater.Flooding && sea != null)
+        // The sea hides a window under it, and the water in a room the one behind it, as the game draws glass later: they have to know of dark glass (D23)
+        if (refraction && sea != null && (dryFrame && DryWater.Flooding || DryRooms.InTheSea && GlassMap.CanTint()))
             paneDepth = GlassMap.Draw(rc, true);
 
         surfaceVariant = variant;
@@ -766,7 +788,7 @@ public static class WaterRenderer
     /// triangle over the screen lights each of those pixels once, piece by piece with the shader that has what the piece needs. After
     /// <see cref="Begin"/> and <see cref="WriteGlobals"/>.
     /// </summary>
-    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, ref Matrix viewProj, bool rooms)
+    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, ref Matrix viewProj, bool rooms, bool panes)
     {
         var gbuffer = MyGBuffer.Main;
         var size = gbuffer.LBuffer.Size;
@@ -797,14 +819,29 @@ public static class WaterRenderer
             var screen = new Vector2(size.X, size.Y);
             parts.Cut(size.X, size.Y, HullFluid.OnScreen(cameraPos, ref viewProj, screen), WaterLights.OnScreen());
         }
-        rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
+        panes &= paneDepth != null && sceneColorCopy != null && Config.Current.DebugView == WaterDebugView.None;
+        if (panes)
+        {
+            rc.PixelShader.SetSrv(SceneColorSlot, null);        // it draws into them
+            rc.PixelShader.SetSrv(SceneDepthSlot, null);
+            rc.SetRtv(sceneDepthCopy.Dsv, sceneColorCopy);      // off the two maps, so that it can read them
+        }
+        else
+            rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
+        rc.PixelShader.SetSrv(SeaDepthSlot, seaDepth);
+        rc.PixelShader.SetSrv(SeaSwellSlot, seaSwell);
+        if (panes)
+        {
+            GlassMap.Tint(rc, sceneColorCopy, sceneDepthCopy);
+            rc.SetRtv(gbuffer.DepthStencil.Dsv, gbuffer.LBuffer);
+            rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
+            rc.PixelShader.SetSrv(SceneDepthSlot, sceneDepthCopy.SrvDepth);
+        }
         rc.SetDepthStencilState(ShadeDepth());
         if (dryFrame)
             DryWater.SetTriangle(rc);
         else
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
-        rc.PixelShader.SetSrv(SeaDepthSlot, seaDepth);
-        rc.PixelShader.SetSrv(SeaSwellSlot, seaSwell);
         for (int i = 0; i < parts.Count; i++)
         {
             ref var piece = ref parts.Pieces[i];

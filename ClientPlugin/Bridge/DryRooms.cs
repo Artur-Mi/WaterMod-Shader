@@ -40,6 +40,10 @@ public static class DryRooms
     /// <summary>The nearest grids with dry rooms or holds, as of this tick. Never changed after it is published.</summary>
     public static DryGrid[] Current => current;
 
+    private static volatile bool afloat;
+    /// <summary>Some grid near the camera reaches into the sea, with dry rooms or without.</summary>
+    public static bool InTheSea => afloat;
+
     private sealed class Entry
     {
         public MyCubeGrid Grid;
@@ -93,6 +97,7 @@ public static class DryRooms
         entries.Clear();
         job = null;
         current = none;
+        afloat = false;
         EndBurst();
     }
 
@@ -392,6 +397,7 @@ public static class DryRooms
 
     private static void Publish()
     {
+        afloat = entries.Count > 0;
         int n = 0;
         foreach (var x in entries)
             if (n < MaxShown && x.Volume != null && !x.Grid.Closed) n++;

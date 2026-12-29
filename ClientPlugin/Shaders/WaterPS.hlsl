@@ -1223,9 +1223,34 @@ VolumeOut UnderwaterVolumePS(float4 position)
     float tNear = CameraFrac.w * length(ray);
     float tHit = max(SceneViewDepth(MainDepth.Load(int3(pixel, 0))) * length(ray), tNear);
     float3 dir = ray / length(ray);
+    // An eye over the sea looks down into an open hold and out of its window under water: the sea is cut out in there, so nothing on the way
+    // shows that the water begins. It does where the view leaves the hold, as for an eye in it. from: where the view is as deep as the sea is high.
+    float from = tNear, down = -dot(dir, upC);
+    [branch] if (DryHead.w == 0 && down > 1e-3 && UnderwaterParams.x > -0.5 && SeaDepth.Load(int3(pixel, 0)) == 0)
+    {
+        float over = -UnderwaterParams.y - down * tNear;
+        [branch] if (UnderwaterParams.x < 0.5)
+            over = -DepthBelowSurfaceNearCamera(dir * tNear);
+        float at = tNear + over / down;
+        [branch] if (over > 0 && at < tHit)
+        {
+            at -= DepthUnderSea(dir * at) / down;
+            // A hand before that, too: the drawn sea is a few centimetres off, and at the window it may be this side of the glass or that
+            [loop] for (int i = 0; i < 2 && from == tNear && at < tHit; i++)
+            {
+                float t = max(at - (1 - i) * 0.1 / down, tNear);
+                if (DryAt(dir * t))
+                    from = t;
+            }
+        }
+    }
+    bool hold = from > tNear;
+    // All the rest of what an eye over the sea sees has no water before it that the sea's surface does not draw
+    [branch] if (!hold && DryHead.w == 0 && UnderwaterParams.x > 0.5)
+        return o;
     float lead;
-    float dryPath = DryAlong(0, dir, tNear, min(tHit, SKY_THICKNESS), lead);
-    float tStart = tNear + lead;
+    float dryPath = DryAlong(0, dir, from, min(tHit, SKY_THICKNESS), lead);
+    float tStart = from + lead;
     // The view ends inside the room: no water on the way at all.
     // The water in a flooding room ends the view, too, as exactly as the depth map knows it.
     bool allDry = lead > 0 && tHit - tStart < 0.01 + (DryHead.z > 0 ? 0.01 * tHit : 0);
@@ -1252,7 +1277,11 @@ VolumeOut UnderwaterVolumePS(float4 position)
     }
     float s = 1;
     [branch] if (!allDry)
-        s = DepthBelowSurfaceNearCamera(dir * tStart);
+    {
+        s = hold ? DepthUnderSea(dir * tStart) : DepthBelowSurfaceNearCamera(dir * tStart);
+        if (hold && s > -0.15)
+            s = max(s, 1e-4);       // no sea was drawn on the way, so it is under it
+    }
 #else
     // The CPU knows how deep the eye is; the waves over the near plane only matter where it may be on both sides of them
     float s = UnderwaterParams.y - dot(upC, ray * CameraFrac.w);
@@ -1300,7 +1329,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
 
     float path = max(sky ? SKY_THICKNESS : (viewDepth - CameraFrac.w) * rayLen, 0);
 #ifdef DRY_ROOMS
-    path = allDry ? 0 : max(path - dryPath, 0);
+    path = allDry ? 0 : max(path - (from - tNear) - dryPath, 0);
     bool pointDry = !surface && !sky && DryAt(q - dir * 0.02);
 #endif
     // A ray that rises leaves the water, also where no surface was drawn: the drawn one is a mesh, and at the waterline a pixel

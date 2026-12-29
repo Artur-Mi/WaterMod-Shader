@@ -12,7 +12,8 @@
 
 cbuffer WaterDryRooms : register(DRY_REG)
 {
-    int4 DryHead;               // x grids, y 1 = the camera is in a dry room or right beside one, z 1 = there are rooms with water of their own
+    int4 DryHead;               // x grids, y 1 = the camera is in a dry room or right beside one, z 1 = there are rooms with water of their own,
+                                // w 1 = the camera itself is in a dry one
     float4 DryRow[12];          // three per grid: metres from the camera (world axes) to its cells, dot(xyz, p) + w
     int4 DrySize[4];            // xyz cells, w where the grid's cells start in DryCells
     float4 DryUp[4];            // the sea's up per grid: dot(xyz, cells) + w is a height (m)

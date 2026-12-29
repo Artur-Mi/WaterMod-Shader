@@ -96,6 +96,9 @@ float DepthBelowSurfaceNearCamera(float3 d)
     return swell + HullPatchAt(d).x - height;      // M8: a bow wave can wash over the camera
 }
 
+// The same tens of metres off, where the sea's bend begins to count
+float DepthUnderSea(float3 d) { return DepthBelowSurfaceNearCamera(d) - dot(d, d) * 0.5 / PlanetCenterRadius.w; }
+
 // Which side of the sea is seen, the drawn sea says (SeaPlacePS.hlsl). But far off its triangles get so thin that now and then one turns the
 // wrong side to the eye: a dash on the horizon. There the test above decides, unless it is too close to call for a drawn sea of flat pieces.
 // away: metres to the sea; under: what the test above said.

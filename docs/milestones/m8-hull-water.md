@@ -201,6 +201,9 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     again (`WATER_GLASS`), only on pixels with glass and only as far as the glass, and blends the result into that sum: sum × what the water lets through + the water's light × the weights. So a pane that covers nothing changes nothing.
   - *Two renderers.* Windows and transparent LCDs are instanced models; cockpit canopies still go through the game's older renderer (`MyTransparentModelRenderer`), which `GlassMap` asks too. Models that are
     fading are left out: the Water Mod keeps two invisible planes of 500 m, 250 m and 1 km from the camera, and they counted as glass for everything transparent before them.
+  - *A pane seen through the sea's surface* (the user, 2026-12-28: "the tint of the window is missing too") is hidden by the sea the same way. Between the sea's two steps `GlassMap.Tint` (`PaneTintPS`) puts
+    each dark pane behind the surface into the scene copies that the sea looks through: what is behind it times 0.067, and the pane's own depth, so that the water on the way ends at it and the waterline on a window is that of the
+    wall beside it. From above and from below; a pane before the sea is the game's own business. The first try, asking the map in `WaterPS`, cost the open sea 0.3 ms even with no glass anywhere: the sea's shader is as it was.
   - Not when the eye is in a dry room: no water before its windows. It fails alone.
 - **D24. A room's water is as bright as the room** (the user, 2026-12-28: "the window loose all insufilm", the tint film; "you cant simply remove it underwater"). Water glows by the light that reaches it. A flooded
   room's took the open sea's, sun and whole sky, so in a closed, dark room it shone and covered the walls and the tint of the windows.
@@ -797,5 +800,14 @@ from inside and through the window from outside; two rooms with a door between; 
     out what is past the horizon, and took the horizon over the lowest sea there can be (tide, swell, a ship's waves and a metre). A hand over that level it is a few metres off; the log says 6 patches of sea. Deeper it
     left out nothing, up to 700 patches around the planet. Now the underside goes on as far as one sees through water (`WaterOptics.Sight`, 400 m with the default water): 235 patches at any depth. Offline the
     eight views at the waterline are the same to the pixel, and 400 m or 5 km of sea make no difference.
+- 2026-12-28, **two faults of a boat's window, from the user's own game** ("when i'm out of water, i can see the seabad. the underwater effect vanish"; "when looking the other side, the tint of the window is missing too").
+  Built, checked offline, **not played in the game yet**.
+  - *No water behind a window under the sea, seen from over the boat.* The sea is cut out in an open hold, and the pass that draws the water behind the glass ran only with the eye in the water or within a cell of a dry room;
+    there it asked where the view starts, which is in the air. Now it also runs for an eye up to 50 m over the sea, only where rooms that reach under the sea are on the screen (`DryWater.OnScreen`), and the shader looks for the
+    place where the view goes under the sea's level inside a hold; from there on it is as for an eye in the hold. All other pixels are left at once.
+  - *No tint on a window seen through the sea's surface:* D23, above.
+  - Offline, eight new views of an open boat with windows (`--waterline 6`, `--glass 0.933`): the sand behind the window is water, the same as with the eye in the hold, and a pane is as dark under the water line as over it.
+    Without a pane, 50 older views do not differ in a pixel; two of the big ship that floods, from above, differ by at most 21 of 255 on 21 pixels: daylight gets darker with depth on its walls, too, as it did for an eye in the hold.
+  - Cost offline (GTX 1050 Ti, 1440 × 900): 1.1 to 1.4 ms where the boat fills the screen (62 fps become 57 to 58), next to nothing when it is small, nothing without a boat. What the map of dark panes costs in the game is not measured.
 - 2026-12-28, **Ultra's foam** (fault from an earlier run). Built, checked offline, not played. Finer cells already made fewer flecks for each litre, and each fleck also counted for less: twice
   the same correction. Foam map at least half white, with cells of 0.5 m, of 0.375 m before, and after: 295, 167, 347 m² at 10 m/s; 66, 27, 63 m² at 6 m/s. High is as before.

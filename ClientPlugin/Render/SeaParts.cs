@@ -52,6 +52,14 @@ public sealed class SeaParts
         }
     }
 
+    /// <summary>The whole pixels of such a rectangle that are on the screen. False: none.</summary>
+    public static bool OnScreen(Vector4 rect, int width, int height, out Piece piece)
+    {
+        int x = Low(rect.X, width), y = Low(rect.Y, height);
+        piece = new Piece { X = x, Y = y, Width = High(rect.Z, width) - x, Height = High(rect.W, height) - y };
+        return rect.X < rect.Z && rect.Y < rect.W && piece.Width > 0 && piece.Height > 0;
+    }
+
     public void Whole(int width, int height, int parts)
     {
         Count = 1;

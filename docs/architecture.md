@@ -148,6 +148,7 @@ ClientPlugin/
     WaterLights.hlsli        M7: the b10 layout and the local-light functions
     WaterVS.hlsl             surface vertex shader: SV_VertexID grid, CDLOD morph, swell and tide
     SeaPlacePS.hlsl          the sea's first step: how far off it is and its swell, for each pixel that shows it
+    PaneTintPS.hlsl          M8, D23: between the two steps, dark glass under the sea into the scene copies
     WaterPS.hlsl             the light, from those: pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
     UnderwaterVS.hlsl        full-screen triangle, for the sea's second step and the volume pass
     RoomLightVS.hlsl         the same triangle on frames with watertight rooms: brings along how much sun gets into the flooded room nearest the eye (M8, D24)
@@ -245,7 +246,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b0, b1, t0, t1, u0, u1 (compute stage) | the frame's constants, the screen's rays and the sea's level (80 bytes), the scene copies; unbound at once | `SeaMirrorMap.Update`, in `Begin` after the scene copies | the small copy |
 | b11, t0, u0 (compute stage) | the FFT waves' clock (64 bytes), spectrum and half-done transform; unbound at once | `SeaWaves.Update`, before `Begin` | FFT waves |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
-| t31 (pixel stage) | M8, D23: `PaneDepth`, the depth of dark glass, only while a room with water of its own is near | `Begin` | surface |
+| t31 (pixel stage) | M8, D23: `PaneDepth`, the depth of dark glass, only while a room with water of its own is near, or a grid that reaches into the sea (`DryRooms.InTheSea`) | `Begin` | surface, and with t4 and t22 `GlassMap.Tint` between the sea's two steps |
 | t22, and the depth target, read only | M8, D23: the depth of all glass, in place of the main depth; the target is the game's sum of transparent things | `DrawBeforeGlass` | the water before glass |
 | b0–b2, vertex buffers 0–2 (vertex stage) | what the game's own glass shaders need, for its depth | `GlassMap.Draw`, before `Begin` sets its own, and in `DrawBeforeGlass` | the maps of glass |
 | s0–s5 | the game's standard samplers | `BindLighting` | all |

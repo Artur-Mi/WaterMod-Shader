@@ -115,7 +115,7 @@ public static class DryWater
             c.Size1 = SizeOf(1, n);
             c.Size2 = SizeOf(2, n);
             c.Size3 = SizeOf(3, n);
-            c.Head = new Vector4I(n, CameraDry ? 1 : 0, Flooding ? 1 : 0, 0);
+            c.Head = new Vector4I(n, CameraDry ? 1 : 0, Flooding ? 1 : 0, EyeDry ? 1 : 0);
             count = n;
             return true;
         }
@@ -126,6 +126,27 @@ public static class DryWater
             Log.Error(e, "Dry rooms failed; the sea shows inside them for this session");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Where on the screen (pixels) the rooms are that reach under the sea, after <see cref="Prepare"/>: an eye over the sea may look out of their windows into it.
+    /// </summary>
+    /// <param name="up">of the sea, at the camera</param>
+    /// <param name="height">the camera's over the highest wave (m)</param>
+    public static Vector4 OnScreen(Vector3D camera, Vector3 up, float height, ref Matrix viewProj, Vector2 screen)
+    {
+        Vector4 rect = SeaParts.None;
+        for (int i = 0; i < count; i++)
+        {
+            var volume = grids[i].Volume;
+            Vector3 half = (Vector3)volume.Size * (0.5f * volume.Cell);
+            Vector3 middle = (Vector3)(Vector3D.Transform((Vector3D)(volume.Origin + half), drawn[i]) - camera);
+            Vector3 x = (Vector3)drawn[i].Right * half.X, y = (Vector3)drawn[i].Up * half.Y, z = (Vector3)drawn[i].Backward * half.Z;
+            float lowest = Vector3.Dot(middle, up) - Math.Abs(Vector3.Dot(x, up)) - Math.Abs(Vector3.Dot(y, up)) - Math.Abs(Vector3.Dot(z, up));
+            if (height + lowest < 0)
+                SeaParts.Cover(ref rect, middle, x, y, z, ref viewProj, screen);
+        }
+        return rect;
     }
 
     /// <summary>The flooded room the eye is in, or the nearest: RoomLightVS measures the sun in it.</summary>

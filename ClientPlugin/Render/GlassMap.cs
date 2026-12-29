@@ -83,6 +83,72 @@ public static class GlassMap
         }
     }
 
+    private static MyPixelShaders.Id tint = MyPixelShaders.Id.NULL;
+    private static volatile int state;      // of that shader: 0 not asked for, 1 on its way, 2 ready, 3 failed
+    private static IBlendState times;
+
+    /// <summary>Every frame that may need <see cref="Tint"/>: false while its shader is not there.</summary>
+    public static bool CanTint()
+    {
+        if (state == 0)
+        {
+            state = 1;
+            ShaderSet.Start("glass", Load);
+        }
+        return state == 2 && !failed;
+    }
+
+    private static void Load()
+    {
+        try
+        {
+            string ps = ShaderSet.FlatFile("PaneTintPS.hlsl");
+            ShippedShaders.Offer(ShaderSet.SourceDirectory(), ps, MyShaderProfile.ps_5_0, null);
+            tint = MyPixelShaders.Create(ps);
+            state = tint == MyPixelShaders.Id.NULL ? 3 : 2;
+        }
+        catch (Exception e)
+        {
+            state = 3;
+            Log.Error(e, "The shader for glass under the sea did not compile: windows there have no tint");
+        }
+    }
+
+    /// <summary>
+    /// Between the sea's two steps: the dark panes behind its surface into the copies of the scene (PaneTintPS.hlsl). The maps it reads, and that
+    /// of the panes, are bound; the copies must not be. Leaves its states and targets bound.
+    /// </summary>
+    public static void Tint(MyRenderContext rc, IRtvBindable color, IDepthStencil depth)
+    {
+        if (!CanTint())
+            return;
+        try
+        {
+            if (times == null)
+            {
+                var desc = default(BlendStateDescription);
+                desc.RenderTarget[0].IsBlendEnabled = true;
+                desc.RenderTarget[0].RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue;
+                desc.RenderTarget[0].BlendOperation = desc.RenderTarget[0].AlphaBlendOperation = BlendOperation.Add;
+                desc.RenderTarget[0].SourceBlend = desc.RenderTarget[0].SourceAlphaBlend = BlendOption.Zero;
+                desc.RenderTarget[0].DestinationBlend = BlendOption.SourceColor;
+                desc.RenderTarget[0].DestinationAlphaBlend = BlendOption.One;
+                times = MyManagers.BlendStates.CreateResource("WaterPaneTint", ref desc);
+            }
+            rc.SetRtv(depth.Dsv, color);
+            rc.SetDepthStencilState(MyDepthStencilStateManager.DepthTestWrite);
+            rc.SetBlendState(times);
+            rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
+            rc.PixelShader.Set(tint);
+            rc.Draw(3, 0);
+        }
+        catch (Exception e)
+        {
+            Fail(e);
+        }
+        rc.SetBlendState(null);
+    }
+
     private static IBorrowedDepthStencilTexture Empty(MyRenderContext rc)
     {
         var size = MyGBuffer.Main.LBuffer.Size;
