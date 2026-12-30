@@ -12,7 +12,11 @@ float2 __pixel_shader(float4 position : SV_Position, float2 uv : TEXCOORD0, noin
     float soft = saturate((behind - position.w) / 0.25 + 0.4);
     clip(soft - 0.001);
     // Finer cells: more drops, each with less water
+#ifdef SPLASH
+    const float share = 1;
+#else
     float share = min(2, pow(BoxSize.y / 0.5, 3));
+#endif
     // At half the picture's size the mip levels blur the drops into smoke: take finer ones, and only what stands out as a drop
     float2 at = (seed + 0.02 + 0.96 * uv) / 4;
     float drops = SpraySprite.SampleBias(LinearSampler, at, -1.5).x, mist = SpraySprite.Sample(LinearSampler, at).y;

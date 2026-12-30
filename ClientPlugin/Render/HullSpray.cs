@@ -13,7 +13,7 @@ using VRageRender;
 namespace ClientPlugin.Render;
 
 /// <summary>
-/// M8 step 7: draws the spray of a ship's water (<see cref="HullFluid.Spray"/>) after the atmosphere and the planet's clouds:
+/// M8 step 7: draws the spray of a ship's water (<see cref="HullFluid.Spray"/>) and the drops of splashes (<see cref="Splashes"/>) after the atmosphere and the planet's clouds:
 /// it has no depth of its own, so before them the sky would be laid over it. One quad a drop, added up at half the picture's
 /// size, then lit and blended over the picture in one pass. Fails alone: an error switches only the spray off for the session.
 /// </summary>
@@ -29,12 +29,17 @@ public static class HullSpray
 
     public static void ResetForSession() => failed = false;
 
-    /// <summary>With the kernels, on their thread.</summary>
+    /// <summary>Held while shader files that the kernels and <see cref="Splashes"/> both want are written and compiled.</summary>
+    internal static readonly object Preparing = new object();
+
+    /// <summary>With the kernels, on their thread, or for splashes on theirs: whichever comes first.</summary>
     public static void Prepare(string folder)
     {
         try
         {
-            Load(folder);
+            lock (Preparing)
+                if (pictures == null)
+                    Load(folder);
         }
         catch (Exception e)
         {
@@ -114,7 +119,10 @@ public static class HullSpray
     /// </summary>
     internal static void Draw(MyRenderContext rc, WaterSnapshot water, Vector3D camera, ref Matrix viewProj, in WaterRenderer.CameraState state, int variant)
     {
-        if (failed || pictures == null || !HullFluid.Spray(out var list, out var args, out long planet) || planet != water.PlanetId)
+        if (failed || pictures == null)
+            return;
+        bool ship = HullFluid.Spray(out var list, out var args, out long planet) && planet == water.PlanetId, splashes = Splashes.On(water.PlanetId) > 0;
+        if (!ship && !splashes)
             return;
         IBorrowedRtvTexture sum = null;
         try
@@ -140,12 +148,17 @@ public static class HullSpray
             rc.SetRtv(sum);
             rc.SetViewport(0, 0, w, h);
             rc.SetBlendState(MyBlendStateManager.BlendAdditive);
-            rc.VertexShader.Set(vertexShader);
-            rc.PixelShader.Set(pixelShader);
-            rc.VertexShader.SetSrv(ListSlot, list);
             rc.PixelShader.SetSrv(SpriteSlot, sprite);
             rc.PixelShader.SetSrv(DepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
-            rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
+            if (ship)
+            {
+                rc.VertexShader.Set(vertexShader);
+                rc.PixelShader.Set(pixelShader);
+                rc.VertexShader.SetSrv(ListSlot, list);
+                rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
+            }
+            if (splashes)
+                Splashes.DrawDrops(rc);
 
             // Lit and laid over the picture
             rc.PixelShader.SetSrv(SpriteSlot, null);

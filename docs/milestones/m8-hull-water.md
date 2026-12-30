@@ -29,6 +29,8 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
 climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, was fixed and played the same day.
 
+**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built and checked offline on 2026-12-29, not played yet.
+
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
 nothing after it starts before its numbers are judged against section 2.
@@ -300,6 +302,19 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   cell in D14's byte (its upper half: 0 wet, 1 dry, 2 to 9 a flooding room), and up to 8 levels per grid in b11. Without the simulation the surface is a level
   square cut to the room's cells, drawn in the sea's first step so that all of the sea's light is on it, with foam around the hole. With it, the surface is step 5's height patch, with the room's ceiling over it;
   the jet, which a height patch cannot show, is step 7's spray, drawn denser; the foam is step 6's map.
+- **D27. Small things that fall into the sea get a ready-made splash** (the user, 2026-12-29: "i want splash animations", then "now start the small splashes"). Rocks, wreckage, bags, a person: up to 6 m, below which D8 simulates no ship. The
+  simulation's cells are half a metre and there is one box; these are smaller, and many at once.
+  - *The Water Mod's own* are nearly nothing: the drawing of its surface splashes is commented out (`WaterRenderSessionComponent`, "TODO REENABLE"). What shows is one particle effect, `WaterSplashSmall`, for characters and floating objects, and its sound. The sound stays.
+  - *When* (`SplashWatch`, game thread): the plugin watches the things near the camera itself, as the mod's splash knows neither how fast nor how large. One comes when the underside goes through the sea, with its swell, at 1.5 m/s or more
+    down; a weaker one when it comes out fast. Not in a dry room. A meteor is taken away by the mod in the tick it touches the sea: it counts where it would have been.
+  - *What* (`Splash`, numbers only): size and speed give how fast the water is thrown (as the square root of speed times the root of g times size, never faster than the thing), how deep it drags air, and how long the foam stays.
+  - *How it is drawn:* no simulation and no memory. Each drop's and bubble's place is worked out in the vertex shader from the splash's age and the drop's number (thrown up, falling back; bubbles dragged down, rising), into the same small targets,
+    with the same pictures and light as a ship's spray and bubbles (D9 of the spray, step 7; bubbles, step 6). The sea's own shader adds the ring of foam and the rings of waves around it, by the formula for a stone's waves on deep water
+    (Cauchy and Poisson: at the distance r after t the wave number is g t² / 4 r²), so long waves run ahead and short ones follow.
+  - *Characters* are people, bots and bodies alike, not those who sit in a cockpit. Who falls in is inside their own splash, nearer to it than a quad can be drawn: drops and bubbles closer than an arm's length are moved out to that, and
+    of a cloud that has the eye in it three in four bubbles are laid out in a box of 3.2 m before the eye, each fixed in the world and rising, so the eye goes through them.
+  - *At most 24 at once*; one more takes the place of the one nearest its end.
+  - *The mod's puff* is left out only where the plugin watches the thing that made it.
 - **D20. Flooding is only drawn.** The Water Mod keeps the physics and is not told: it counts an airtight room as buoyant until
   the game says it is not one any more, then drops it whole (and only for ships with an air vent). So the ship gets heavy at
   once while the room still fills, and a character in it swims at once. Each player's game fills the room by itself, from
@@ -342,6 +357,7 @@ Files:
 | `HullWater` (step 5) | checkbox | on (the user, 2026-12-28; off until then) | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
 | `HullDetail` (2026-12-28) | list | Normal | Normal / Normal / Normal / Fine | Finer cells for the ship's water. Needs Hull water. |
 | `HullSpray` (step 7) | checkbox | on | on on all | "Drops and spray thrown up by the simulated water, and its bubbles seen from under water. Needs Hull water. Off is a little cheaper." |
+| `Splashes` (step 7d) | checkbox | on | on on all | "Rocks, wreckage and people that fall into the sea throw up water, drag bubbles down and leave foam and rings, in place of the Water Mod's small puff." |
 
 Since 2026-12-28 they stand in a section of their own in the dialog, "Dynamic water" (the user's wish), but for the probe.
 
@@ -399,6 +415,14 @@ from inside and through the window from outside; two rooms with a door between; 
 
 **Step 7c: a ship that goes under.** D26. Check (scenes `sinking`, `filmsinking`, `filmblast`): the sea runs in over the deck and closes, white; the foam opens and fades; no jump when it starts or ends; the cost.
 
+**Step 7d: small splashes.** D27.
+
+1. Offline: `Splash.hlsli`, the drops, the bubbles, foam and rings in `tools/fluidbox` (`surface --splash 1`): a rock, a person, a large piece of wreckage, from above and from under water, at several ages. Cost of one and of 24. With none the sea is
+   the same to the bit.
+   Also as the one who fell sees it.
+2. In the plugin: `Splash`, `SplashWatch` (game thread), `Splashes` (render side), the setting `Splashes`, the mod's puff left out.
+3. In the game (scene `splash`): a rock, a person and a block of steel dropped into the sea from 8 to 16 m, seen from above, from under water and through the person's eyes; fps with none, one and many.
+
 **Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the probe removed, a boat scene for the tests, the docs.
 
 ### 8. Rules for the implementation
@@ -426,7 +450,8 @@ from inside and through the window from outside; two rooms with a door between; 
 
 ### 10. Known limitations after M8
 
-- One hull at a time; none for small craft, characters or cargo dropped in the sea.
+- One hull at a time; small craft, characters and cargo only get a ready-made splash as they fall in or shoot out (D27): it does not know what floats beside it, and one who swims or wades makes none.
+- A ship over 6 m that falls into the sea makes no splash of its own yet, nor do bullets and missiles.
 - Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
 - Waves end at the box's edge; only foam goes on. After a hard stop low ripples can still end in a line ahead of the foam.
 - On long hulls, the bow only.
@@ -1021,3 +1046,13 @@ from inside and through the window from outside; two rooms with a door between; 
   - `filmsinking`: from above as before; from 38.5 s a white cloud over her with torn streams under it, which stays behind as the camera sinks.
   - *Cost in the game* at 1440 x 900, both films recorded the same way: the diver has 40 to 45 fps while she sinks, against 40 to 46 in the run before; 52 against 50 with the foam that is left, 60 without. No difference that shows.
   - *Seen:* the streams off her shaded side are brighter and bluer than the hull behind them and a little like balls of cotton; the cloud's right side ends in a soft, rather straight edge at 27 to 28 s, perhaps where the simulation's box ends (not looked into).
+- 2026-12-29, **step 7d: splashes of small things** (the user: "now start the small splashes", "Don't forget the characters"). Built and checked offline, **not played yet**.
+  - *Seen from above* (`python3 tools/fluid.py surface --splash 1`): a crown that tears into fingers, with mist; after half a second a thin jet out of the middle; a broken ring of foam that thins out over 3 to 6 s; rings of waves that run
+    out. The first drops were too low and thin and the foam a flat white sheet, the second ones looked like dots: now they are small, many, and drawn out along their way.
+  - *From under water* (`--waterline 1`): a column of bubbles down to 2 m for a person, 8 m for wreckage, that spreads and rises, with the foam's underside over it.
+  - *Through the eyes of who fell*: at first next to nothing, as all of it was too near to be drawn. Now drops fly past, then a white cloud with single bubbles in it, most of it gone after 1.5 s.
+  - *Without a splash* the sea is the same to the bit as before, in all seven usual views with a ship's shader and in two without. No broken pixels in any picture. In the pictures of splashes no ship is there and its constants are zero, as in the game.
+  - *Cost* at 1440 x 900 offline, the sea's costlier shader over the whole screen (in the game only over the rectangle around a splash), from 60 fps: one splash 57, 24 at once 52, a rock right under the eye 55; with the eye in the bubbles 57. None: at most 1 fps,
+    and nothing where no ship is near.
+  - *Checks:* `python3 tools/fluid.py field` has seven more (when there is a splash and when not, more speed and size give more water, at most 24, on the swell and tide, the shaders count as the C# does).
+  - *Not checked:* anything in the game: how it moves, whether the mod's puff is gone, meteors, bodies, other players; lamps on a splash; one beside a ship's water.

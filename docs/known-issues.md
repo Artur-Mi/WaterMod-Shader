@@ -53,6 +53,8 @@ line here.
 
 - **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
   night and from below. Still to see: a second planet's sea in view.
+- **Splashes of small things** (2026-12-29, [M8, D27](milestones/m8-hull-water.md#progress-log)): offline only. In the game (scene `splash`): a rock, a person and wreckage from above, from under water and through the person's
+  eyes; the mod's puff gone; the frame rate with 24 at once. By hand: a meteor, a body, another player, a splash at night beside lamps and beside a ship's bow wave.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game, `flooding` passes; the dark shapes over the sky at the top of a
   window that water splashes up were gone in the last runs, with the window's clear
   side in and with its dark side in. The user has not judged it yet.

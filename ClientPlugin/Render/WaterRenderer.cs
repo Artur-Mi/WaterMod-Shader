@@ -162,6 +162,7 @@ public static class WaterRenderer
         SeaMirrorMap.ResetForSession();
         HullSpray.ResetForSession();
         HullBubbles.ResetForSession();
+        Splashes.ResetForSession();
         DryWater.ResetForSession();
         FloodSurfaces.ResetForSession();
         BurstSurface.ResetForSession();
@@ -308,6 +309,7 @@ public static class WaterRenderer
             if (Config.Current.Flooding && Config.Current.HullWater)
                 BurstSurface.Prepare();
         }
+        Splashes.Place(planets[nearest], cameraPos, cameraStates[nearest], now, ShaderSet.Variant(false, settings.Preset), dryFrame);
         volumeOver = false;
         if (dryFrame)
         {
@@ -368,7 +370,7 @@ public static class WaterRenderer
                 }
 
                 WriteGlobals(rc, water, cameraPos, ref viewProj, st);
-                DrawSea(rc, cameraPos, ref viewProj, rooms, i == nearest);
+                DrawSea(rc, cameraPos, Vector3.Normalize((Vector3)(cameraPos - water.Center)), ref viewProj, rooms, i == nearest);
                 if (volumePending && i == volumePlanet)
                 {
                     seaSide = seaDepth;     // the volume pass still asks it
@@ -378,18 +380,16 @@ public static class WaterRenderer
             if (!begun)
                 HullFluid.Skip();
             // M8 step 7: after the atmosphere, over the finished picture. Not from under the water.
-            if (HullFluid.Spray(out _, out _, out long sprayPlanet))
+            bool spray = HullFluid.Spray(out _, out _, out long sprayPlanet);
+            for (int i = 0; i < planets.Length; i++)
             {
-                for (int i = 0; i < planets.Length; i++)
-                {
-                    if (planets[i].PlanetId != sprayPlanet || cameraStates[i].Side < 0)
-                        continue;
-                    sprayWater = planets[i];
-                    sprayState = cameraStates[i];
-                    sprayCamera = cameraPos;
-                    sprayViewProj = viewProj;
-                    sprayVariant = ShaderSet.Variant(false, settings.Preset);
-                }
+                if (!(spray && planets[i].PlanetId == sprayPlanet || Splashes.On(planets[i].PlanetId) > 0) || cameraStates[i].Side < 0)
+                    continue;
+                sprayWater = planets[i];
+                sprayState = cameraStates[i];
+                sprayCamera = cameraPos;
+                sprayViewProj = viewProj;
+                sprayVariant = ShaderSet.Variant(false, settings.Preset);
             }
             // Deep under water looking down, no surface patch is in view, but the volume pass still needs the copies.
             if (volumePending && !begun && volumeOver)
@@ -815,7 +815,7 @@ public static class WaterRenderer
     /// triangle over the screen lights each of those pixels once, piece by piece with the shader that has what the piece needs. After
     /// <see cref="Begin"/> and <see cref="WriteGlobals"/>.
     /// </summary>
-    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, ref Matrix viewProj, bool rooms, bool panes)
+    private static void DrawSea(MyRenderContext rc, Vector3D cameraPos, Vector3 up, ref Matrix viewProj, bool rooms, bool panes)
     {
         var gbuffer = MyGBuffer.Main;
         var size = gbuffer.LBuffer.Size;
@@ -844,7 +844,9 @@ public static class WaterRenderer
         else
         {
             var screen = new Vector2(size.X, size.Y);
-            parts.Cut(size.X, size.Y, HullFluid.OnScreen(cameraPos, ref viewProj, screen), WaterLights.OnScreen());
+            Vector4 ship = HullFluid.OnScreen(cameraPos, ref viewProj, screen);
+            Splashes.Cover(ref ship, up, ref viewProj, screen);
+            parts.Cut(size.X, size.Y, ship, WaterLights.OnScreen());
         }
         panes &= paneDepth != null && sceneColorCopy != null && Config.Current.DebugView == WaterDebugView.None;
         if (panes)
@@ -874,6 +876,7 @@ public static class WaterRenderer
             DryWater.SetTriangle(rc);
         else
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
+        Splashes.Bind(rc);
         for (int i = 0; i < parts.Count; i++)
         {
             ref var piece = ref parts.Pieces[i];
@@ -881,6 +884,7 @@ public static class WaterRenderer
             rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, piece.Parts));
             rc.Draw(3, 0);
         }
+        Splashes.Unbind(rc);
         rc.PixelShader.SetSrv(SeaDepthSlot, null);
         rc.PixelShader.SetSrv(SeaSwellSlot, null);
         SeaShade.Unbind(rc);

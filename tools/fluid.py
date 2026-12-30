@@ -67,7 +67,7 @@ def build_fluidbox():
 
 if __name__ == "__main__":
     # python tools/env.py follow --speed 10 ...: builds the prototype when its sources are newer, and runs it
-    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/DryShape.cs", "Bridge/DryVolume.cs", "Bridge/Flood.cs", "Bridge/Burst.cs", "Render/FloodLay.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/ShaderText.cs", "Render/SeaSpectrum.cs", "Render/SpraySprite.cs", "Render/WaveNoiseMirror.cs", "Render/OceanQuadtree.cs", "Render/CausticNoise.cs", "Render/SeaParts.cs")]      # compiled in
+    plugin = [ROOT / "ClientPlugin" / p for p in ("Bridge/HullField.cs", "Bridge/DryShape.cs", "Bridge/DryVolume.cs", "Bridge/Flood.cs", "Bridge/Burst.cs", "Bridge/Splash.cs", "Render/FloodLay.cs", "Bridge/WaterSnapshot.cs", "Render/HullBox.cs", "Render/ShaderText.cs", "Render/SeaSpectrum.cs", "Render/SpraySprite.cs", "Render/WaveNoiseMirror.cs", "Render/OceanQuadtree.cs", "Render/CausticNoise.cs", "Render/SeaParts.cs")]      # compiled in
     newest = max(p.stat().st_mtime for p in [*(ROOT / "tools/fluidbox").glob("*.cs"), *plugin])
     if not FLUIDBOX.exists() or FLUIDBOX.stat().st_mtime < newest:
         build_fluidbox()

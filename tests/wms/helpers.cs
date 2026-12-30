@@ -151,6 +151,29 @@ class Flooder : MySessionComponentBase
 }
 // A camera that goes with the test ship and keeps every second picture or so, named by the game's tick. Dives: it goes down after her once she is under.
 // Diver: 3 m under water beside her from when the sea closes over her, looking up at what lies on it, until the end
+// Takes a picture every other tick from where the camera is, and counts the Water Mod's own puffs meanwhile. Eyes: from the head of the player's character
+[MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
+class Shooter : MySessionComponentBase
+{
+    public string Folder; public bool Eyes; public int Taken, Puffs, Most, Live; int last; long drawn;
+    static readonly PropertyInfo Frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
+    public Shooter() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
+    public override void UpdateAfterSimulation()
+    {
+        if (Folder == null) return;
+        Puffs = Math.Max(Puffs, MyParticlesManager.Effects.Count(e => e.GetName() == "WaterSplashSmall"));
+        Most = Math.Max(Most, (int)Static("Render.Splashes", "count")); Live = Math.Max(Live, ((System.Collections.ICollection)Static("Bridge.SplashWatch", "live")).Count);
+        if (Eyes)
+        {
+            // Looking a little down and ahead, as one does who falls
+            var c = MySession.Static.LocalCharacter.PositionComp.GetPosition(); var up = Vector3D.Normalize(c - Arena.PositionComp.GetPosition()); var ahead = Vector3D.Normalize(Vector3D.Reject(Place("sea").Forward, up));
+            MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, c + up * 1.65 + ahead * 0.25); MySpectatorCameraController.Static.SetTarget(c + up * 1.2 + ahead * 3, up);
+        }
+        int now = MySession.Static.GameplayFrameCounter; long frame = (long)Frame.GetValue(null);
+        if (Folder == "" || now - last < 2 || frame < drawn + 2) return;
+        VRageRender.MyRenderProxy.TakeScreenshot(new Vector2(0.8f), Folder + "/" + now + ".jpg", false, true, false); last = now; drawn = frame; Taken++;
+    }
+}
 [MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
 class Filmer : MySessionComponentBase
 {

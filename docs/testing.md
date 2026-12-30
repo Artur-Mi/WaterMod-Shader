@@ -48,6 +48,9 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `waterhole` (M8 step 7b, D25) breaks a block of the same room right at the waterline and takes pictures from inside and from outside while the sea runs in and after that: the sea and the room's water must meet in the
   hole, without a dark strip or a flat blue panel between them. That is judged by eye; it fails when no water bursts in or the drawing knows of no hole. Played twice 2026-12-29: passes. The flat pale panels
   of the first run, at the hole's sides and then all over it, are gone in the second.
+- `splash` (M8 step 7d) drops a rock, the player's character and a block of steel into the sea from 8 to 16 m, filmed from above (`above.mp4`), from 2.5 m under it (`below`), once through the character's eyes (`eyes`) and once with `Splashes`
+  off (`before`: the mod's own puff). Then 24 rocks at once, with the frame rate before and with them. It fails when a thing makes no splash, when the mod's puff shows beside ours, when splashes are drawn although they are off, or when they
+  switched themselves off. It needs ffmpeg. Not played yet. Without the game: `python3 tools/fluid.py field` (when there is one and how large), `python3 tools/fluid.py surface --splash 1` (`--waterline 1` from below).
 - `sinking` (M8 step 7b) floats a ship of 11 × 5 × 5 blocks with two holds, breaks a block of the bow hold and, once that is full, one of the aft hold, with pictures from far, near and inside each time. A holed room has no lift in the Water Mod, however
   little water is in it, so the test gives it back for what is not flooded yet (`Flooder` in `tests/wms/helpers.cs`): she goes down as she fills. It fails when a hold does not fill, the simulation is not shown, or she does not go down. It
   switches world oxygen on (without it no room is airtight) and back. It also fails when a full hold looks dry from inside.

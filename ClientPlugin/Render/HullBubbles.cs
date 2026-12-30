@@ -35,8 +35,15 @@ public static class HullBubbles
 
     public static void ResetForSession() => failed = false;
 
-    /// <summary>With the kernels, on their thread.</summary>
+    /// <summary>As <see cref="HullSpray.Prepare"/>.</summary>
     public static void Prepare(string folder)
+    {
+        lock (HullSpray.Preparing)
+            if (!prepared)
+                Load(folder);
+    }
+
+    private static void Load(string folder)
     {
         try
         {
@@ -66,7 +73,10 @@ public static class HullBubbles
     /// <summary>From the postfix on the atmosphere, after the water around the eye.</summary>
     internal static void Draw(MyRenderContext rc, WaterSnapshot water, Vector3D camera, ref Matrix viewProj, in WaterRenderer.CameraState state, bool dryRooms)
     {
-        if (failed || !prepared || !HullFluid.Bubbles(out var list, out var args, out long planet) || planet != water.PlanetId || !ShaderSet.Ready(ShaderSet.Bubbles, dryRooms))
+        if (failed || !prepared)
+            return;
+        bool ship = HullFluid.Bubbles(out var list, out var args, out long planet) && planet == water.PlanetId, splashes = Splashes.On(water.PlanetId) > 0;
+        if (!ship && !splashes || !ShaderSet.Ready(ShaderSet.Bubbles, dryRooms))
             return;
         IBorrowedRtvTexture haze = null, single = null;
         try
@@ -97,7 +107,8 @@ public static class HullBubbles
                 rc.VertexShader.SetSampler(15, MySamplerStateManager.Shadowmap);
                 rc.VertexShader.SetSrv(ShadowSlot, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
             }
-            rc.VertexShader.SetSrv(ListSlot, list);
+            if (ship)
+                rc.VertexShader.SetSrv(ListSlot, list);
             rc.PixelShader.SetSrv(SpriteSlot, sprite);
             rc.PixelShader.SetSrv(DepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
             for (int i = 0; i < 2; i++)
@@ -106,9 +117,14 @@ public static class HullBubbles
                 rc.ClearRtv(sum, default(RawColor4));
                 rc.SetRtv(sum);
                 rc.SetViewport(0, 0, w * (1 + i), h * (1 + i));
-                rc.VertexShader.Set(vertexShaders[shadows ? i : i + 2]);
                 rc.PixelShader.Set(pixelShaders[i]);
-                rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
+                if (ship)
+                {
+                    rc.VertexShader.Set(vertexShaders[shadows ? i : i + 2]);
+                    rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
+                }
+                if (splashes)
+                    Splashes.DrawBubbles(rc, shadows ? i : i + 2);
             }
 
             // Lit and laid over the picture

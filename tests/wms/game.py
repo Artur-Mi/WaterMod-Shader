@@ -226,6 +226,53 @@ FOAM = """
 Console.Write((bool)Static("Render.HullFluid", "foamShown") ? N(((Vector4)Get(Get(Static("Render.HullFluid", "box"), "H"), "FoamParams")).X) : "0");
 """
 
+# Lets something fall into the sea: "rock", "block" (a large one of steel), "person" (the player's character) or "hail" (24 rocks at once)
+DROP = """
+var place = Place("sea"); var at = At("sea", $at$); string kind = $kind$; double high = $height$;
+if (kind == "person")
+{
+    var c = MySession.Static.LocalCharacter; if (c.JetpackComp != null) c.JetpackComp.TurnOnJetpack(false);
+    c.PositionComp.SetPosition(at + place.Up * high); if (c.Physics != null) c.Physics.LinearVelocity = Vector3.Zero;
+}
+else if (kind == "block")
+{
+    var grid = (MyObjectBuilder_CubeGrid)MyObjectBuilderSerializer.CreateNewObject(typeof(MyObjectBuilder_CubeGrid)); grid.GridSizeEnum = MyCubeSize.Large; grid.DisplayName = "WaterShader wreckage"; grid.PersistentFlags = MyPersistentEntityFlags2.InScene;
+    grid.CubeBlocks.Add(Block("CubeBlock", "LargeBlockArmorBlock", 0, 0, 0)); grid.PositionAndOrientation = new MyPositionAndOrientation(at + place.Up * high, Vector3D.Normalize(place.Forward + place.Up * 0.4), Vector3D.Normalize(place.Up - place.Forward * 0.4));
+    if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null) throw new Exception("the game did not make the wreckage");
+}
+else for (int i = 0; i < (kind == "hail" ? 24 : 1); i++)
+{
+    var aside = kind == "hail" ? place.Right * (i * 7.3 % 24 - 8) + place.Forward * (i * 4.1 % 16 - 8) + place.Up * (i * 1.1 % 14) : Vector3D.Zero;
+    MyFloatingObjects.Spawn(new MyPhysicalInventoryItem((VRage.MyFixedPoint)(kind == "hail" ? 200 + 40 * i : 1500), new MyObjectBuilder_Ore { SubtypeName = "Stone" }), at + place.Up * high + aside, place.Forward, place.Up);
+}
+yield return null;
+"""
+
+SHOOT = """
+var shooter = new Shooter { Folder = $folder$, Eyes = $eyes$ }; MySession.Static.RegisterComponent(shooter, MyUpdateOrder.AfterSimulation, 0); AppDomain.CurrentDomain.SetData("wms-shooter", shooter);
+"""
+
+SHOT = """
+var f = AppDomain.CurrentDomain.GetData("wms-shooter"); Set(f, "Folder", null); for (int i = 0; i < 60; i++) yield return null;
+Console.Write(string.Join("|", "taken=" + Get(f, "Taken"), "puffs=" + Get(f, "Puffs"), "drawn=" + Get(f, "Most"), "live=" + Get(f, "Live")));
+"""
+
+SPLASHES = """
+Console.Write(string.Join("|", "made=" + Static("Bridge.SplashWatch", "number"), "state=" + Static("Render.Splashes", "state"), "failed=" + ((bool)Static("Bridge.SplashWatch", "failed") || (bool)Static("Render.Splashes", "failed") || (bool)Static("Render.HullSpray", "failed") || (bool)Static("Render.HullBubbles", "failed"))));
+"""
+
+SWEEP = """
+foreach (var e in MyEntities.GetEntities().ToArray()) if (e is MyFloatingObject || e.DisplayName == "WaterShader wreckage") e.Close(); yield return null;
+"""
+
+# Frames per second over the next ticks of the game
+RATE = """
+var frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
+long first = (long)frame.GetValue(null); var watch = System.Diagnostics.Stopwatch.StartNew(); int most = 0;
+for (int i = 0; i < $ticks$; i++) { yield return null; most = Math.Max(most, (int)Static("Render.Splashes", "count")); }
+Console.Write("fps=" + N(((long)frame.GetValue(null) - first) / watch.Elapsed.TotalSeconds) + "|splashes=" + most);
+"""
+
 FLOOD = """
 string text = "rooms=0|holes=0|water=0|holds=0|level=-99|shut=False|dry=False", sea = "-99";
 foreach (var g in (Array)Static("Bridge.DryRooms", "Current")) if ((long)Get(g, "GridId") == Boat.EntityId)
@@ -1285,6 +1332,59 @@ def _under_in_time(text):
     return faults, waits
 
 
+def _splash(mcp, scene, folder):
+    """(faults, numbers): what falls into the sea makes a splash of the plugin's and no puff of the mod's; a film of each, and the frame rate with many."""
+    faults, now = [], {}
+
+    def film(name, eye, target, drops, eyes=False, settings="Splashes=true", ours=True):
+        frames = folder / "frames" / name
+        frames.mkdir(parents=True)
+        mcp.run(SWEEP, timeout=20)
+        mcp.run(SET, timeout=20, pairs=settings)
+        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=420)                 # what fell before is over
+        before = _told(mcp, SPLASHES)
+        mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=eyes)
+        for kind, at, height in drops:
+            mcp.run(DROP, timeout=30, kind=kind, at=at, height=height)
+            mcp.run(WAIT, timeout=60, ticks=270)
+        seen, after = _told(mcp, SHOT), _told(mcp, SPLASHES)
+        made = int(after["made"]) - int(before["made"])
+        _video(frames, folder / f"{name}.mp4")
+        now[name] = {"made": made, "drawn": seen["drawn"], "puffs": seen["puffs"], "pictures": seen["taken"]}
+        if after["failed"] == "True": faults.append(f"{name}: splashes switched themselves off")
+        if ours and (made < len(drops) or int(seen["drawn"]) < 1): faults.append(f"{name}: {len(drops)} things fell in, {made} splashes were made, at most {seen['drawn']} drawn at once")
+        if ours and seen["puffs"] != "0": faults.append(f"{name}: the mod's puff shows too")
+        if not ours and int(seen["drawn"]) > 0: faults.append(f"{name}: splashes although they are off")
+
+    for _ in range(40):
+        if (state := _told(mcp, SPLASHES))["state"] in "23": break
+        mcp.run(WAIT, timeout=60, ticks=60)
+    if state["state"] != "2":
+        return [f"the shaders for splashes are not there ({state})"], state
+    eye, target = scene.eye, scene.target
+    film("above", eye, target, [("rock", (12, 0, 0), 12), ("person", (10, 0, 0), 8), ("block", (18, 0, 0), 16)])
+    film("below", (0, -2.5, 0), (8, -1, 0), [("rock", (6, 0, 0), 12), ("person", (5, 0, 0), 8), ("block", (10, 0, 0), 16)])
+    film("eyes", eye, target, [("person", (12, 0, 0), 9)], eyes=True)
+    film("before", eye, target, [("rock", (12, 0, 0), 12), ("person", (10, 0, 0), 8)], settings="Splashes=false", ours=False)
+    mcp.run(SET, timeout=20, pairs="Splashes=true")
+    mcp.run(SWEEP, timeout=20)
+    mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+    mcp.run(WAIT, timeout=60, ticks=480)
+    mcp.run(FPS, fps=1000)
+    try:
+        now["none"] = _told(mcp, RATE.replace("$ticks$", "240"))
+        mcp.run(DROP, timeout=30, kind="hail", at=(18, 0, 0), height=8)
+        mcp.run(WAIT, timeout=60, ticks=90)
+        now["hail"] = _told(mcp, RATE.replace("$ticks$", "150"))
+        (folder / "hail.jpg").write_bytes(mcp.picture())
+    finally:
+        mcp.run(FPS, fps=60)
+        mcp.run(SWEEP, timeout=20)
+    if int(now["hail"]["splashes"]) < 12: faults.append(f"24 rocks fell in, at most {now['hail']['splashes']} splashes were drawn")
+    return faults, now
+
+
 def _video(frames, out):
     """Pictures named by the game's tick, as a film at the game's speed. Its length (s)."""
     import subprocess
@@ -1466,6 +1566,10 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.sinking:
             wrong, numbers = (_film_liner if scene.liner else _film if scene.film else _sinking)(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.splash:
+            wrong, numbers = _splash(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.open_boat:

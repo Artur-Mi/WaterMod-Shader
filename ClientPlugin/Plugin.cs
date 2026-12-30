@@ -39,8 +39,10 @@ public class Plugin : IPlugin
             harmony.PatchAll(Assembly.GetExecutingAssembly());
             WaterModBridge.Init();
             WaterTakeover.Init();
+            SplashWatch.Patch();
             WaterModBridge.SessionUnloading += HullShape.Clear;
             WaterModBridge.SessionUnloading += DryRooms.Clear;
+            WaterModBridge.SessionUnloading += SplashWatch.Clear;
             Log.Info($"Initialized (Enabled {Config.Current.Enabled}, DebugDraw {Config.Current.DebugDraw}, assets {AssetFolder ?? "none"})");
         }
         catch (Exception e)
@@ -54,6 +56,7 @@ public class Plugin : IPlugin
         // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
         WaterModBridge.SessionUnloading -= HullShape.Clear;
         WaterModBridge.SessionUnloading -= DryRooms.Clear;
+        WaterModBridge.SessionUnloading -= SplashWatch.Clear;
         WaterTakeover.Dispose();
         WaterModBridge.Dispose();
         Instance = null;
@@ -72,6 +75,7 @@ public class Plugin : IPlugin
             HullShape.Update(Config.Current.Enabled && (Config.Current.HullWater || Config.Current.DebugView == WaterDebugView.HullWater));
             ModWakeHiding.Update(HullShape.Current, HullFluid.FoamOnSea);
             DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms, Config.Current.Flooding, Config.Current.HullWater && HullFluid.Usable);
+            SplashWatch.Update(Config.Current.Enabled && Config.Current.Splashes && WaterRenderer.ShadersReady && !WaterRenderer.Failed && Splashes.Usable);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();
             WaveParityProbe.Update();

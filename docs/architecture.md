@@ -32,7 +32,7 @@ Render thread: MyRender11.DrawGameScene
  │        ├─ Atmosphere: reads depth, so it hazes the sea like terrain; then that planet's clouds
  │        ├─ ★ postfix on the same method: WaterRenderer.DrawVolume (M6: underwater volume pass), DrawSpray (M8 step 7)
  │        ├─ Clouds that belong to no atmosphere
- │        ├─ Billboards and particles: the mod's splashes and bubbles; glare dimmed by FlarePatch (M7)
+ │        ├─ Billboards and particles: the mod's splashes and bubbles, but not its puff where one of ours plays (M8, D27); glare dimmed by FlarePatch (M7)
  │        ├─ GPU particles, glass
  │        ├─ ★ prefix on MyTransparentRendering.ResolveOIT: WaterRenderer.DrawBeforeGlass (M8, D23: the water between the eye and the glass, once both of the game's glass renderers have drawn)
  │        └─ transparency resolve
@@ -89,6 +89,9 @@ ClientPlugin/
                              Numbers only: the prototype checks it
     HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
     Plunge.cs                M8 step 7c: when the sea closes over that ship, and how much of that water shows. Numbers only: the prototype checks it
+    SplashWatch.cs           M8 step 7d, game thread: the small things near the camera that go through the sea's surface, each a splash; leaves the
+                             mod's puff out there: a prefix on the game's MyParticlesManager.TryCreateParticleEffect, put on at the start
+    Splash.cs                M8 step 7d: one such splash, and how all of them go to the shaders. Numbers only: the prototype checks it
     HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.
                              Numbers only: the prototype checks it
     ModWakeHiding.cs         M8: leaves the mod's wake sprites out at the ship with simulated water: a postfix on the mod's
@@ -115,6 +118,7 @@ ClientPlugin/
                              the debug view HullWater, or with HullWaterProbe (a made-up boat, nothing drawn).
                              Its kernels compile on a thread of their own
     HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
+    Splashes.cs              M8 step 7d: the splashes of small things, for the sea's shader, the spray and the bubbles. Fails alone
     HullBubbles.cs           M8 step 6: draws the bubbles in a ship's water for an eye in it: haze at a quarter, single bubbles at half size, then one full-screen pass. Fails alone
     SpraySprite.cs           M8 step 7: the pictures of drops and mist, worked out; the prototype uses the same
     SeaWaves.cs              the FFT waves of the open sea: the map of their slopes, every frame, compute only. Fails alone
@@ -176,6 +180,7 @@ ClientPlugin/
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
     HullPatch.hlsli          M8 step 5: the height patch as the sea reads it (vertex, pixel and underwater shaders)
     HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
+    Splash.hlsli             M8 step 7d: b13, the splashes of small things; how a drop of one flies
     HullSpray.hlsli          M8 step 7: a drop in the list and where it is in this frame
     HullSprayVS/PS.hlsl      M8 step 7: a quad for each drop, added up at half size
     HullBubblesVS/PS.hlsl    M8 step 6: a quad for each bubble of the simulation: haze, or with SINGLE a handful of single bubbles
@@ -266,6 +271,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t13 (pixel stage) | M8 step 7b: the water's surface in the room the simulation floods (as t8 of `BurstSurface.Draw`), for an eye in there; only while there is one | `HullFluid.BindBurst`, `UnbindView` | volume, the water before glass |
 | t12, t13 (pixel stage) | the small copy for the mirror, half or a quarter of the screen, with mip levels: share and share / depth (RG16F), light (RGBA16F); only with `Reflections` on. The game's own lights use t12 to t14 in their pass and set them there | `SeaMirrorMap.Bind`, `Unbind` | surface |
 | b0, b1, t0, t1, u0, u1 (compute stage) | the frame's constants, the screen's rays and the sea's level (80 bytes), the scene copies; unbound at once | `SeaMirrorMap.Update`, in `Begin` after the scene copies | the small copy |
+| b13 (pixel stage; vertex stage) | M8 step 7d: up to 24 splashes of small things (`WaterSplashes`, 1552 bytes), only while there is one | `Splashes.Bind`, `Unbind` around the sea's second step; `Splashes.DrawDrops`, `DrawBubbles` | surface; spray, bubbles |
 | b11, t0, u0 (compute stage) | the FFT waves' clock (64 bytes), spectrum and half-done transform; unbound at once | `SeaWaves.Update`, before `Begin` | FFT waves |
 | t31 | `WaterLocalLight`: the LBuffer copy taken before the sun and sky pass | `DrawVolume` | volume |
 | t31 (pixel stage) | M8, D23: `PaneDepth`, the depth of dark glass, only while a room with water of its own is near, or a grid that reaches into the sea (`DryRooms.InTheSea`) | `Begin` | surface, and with t4 and t22 `GlassMap.Tint` between the sea's two steps |

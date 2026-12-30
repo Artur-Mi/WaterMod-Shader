@@ -31,6 +31,9 @@ float3 SkyLight(float3 up, float farFactor)
     return AmbientDiffuse(1, up, farFactor);
 }
 #include "HullFoam.hlsli"
+#ifndef NO_SHIP
+#include "Splash.hlsli"
+#endif
 
 // The last word on what goes into the picture. One pixel that holds no number (0 / 0) or an endless one, and the game's glow makes a black octagon of
 // it, a third of the picture high. max and min give the other side for no number
@@ -310,6 +313,54 @@ float2 Worley(int3 cell, float3 offset)
     return sqrt(float2(d1, d2));
 }
 
+#ifndef NO_SHIP
+// M8 step 7d (D27): what the splashes near a point do to the sea there: rings of waves, foam where the drops fell and air comes up
+struct SplashWater
+{
+    float3 Slope; float Lost;       // of the rings, along the world's axes; slope variance too short to draw
+    float2 Foam, At;                // foam, bubbles; metres in the pattern of the foam
+    float3 U, V;                    // the two axes of At
+};
+SplashWater SplashesAt(float3 P, float3 up, float footprint)
+{
+    SplashWater o = (SplashWater)0;
+    [loop] for (uint i = 0; i < (uint)SplashHead.x; i++)
+    {
+        Splash s = Splashes[i];
+        float3 d = P - s.Pos;
+        d -= up * dot(d, up);
+        float r2 = dot(d, d), a = 1.3 * s.Size, foamReach = 1.2 * s.Size + 0.15 * s.Throw;      // Splash.FoamReach, RingReach
+        float reach = 1.5 * foamReach + 0.5 * s.Age * sqrt(SPLASH_G * a / 0.7);
+        [branch] if (r2 > reach * reach)
+            continue;
+        // Waves of a stone on deep water: at r after t those of wave number g t^2 / 4 r^2 pass by, the long ones first. How high they are goes with
+        // how much of them the hole had, which is a wide and as deep as the water was thrown fast
+        float r = sqrt(max(r2, 1e-4)), k = SPLASH_G * s.Age * s.Age / (4 * max(r2, 0.04)), ka = k * a;
+        float high = 0.9 * s.Size * min(0.35 * s.Throw / sqrt(SPLASH_G * s.Size), 1.2);
+        float steep = high * ka * ka * ka * ka * exp(-0.5 * ka * ka) / max(r, 0.5 * a) * exp(-0.22 * s.Age) * s.Much * saturate((reach - r) / (0.2 * reach)) * saturate(3 - s.Age * (3 / 1.6) / s.Foam);
+        steep = min(steep, 0.45);
+        float kf = k * footprint, filt = exp(-kf * kf * 0.5);
+        o.Slope += d * (steep * filt * sin(k * r) / r);
+        o.Lost += 0.5 * steep * steep * (1 - filt * filt);
+        // The foam: where the crown comes down first, then all of the patch, wider and thinner
+        float3 V = cross(up, s.U);
+        float2 at = float2(dot(d, s.U), dot(d, V));
+        float grown = foamReach * (0.55 + 0.45 * saturate(s.Age * s.Throw / (2 * foamReach))) + 0.18 * s.Size * sqrt(s.Age);
+        float ragged = r * (1 + 0.38 * FoamNoise(at * (1.6 / (foamReach + 0.4)) + s.Seed * 0.37).x + 0.16 * FoamNoise(at * (4.5 / (foamReach + 0.4)) + s.Seed).x) / grown;
+        [branch] if (ragged < 1.25)
+        {
+            float left = saturate(1 - s.Age / s.Foam), comes = saturate(s.Age / 0.12);
+            float inside = 1 - smoothstep(0.55, 1.2, ragged), rim = exp(-18 * (ragged - 0.85) * (ragged - 0.85));
+            float foam = s.Much * comes * (inside * lerp(0.12, 0.66, left * left) + rim * 0.35 * left * left) * (0.75 + 0.5 * FoamNoise(at * 2.1 + s.Seed * 1.3).x) * saturate(left * 3);
+            float bubbles = s.Much * comes * (1 - smoothstep(0.3, 1.25, ragged)) * saturate(1.3 * left);
+            o.Foam.y = max(o.Foam.y, bubbles);
+            [flatten] if (foam > o.Foam.x) { o.Foam.x = foam; o.At = at + s.Seed * 3.7; o.U = s.U; o.V = V; }
+        }
+    }
+    return o;
+}
+#endif
+
 // Shore foam at a point with the given vertical water depth. The waterline itself is the mod's: it moves
 // only as the mod's swell and tide move the surface. Returns the foam amount.
 float ShoreFoam(float3 P, float vertical, float footprint, float seaState)
@@ -583,6 +634,16 @@ float4 WaterSurfacePS(float4 position)
     }
 #endif
 
+#ifndef NO_SHIP
+    SplashWater splash = (SplashWater)0;
+    [branch] if (SplashHead.x > 0 && !Indoors)
+    {
+        splash = SplashesAt(P, up, footprint);
+        grad += splash.Slope;
+        lostVariance += splash.Lost;
+    }
+#endif
+
     // Slope for the refraction shift: swell, chop (the longest FFT tile) and a ship's waves only, never calmed. The ripples change it from pixel to
     // pixel and tore submerged objects into fragments; the calming switches off at the outline of anything just
     // under the surface and made the shift jump there (M5 fix). The shift still fades at the shore through depth.
@@ -650,6 +711,17 @@ float4 WaterSurfacePS(float4 position)
                 lostVariance += 0.01 * churn;
             }
         }
+    }
+    bool splashed = splash.Foam.x > hullFoam.x || splash.Foam.y > hullFoam.y;
+    [branch] if (splashed)
+    {
+        hullFoam = max(hullFoam, splash.Foam);
+        [flatten] if (splash.Foam.x > 0) { foamAt = splash.At; foamU = splash.U; foamV = splash.V; }
+        float churn = saturate(hullFoam.x * 0.9 + hullFoam.y * 0.8), clock = ShadingParams.w;
+        foamRough = (FoamNoise(foamAt * 2.3 + clock * float2(0.7, -0.5)).yz * 0.10
+            + FoamNoise(foamAt * 5.9 - clock * float2(0.6, 0.9)).yz * 0.06 * saturate(1 - footprint * 4));
+        grad += (foamU * foamRough.x + foamV * foamRough.y) * churn;
+        lostVariance += 0.01 * churn;
     }
 #endif
 
@@ -1173,6 +1245,8 @@ float4 WaterSurfacePS(float4 position)
         float3 relief = HullFoamRelief(foamAt, footprint);
         rise = rise * 0.8 + 0.35 * foamRough + relief.yz * heap;
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
+        [flatten] if (splashed)
+            fn = normalize(n - foamU * rise.x - foamV * rise.y);
 #ifdef DRY_ROOMS
         [branch] if (burst)
             fn = normalize(burstShape - foamU * rise.x - foamV * rise.y);

@@ -6,7 +6,7 @@ from . import game, world
 from .semcp import HELPERS, USINGS
 
 REPO = HELPERS.resolve().parents[2]
-EXAMPLES = {"radius": "6", "damage": "5000", "name": '"x"', "place": '"sea"', "settings": '""', "ticks": "1", "on": "true", "open": "true", "fps": "60", "pointed": "true", "pairs": '""', "order": '""', "file": '""', "sea": "1.0", "speed": "8.0", "depth": "0.1", "height": "9.0", "spot": "1", "part": '"SeaShade"', "inside": "true", "x": "8", "folder": "\"x\"", "dives": "true", "diver": "true", "low": "1", "high": "3"}      # the others are points
+EXAMPLES = {"radius": "6", "damage": "5000", "name": '"x"', "place": '"sea"', "settings": '""', "ticks": "1", "on": "true", "open": "true", "fps": "60", "pointed": "true", "pairs": '""', "order": '""', "file": '""', "sea": "1.0", "speed": "8.0", "depth": "0.1", "height": "9.0", "spot": "1", "part": '"SeaShade"', "inside": "true", "x": "8", "folder": "\"x\"", "dives": "true", "diver": "true", "low": "1", "kind": "\"rock\"", "eyes": "true", "high": "3"}      # the others are points
 
 
 def check(bin64):

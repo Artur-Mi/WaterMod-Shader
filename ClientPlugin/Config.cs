@@ -83,6 +83,7 @@ public class Config : INotifyPropertyChanged
     private bool hullWater = true;
     private HullWaterDetail hullDetail = HullWaterDetail.Normal;
     private bool hullSpray = true;
+    private bool splashes = true;
     private float underwaterFog = 0.5f;
     private bool overrideUnderwaterColor = false;
     private float darkDepth = 250f;
@@ -270,6 +271,13 @@ public class Config : INotifyPropertyChanged
         set => SetDriven(ref hullSpray, value);
     }
 
+    [Checkbox(description: "Rocks, wreckage and people that fall into the sea throw up water, drag bubbles down and leave foam and rings, in place of the Water Mod's small puff. Works without Hull water. Costs only while there are some.")]
+    public bool Splashes
+    {
+        get => splashes;
+        set => SetDriven(ref splashes, value);
+    }
+
     [Checkbox(description: "No water inside airtight rooms, nor inside open boats until their rail goes under")]
     public bool DryRooms
     {
@@ -380,6 +388,7 @@ public class Config : INotifyPropertyChanged
             HullWater = q >= 2;
             HullDetail = q >= 3 ? HullWaterDetail.Fine : HullWaterDetail.Normal;
             HullSpray = true;       // costs nothing without HullWater
+            Splashes = true;
             DryRooms = true;
             Flooding = true;
             BasedOn = preset;
