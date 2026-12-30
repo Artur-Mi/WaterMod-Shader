@@ -40,7 +40,7 @@ milestone logs on 2026-12-05. When an item is fixed or checked, remove it here a
   shading. Glare and light beams are already handled (M7).
 - **M7 is not closed** ([still to do](milestones/m7-local-lights.md#still-to-do)): cost sweep (c) in daylight with no
   lights; a decision on the underwater glow's cost (~2.6 ms over M6); the auto-exposure question below.
-- **Shore foam look**: the user meant to iterate more on it (M4).
+- **Shore foam look**: a white ribbon, the same everywhere, on ships and people too. The user wants it replaced (2026-12-30): planned in [contact.md](milestones/contact.md).
 - **Cost over budget** for Medium, High and Ultra ([performance.md](performance.md)).
 - **Watch item from M1**: the G-buffer SRV slots are reset before the atmosphere pass, which rebinds them. No visible
   problem so far.

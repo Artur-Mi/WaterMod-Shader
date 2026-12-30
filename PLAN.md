@@ -47,6 +47,9 @@ progress log.
 The open sea's surface (FFT waves, light, reflections) was reworked on 2026-12-27 beside M8; played four
 times; a strip of sea in a window's waterline is still too dark: [sea-surface.md](docs/milestones/sea-surface.md).
 
+Next, asked for by the user on 2026-12-30: the contact of the water with people, ships and land, in place of the white
+ribbon of foam. Planned, nothing built: [contact.md](docs/milestones/contact.md).
+
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).
 
