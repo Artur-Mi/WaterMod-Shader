@@ -183,7 +183,8 @@ namespace FluidBox
             var pf = ("PFMT", "48");
             ComputeShader fill = gpu.Compile(f, "K_FILL", pf), swell = gpu.Compile(f, "K_SWELL"), foamSplat = gpu.Compile(f, "K_FOAMSPLAT"), foam = gpu.Compile(f, "K_FOAM"),
                 top = gpu.Compile(f, "K_TOP"), patchSplat = gpu.Compile(f, "K_PSPLAT", pf), height = gpu.Compile(f, "K_PATCH"), even = gpu.Compile(f, "K_PSMOOTH"),
-                fillIn = gpu.Compile(f, "K_PSMOOTH", ("FILL", "1")), steep = older != null ? null : gpu.Compile(f, "K_PSMOOTH", ("STEEP", "1")), slope = gpu.Compile(f, "K_PSLOPE"), patchBlend = gpu.Compile(f, "K_PBLEND");
+                fillIn = gpu.Compile(f, "K_PSMOOTH", ("FILL", "1")), steep = older != null ? null : gpu.Compile(f, "K_PSMOOTH", ("STEEP", "1")), slope = gpu.Compile(f, "K_PSLOPE"), patchBlend = gpu.Compile(f, "K_PBLEND"),
+                ring = falls && older == null ? gpu.Compile(f, "K_RING") : null;
             var its = new FieldOnGpu(gpu, field, s.Nx * s.Nz);
             gpu.Field = its;
             int pool = (int)(s.Nx * s.Nz * s.BandCells * 8 * 1.3f);
@@ -192,7 +193,10 @@ namespace FluidBox
             var ctx = gpu.Ctx;
             var foamSum = gpu.Structured<int>(2 * HullBox.FoamN * HullBox.FoamN);
             var foams = Enumerable.Range(0, 2).Select(i => Foam(gpu)).ToArray();
-            var patches = Enumerable.Range(0, 5).Select(i => Patch(gpu, s)).ToArray();
+            // The one that is drawn also keeps the wave that leaves the box, as in HullFluid.Allocate
+            (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Drawn() => Map(gpu, Math.Max(2 * s.Nx, HullBox.RingColumns), 2 * s.Nz + HullBox.RingRows, SharpDX.DXGI.Format.R16G16B16A16_Float);
+            var patches = Enumerable.Range(0, 5).Select(i => i == 4 ? Drawn() : Patch(gpu, s)).ToArray();
+            bool rings = ring != null && Program.F(o, "rings", 1) > 0;
             int foamNow = 0, patchNow = 2;
             GpuBuffer patchTop = gpu.Structured<int>(s.Nx * s.Nz), patchHigh = gpu.Structured<int>(8 * s.Nx * s.Nz);
             void Dispatch(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1, int x, int y)
@@ -205,7 +209,7 @@ namespace FluidBox
                 c.SetUnorderedAccessView(0, to);
                 ctx.Dispatch(x, y, 1);
                 c.SetUnorderedAccessView(0, null);
-                c.SetShaderResource(0, null); c.SetShaderResource(1, null);
+                c.SetShaderResource(0, null); c.SetShaderResource(1, null); c.SetShaderResource(2, null);
             }
             void Flat(ComputeShader cs, UnorderedAccessView to, ShaderResourceView t0, ShaderResourceView t1 = null) => Dispatch(cs, to, t0, t1, (2 * s.Nx + 7) / 8, (2 * s.Nz + 7) / 8);
 
@@ -224,7 +228,7 @@ namespace FluidBox
                 shows[m] = (float)Math.Min(strength[(int)Math.Round(m.Time * 60)], Math.Max(4 * (m.Time - starts), 0));      // HullFluid.PrepareSinking
             foreach (var m in Moments.Where(x => x.Time <= starts))
             {
-                m.Patch = Patch(gpu, s).srv;
+                m.Patch = Drawn().srv;
                 m.Foam = Foam(gpu).srv;
             }
             int steps = (int)Math.Round((times.Max() - starts) / step), trace = (int)Program.F(o, "trace", 0);
@@ -233,7 +237,8 @@ namespace FluidBox
                 double t = starts + n * step;
                 ship = Ship(t, world, step);
                 box.PlaceSinking(ship, water, ship.World, step);
-                box.Step(ship, water, ship.World, Timer(t));
+                box.Step(ship, water, ship.World, Timer(t), step);
+                if (!rings) box.H.RoomHigh.W = 0;
                 box.PlaceFoam(step);
                 fluid.Step(stepping);
                 drawing.Begin();
@@ -244,8 +249,10 @@ namespace FluidBox
                 int at_ = 0;
                 for (int i = 0; i < 6; i++, at_ = 1 - at_) Flat(i < 2 ? even : fillIn, patches[1 - at_].uav, patches[at_].srv);
                 if (steep != null) { Flat(steep, patches[1 - at_].uav, patches[at_].srv); at_ = 1 - at_; }
+                if (rings) ctx.ComputeShader.SetShaderResource(2, patches[4].srv);
                 Flat(slope, patches[5 - patchNow].uav, patches[at_].srv, patches[patchNow].srv);
                 patchNow = 5 - patchNow;
+                if (rings) Dispatch(ring, patches[4].uav, patches[patchNow].srv, patches[5 - patchNow].srv, HullBox.RingColumns / 8, 1);
                 box.H.PatchParams = new Vector4(1, 1, step, 0);
                 fluid.SendConstants();
                 Flat(patchBlend, patches[4].uav, patches[5 - patchNow].srv, patches[patchNow].srv);
@@ -259,9 +266,10 @@ namespace FluidBox
                 if (trace > 0 && n % trace == 0) Tell(t);
                 foreach (var m in Moments.Where(x => (int)Math.Round((x.Time - starts) / step) == n && x.Time > starts))
                 {
-                    var keptPatch = Patch(gpu, s);
+                    var keptPatch = Drawn();
                     ctx.CopyResource(patches[4].texture, keptPatch.texture);
                     m.Patch = keptPatch.srv;
+                    m.RingLow = box.H.RoomLow; m.RingHigh = box.H.RoomHigh;
                     var keptFoam = Foam(gpu);
                     ctx.CopyResource(foams[foamNow].texture, keptFoam.texture);
                     m.Foam = keptFoam.srv;
@@ -287,7 +295,7 @@ namespace FluidBox
                     if (field.At(at) < -0.25f) inSteel++;
                     fastest = Math.Max(fastest, Math.Sqrt(p.Vx * p.Vx + p.Vy * p.Vy + p.Vz * p.Vz));
                 }
-                var h = Heights(gpu, patches[4].texture);
+                var h = Heights(gpu, patches[4].texture, 4, 2 * s.Nx, 2 * s.Nz);
                 // Her deck: how much of it lies under the calm sea, how much of that the drawn sea covers, and how much it covers where no water is (stains)
                 var water_ = new HashSet<int>();
                 foreach (var p in parts)
@@ -323,6 +331,15 @@ namespace FluidBox
                         ring.Add($"{sum / n_:+0.00;-0.00}");
                     }
                     Console.WriteLine("    the sea beside her, every 1.5 m from 0.5 m off (m): " + string.Join(" ", ring));
+                    if (rings)
+                    {
+                        // What was written down along the line (HullRing.hlsli) at the middle of that side: the last 6 s, every 0.4 s
+                        var all = Heights(gpu, patches[4].texture); int wide = Math.Max(2 * s.Nx, HullBox.RingColumns), last = (int)box.H.RoomHigh.X;
+                        float low = 6 + box.H.RoomHigh.Z, sideX = s.Nx * s.Dx - 2 * low, sideZ = s.Nz * s.Dx - 2 * low, len = 2 * (sideX + sideZ) + 2 * (float)Math.PI * box.H.RoomHigh.Z;
+                        int column = (int)(sideX / 2 / len * HullBox.RingColumns);
+                        Console.WriteLine($"    its wave along the line, {box.H.RoomHigh.Z:0.0} m off her, now and back in time every 0.4 s (m): " + string.Join(" ", Enumerable.Range(0, 15).Where(i => last - 8 * i > 0)
+                            .Select(i => $"{all[column + wide * (2 * s.Nz + (last - 8 * i & HullBox.RingRows - 1))]:+0.00;-0.00}")) + $"; {20 / box.H.RoomHigh.Y:0.0} m/s");
+                    }
                 }
                 if (falls && Program.F(o, "side", 0) > 0)
                 {
@@ -349,18 +366,20 @@ namespace FluidBox
 
         public static WaterSnapshot Calm(double radius, float swell = 0) => new WaterSnapshot(1, Vector3D.Zero, radius, swell, 0.04f, 3, 0, 0, Vector3D.Up, Vector3D.Zero, true, true, null, null, null, 1234.5, 0, 60, 1, 1);
 
-        internal static float[] Heights(Gpu gpu, Texture2D patch, int channels = 4)
+        /// <summary>The first channel; of a larger map only so many columns and rows.</summary>
+        internal static float[] Heights(Gpu gpu, Texture2D patch, int channels = 4, int width = 0, int height = 0)
         {
             var d = patch.Description; d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read;
             using (var read = new Texture2D(gpu.Device, d))
             {
                 gpu.Ctx.CopyResource(patch, read);
                 var data = gpu.Ctx.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                var h = new float[d.Width * d.Height]; var row = new ushort[channels * d.Width];
-                for (int y = 0; y < d.Height; y++)
+                if (width == 0) { width = d.Width; height = d.Height; }
+                var h = new float[width * height]; var row = new ushort[channels * width];
+                for (int y = 0; y < height; y++)
                 {
                     SharpDX.Utilities.Read(data.DataPointer + y * data.RowPitch, row, 0, row.Length);
-                    for (int x = 0; x < d.Width; x++) h[y * d.Width + x] = new VRageMath.PackedVector.HalfVector2 { PackedValue = row[channels * x] }.ToVector2().X;
+                    for (int x = 0; x < width; x++) h[y * width + x] = new VRageMath.PackedVector.HalfVector2 { PackedValue = row[channels * x] }.ToVector2().X;
                 }
                 gpu.Ctx.UnmapSubresource(read, 0);
                 return h;
@@ -375,11 +394,11 @@ namespace FluidBox
             box.PlaceSinking(ship, water, ship.World, 0);
             box.Step(ship, water, ship.World, water.WaveTimer);
             box.PlaceFoam(0);
-            box.H.RoomPlane = Vector4.Zero;     // as HullFluid.BindView
             box.SetView(camera);
             box.H.FoamParams.X = still ? 0 : 1;
             box.H.PatchParams = new Vector4(1, still ? 0 : shows[m], 1 / 30f, 0);
-            return box.H;
+            box.H.RoomLow = m.RingLow; box.H.RoomHigh = m.RingHigh;
+            return box.ForSea(false);       // as HullFluid.BindView
         }
     }
 }

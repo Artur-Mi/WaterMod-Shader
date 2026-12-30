@@ -277,7 +277,10 @@ namespace FluidBox
             View Low(float after) => See(after, "low beside her", 38, 2, -24, 13, 3.5f);
             View Down(float after) => See(after, "from above", 8, 26, -30, 12.5f, -1);
             View Below(float after) => See(after, "from under water", 26, -5, -12, 14, -2.5f);
-            return new[] { Out(0.05f), Out(0.2f), Out(0.4f), Out(0.7f), Out(1.1f), Out(1.6f), Out(2.4f), Out(4), Out(7), Low(0.3f), Low(0.7f), Low(1.3f), Low(2.2f), Down(0.4f), Down(0.9f), Down(1.6f), Down(3), Below(0.3f), Below(1), Below(3) };
+            // Her wave beyond the simulation's box (D29)
+            View Far(float after) => See(after, "her wave from high up", -30, 42, -62, 16, 0, 0);
+            View Beside(float after) => See(after, "her wave from a boat", 30, 4, -48, 13, 1.5f);
+            return new[] { Out(0.05f), Out(0.2f), Out(0.4f), Out(0.7f), Out(1.1f), Out(1.6f), Out(2.4f), Out(4), Out(7), Low(0.3f), Low(0.7f), Low(1.3f), Low(2.2f), Down(0.4f), Down(0.9f), Down(1.6f), Down(3), Below(0.3f), Below(1), Below(3), Far(1.5f), Far(3), Far(5), Far(7.5f), Beside(3), Beside(5), Beside(7.5f) };
         }
         // The ship of 200 m: her fore deck as the box begins, her houses, and her stern as the last of her goes
         static View[] GoingLong()
@@ -981,7 +984,7 @@ namespace FluidBox
                             r.Set("CSM.csm_.ResolutionInv", 1f / ShadowSize); r.Set("CSM.csm_.ZBias", 0.01f); r.Set("CSM.csm_.CascadeCount", Bits(Cascades)); r.Set("CSM.csm_.ValidCascades", Bits(-1));
                             r.Set(g + "ViewProj", viewProj); r.Set(g + "PlanetCenterRadius", new Vector4((Vector3)(-camera), (float)Radius)); r.Set(g + "TideDirHeight", new Vector4(0, 1, 0, 0));
                             r.Set(g + "GridParams", v.Cells, 1f / v.Cells, (float)v.Mesh, 0); r.Set(g + "SunDirAmbient", new Vector4(toSun, 0.04f)); r.Set(g + "SeaColor", new Vector4(blue, 1)); r.Set(g + "SunColor", 1.2f, 1.1f, 1);
-                            r.Set(g + "WaveParams", view.Swell, (float)(Radius * noise), (float)noise, 1); r.Set(g + "DetailParams", 1, 1, Program.F(opt, "debug", 0), state); r.Set(g + "ShadingParams", 0.3f * 0.6f, 1.5e-3f, 0.75f, (float)t);
+                            r.Set(g + "WaveParams", view.Swell, (float)(Radius * noise), (float)noise, 1); r.Set(g + "DetailParams", Program.F(opt, "ripples", 1), 1, Program.F(opt, "debug", 0), state); r.Set(g + "ShadingParams", 0.3f * 0.6f, 1.5e-3f, 0.75f, (float)t);
                             r.Set(g + "WaterParams", 0.5f, 0.6f, 0.45f, 1); r.Set(g + "Absorption", new Vector4(sigma, 0.06f)); r.Set(g + "ScatterColor", new Vector4(shade ? new Vector3(0.012f, 0.06f, 0.07f) * Program.F(opt, "scatter", 1) : blue * 0.3f, 0)); r.Set(g + "QualityParams", 0, 0, 1, 1);
                             r.Set(g + "CameraCell", Bits(cell.X), Bits(cell.Y), Bits(cell.Z), (float)view.Height); r.Set(g + "CameraFrac", new Vector4(offset, Near)); r.Set(g + "UnderwaterParams", v.Side != 0 ? v.Side : boats ? view.Height > 0.7 ? 1 : 0 : waterline ? Math.Abs(view.Under) > 0.5 ? -Math.Sign(view.Under) : 0 : 1, v.Line ? 0 : (float)(WaveNoiseMirror.NoiseGrad(cell, offset).W * view.Swell - view.Height), waterline ? 1 : 0, Program.F(opt, "fog", 1)); r.Set(g + "UnderwaterColor", new Vector4(blue * 0.9f, 0.02f));
                             r.Set(g + "ChopK", chop); r.Set(g + "ChopSlope", 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root);

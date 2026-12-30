@@ -58,7 +58,7 @@ gave the go on 2026-12-27: it is M8 now, and the release is M9.
 Wanted by the user (2026-12-29): **splashes** of things that fall into the sea, with M8's spray, foam and bubbles. Two kinds:
 
 - Small things (rocks, wreckage, a person) are smaller than the simulation's cells: a ready-made burst of spray, bubbles and a ring of foam, by size and speed, many at once. Built ([M8](docs/milestones/m8-hull-water.md#4-design-decisions), D27, step 7d) and played in the game.
-- Ships: the simulation itself, started just before the hull meets the sea, one ship at a time. Built offline (D28, step 7e), not played in the game yet.
+- Ships: the simulation itself, started just before the hull meets the sea, one ship at a time. Built offline (D28 and D29, step 7e), not played in the game yet.
 
 The Water Mod draws splashes of its own; where ours play, those have to go ([design 5.2](docs/design.md#52-hiding-the-mods-sea-but-not-its-effects) keeps them so far).
 

@@ -183,6 +183,7 @@ float Rand(uint seed) { return (Hash(seed) & 0xffffff) / 16777216.0; }
 #ifdef HULL_FIELD
 // In the game the hull is a real ship: a volume of distances (M8 step 3).
 #include "HullField.hlsli"
+#include "HullRing.hlsli"
 #else
 #define HULL_STEP 0.05
 #define MAX_PRIMS 16
@@ -1961,6 +1962,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define PATCH_ROOM (RoomPlane.z > 0)
 #define PATCH_SINKS (RoomPlane.z < 0)
 #define PATCH_FELL FELL
+#define PATCH_RINGS RINGS
 #define PATCH_DEPTH(c) HullSdf((float3(c) + 0.5) * Dx)
 #define PATCH_STEEL(c) (HullSdf((float3(c) + 0.5) * Dx) < 0)
 #define PATCH_FALLS(c) max(-HullVelAt((float3(c) + 0.5) * Dx).y, 0)     // m/s
@@ -2009,6 +2011,27 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if (any((int2)id.xy >= N.xz * 2)) return;
     Out[id.xy] = lerp(Before[id.xy], Now[id.xy], PatchParams.x) * PatchParams.y;
+}
+#endif
+
+#if defined(K_RING)
+// After K_PSLOPE of every step (step 7e): the heights along the line round a ship that fell, for each row of the clock that has gone by since the last step.
+Texture2D<float4> Now : register(t0);
+Texture2D<float4> Before : register(t1);
+RWTexture2D<float4> Out : register(u0);          // the patch that is drawn, with the rows for this under its own
+[numthreads(8, 8, 1)]
+void __compute_shader(uint3 id : SV_DispatchThreadID)
+{
+    int row = (int)floor(RING_BEFORE) + 1 + (int)id.y;
+    if (id.x >= RING_S || row > RING_NOW) return;
+    float2 low, side, n; float len = RingLine(low, side), wide = max(1.5, 0.5 * len / RING_S), late = saturate((row - RING_BEFORE) / max(RING_NOW - RING_BEFORE, 1e-3)), h = 0;
+    // Averaged over some metres along it: every lump there would run out over the sea as a ridge
+    [unroll] for (int i = -3; i <= 3; i++)
+    {
+        float2 uv = RingPoint(frac((id.x + 0.0) / RING_S + i * wide / (3 * len)) * len, low, side, n) / (N.xz * Dx);
+        h += (4 - abs(i)) / 16.0 * lerp(Before.SampleLevel(HULL_SAMPLER, uv, 0).x, Now.SampleLevel(HULL_SAMPLER, uv, 0).x, late);
+    }
+    Out[int2(id.x, 2 * N.z + (row & (RING_T - 1)))] = float4(h, 0, 0, 0);
 }
 #endif
 

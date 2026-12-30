@@ -62,6 +62,7 @@ namespace FluidBox
             PlungeCheck.Run(Say);
             FallCheck.Run(Say);
             SplashCheck.Run(Say);
+            foreach (bool large in new[] { false, true }) RingCheck.Run(gpu, SinkScene.Field(null, large), large, Say);
             for (int seed = 1; seed <= 4; seed++) Placement(gpu, seed);
             Placement(gpu, 5, true);
             DryCheck.Run(gpu, Say);

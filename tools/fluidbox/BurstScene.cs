@@ -29,6 +29,7 @@ namespace FluidBox
             public string Say;
             public FloodSurface[] Flat;         // with a level only
             public ShaderResourceView Patch;    // the sea before the hole
+            public VRageMath.Vector4 RingLow, RingHigh;     // of a ship that fell: its wave beyond the box (HullRing.hlsli)
             public ShaderResourceView Bubbles;  // the bubbles in the water (K_SPRAYLIST SOURCE 2)
             public int BubbleCount;
             public ShaderResourceView Drops;    // the spray (SOURCE 0 and 1)
@@ -748,7 +749,7 @@ namespace FluidBox
         }
 
         protected static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Patch(Gpu gpu, FluidSettings s) => Map(gpu, 2 * s.Nx, 2 * s.Nz, Format.R16G16B16A16_Float);
-        static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Map(Gpu gpu, int width, int height, Format format)
+        protected static (Texture2D texture, ShaderResourceView srv, UnorderedAccessView uav) Map(Gpu gpu, int width, int height, Format format)
         {
             var t = new Texture2D(gpu.Device, new Texture2DDescription
             {

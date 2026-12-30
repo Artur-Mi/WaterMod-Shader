@@ -174,6 +174,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #if defined(K_PSLOPE)
 Texture2D<float4> In : register(t0);
 Texture2D<float4> Before : register(t1);          // the last step's
+#if defined(PATCH_RINGS)
+Texture2D<float4> Rings : register(t2);           // the patch as drawn last, with what was written down along the line (HullRing.hlsli)
+#endif
 RWTexture2D<float4> Out : register(u0);           // height over the sea (m), its slope along the box's x and z, height with the calm sea's grain
 // The box goes with the ship, so its bow wave stands still in it: averaging over a moment keeps that and calms what boils
 float Steady(int2 c) { c = clamp(c, 0, PN - 1); return lerp(Before[c].w, In[c].x, Fresh); }
@@ -192,7 +195,6 @@ float Low(float h)
 }
 float Over(int2 c)
 {
-    c = clamp(c, 0, PN - 1);
     float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, PATCH_BOX.x - b.x), min(b.y, PATCH_BOX.y - b.y));
     float h = Steady(c);
 #if defined(PATCH_SINKS)
@@ -209,7 +211,12 @@ float Over(int2 c)
         }
     }
 #endif
-    h = Low(h) * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
+    float within = smoothstep(0.3, EdgeFade, edge);
+    h = Low(h) * smoothstep(CalmLow, CalmHigh, abs(h)) * within;
+#if defined(PATCH_RINGS)
+    // Towards the box's sides the water is calmed: there the wave goes on as it does outside
+    [branch] if (PATCH_RINGS && within < 1) h += (1 - within) * RingAt(Rings, b).x;
+#endif
 #if defined(PATCH_ROOM)
     if (PATCH_ROOM) h *= RoomPlane.z;       // a box that has gone down with its room holds a sea of its own
 #endif

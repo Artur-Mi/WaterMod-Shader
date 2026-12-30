@@ -55,7 +55,7 @@ line here.
   night and from below. Still to see: a second planet's sea in view.
 - **Splashes of small things** (2026-12-29, [M8, D27](milestones/m8-hull-water.md#progress-log)): played in the game the same day (scene `splash`); the user has the films and has not judged them yet. Fixed since and to be
   seen by playing it again: the mod's puff beside ours, and the cloud before a falling person's eyes, gone after a quarter of a second. By hand: a meteor, a body, another player, a splash at night beside lamps and beside a ship's bow wave.
-- **A ship that falls into the sea** (2026-12-29, [M8, D28](milestones/m8-hull-water.md#progress-log)): built offline only; the scene `shipfall` is written and has not been played.
+- **A ship that falls into the sea** (2026-12-29, [M8, D28](milestones/m8-hull-water.md#progress-log)): built offline only, with her wave beyond the box (D29); the scene `shipfall` is written and has not been played.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game, `flooding` passes; the dark shapes over the sky at the top of a
   window that water splashes up were gone in the last runs, with the window's clear
   side in and with its dark side in. The user has not judged it yet.

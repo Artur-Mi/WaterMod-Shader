@@ -31,7 +31,7 @@ climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2
 
 **Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29. Two faults found there are fixed offline and not played again yet.
 
-**Step 7e, a ship that falls into the sea** (D28): built and checked offline on 2026-12-29, not played in the game yet.
+**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, not played in the game yet.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -328,6 +328,12 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
     1.15 times the root of her speed times the root of g times her width, as with small things (D27). Water that runs up her sides is held down to the height of the sea 4 m off: drawn as a height patch it was a heap of snow.
   - *Those drops leave the box*: up to 24 m beyond its sides they fly on, and turn to foam where they land. At most 32 768 are drawn; a ship with more than 90 m of waterline makes fewer and larger ones.
   - *Under water* more air than usual is torn down along her sides, drawn as step 6's bubbles.
+- **D29. The wave of a ship that fell runs on beyond the box as a record of its edge** (the user, 2026-12-29: "Do you think this box size is enough?", then "yes, add the rings first"). The box holds the splash, the foam and the hole, but the trough was still 0.9 m
+  deep 9.5 m from her and was forced flat 3 m further on. A larger box would take 2.5 times the cells, by estimate about 4 fps, and only move the edge.
+  - *How* (`HullRing.hlsli`): along a line round her, 6 m inside the box's sides, the simulated height is written down 20 times a second. Outside, the sea is as high as it was at the nearest point of that line when the wave now here went through there, and
+    lower by the way it has spread. In the box's last metres, where the water is calmed, the same record takes over, so there is no seam.
+  - *Speed:* that of a deep-water wave twice as long as she is wide, 3 to 8 m/s. It fades out by 70 m.
+  - *Where it is kept:* 256 × 256 values under the height patch's own rows, so no new slot. Nothing is written or read when no ship has fallen.
 - **D20. Flooding is only drawn.** The Water Mod keeps the physics and is not told: it counts an airtight room as buoyant until
   the game says it is not one any more, then drops it whole (and only for ships with an air vent). So the ship gets heavy at
   once while the room still fills, and a character in it swims at once. Each player's game fills the room by itself, from
@@ -440,7 +446,8 @@ from inside and through the window from outside; two rooms with a door between; 
 
 1. Offline: `surface --plunge 4` (the ship of step 7c from any height, level or bow first; `--plunge 5` one of 200 m), from outside, from low, from above and from under water. Cost. A ship that sinks (D26) looks as before.
 2. In the plugin: `Fall`, `HullShape`, the box, the crown. The rules of `Fall` against falls, landings, bobbing and hopping by numbers (`fluid.py field`).
-3. In the game (scene `shipfall`): a ship that floats is lifted 12 m and let go, level and bow first, seen from outside, from near and from under water; fps at rest and while she falls in.
+3. Her wave beyond the box (D29), offline: on a calm sea and on the usual one, with and without it (`--rings 0`), level and bow first. No seam at the box's edge. Cost.
+4. In the game (scene `shipfall`): a ship that floats is lifted 12 m and let go, level and bow first, seen from outside, from near and from under water; fps at rest and while she falls in.
 
 **Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the probe removed, a boat scene for the tests, the docs.
 
@@ -471,9 +478,9 @@ from inside and through the window from outside; two rooms with a door between; 
 
 - One hull at a time; small craft, characters and cargo only get a ready-made splash as they fall in or shoot out (D27): it does not know what floats beside it, and one who swims or wades makes none.
 - Bullets and missiles make no splash.
-- One ship at a time falls into the sea in simulated water. The wave she makes ends at the box's edge, 9 to 14 m from her; one that sails on at once starts her bow wave from a flat sea.
+- One ship at a time falls into the sea in simulated water. Her wave runs on up to 70 m beyond the box (D29), but as a copy of what left it: it does not bend round, or come back from, a shore, a rock or another ship, and it carries no foam. One that sails on at once starts her bow wave from a flat sea.
 - Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
-- Waves end at the box's edge; only foam goes on. After a hard stop low ripples can still end in a line ahead of the foam.
+- Waves end at the box's edge, but for those of a ship that fell in (D29); only foam goes on. After a hard stop low ripples can still end in a line ahead of the foam.
 - On long hulls, the bow only.
 - One breach at a time is simulated, and none on small ships; other rooms fill as a flat level. While a burst runs, no ship has a bow wave.
 - One ship at a time goes under in simulated water, and of one that breaks in two one part.
@@ -1091,3 +1098,10 @@ from inside and through the window from outside; two rooms with a door between; 
   - *Cost* offline (GTX 1050 Ti, 1440 x 900, 25 steps a second), from 60 fps: 53 while the ship of 27 m falls in, about 49 with the one of 200 m; for some 11 s, then nothing.
   - *Checks:* `python3 tools/fluid.py field` has 19 more. One found that the time limit did not hold: it only began the wait for a calm ship. It ends the simulation now. A sinking ship (D26) differs from the last commit's by no more than two runs of the same code do. No broken pixels.
   - *Not checked:* anything in the game: whether her blocks are read in time, what the Water Mod does with a ship that falls that fast, small ships, a ship that falls while another is simulated, one that breaks as she hits.
+- 2026-12-29, **step 7e, her wave runs on beyond the box, offline only** (D29; the user: "yes, add the rings first"). Nothing of it has run in the game.
+  - *What it looks like offline:* on a calm sea low rings leave the ship of 27 m and run out past the box, level and bow first, without a seam. On the usual sea they are hard to tell from its own waves, from high up and from a boat: in the pictures side by side
+    one sees them only in the difference. The user has not judged it.
+  - *Measured* 7.8 m off her side: +0.5 m, a trough of -0.95 m, +0.8 m, -0.5 m, over some 5 s, running at 6.2 m/s (7.9 for the ship of 200 m).
+  - *Checks:* `python3 tools/fluid.py field` has 10 more (`rings`): a known wave is written down by the game's kernel and asked for through the sea's own lookup at 6000 points. Height within 4 mm, slope within 0.02, nothing beyond 70 m, nothing for a ship that sinks. A sinking ship
+    (D26) differs from the last commit's by no more than two runs of the same code do. No broken pixels.
+  - *Cost* offline (GTX 1050 Ti, 1440 x 900): 1 to 2 fps from 60, on top of the splash's, for the same 11 s. Not measured for the ship of 200 m.

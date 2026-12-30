@@ -181,6 +181,7 @@ ClientPlugin/
     BurstVS/PS.hlsl          M8 step 7b: that room's box, and a march through the water's surface in it
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
     HullPatch.hlsli          M8 step 5: the height patch as the sea reads it (vertex, pixel and underwater shaders)
+    HullRing.hlsli           M8 step 7e: the wave of a ship that fell, beyond the box: what K_RING writes down along a line round her, and the sea reads
     HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
     Splash.hlsli             M8 step 7d: b13, the splashes of small things; how a drop of one flies
     HullSpray.hlsli          M8 step 7: a drop in the list and where it is in this frame
@@ -262,7 +263,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
 | t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |
 | b12 (vertex and pixel stage); t8, t9, t21 (pixel stage) | M8 step 7b: the box; the water's surface in that room (3D texture, R16F, cells half as large as the simulation's), the room as at t10, the scene's depth | `BurstSurface.Draw`, unbound after it | the sea's first step |
-| b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves or goes under, or water bursts into a room | `HullFluid.BindView`, `UnbindView` | surface, volume |
+| b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves, falls in or goes under, or water bursts into a room. Under the patch's own rows 256 more: the wave of a ship that fell, for beyond the box (`HullRing.hlsli`) | `HullFluid.BindView`, `UnbindView` | surface, volume |
 | t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m (0.5 or 1 m where a ship longer than 128 m goes under) lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
 | b8, b12, t0 (vertex stage); b8, b12, t8, t22 (pixel stage) | M8 step 7: the list of drops (t0); the drops' pictures, then the half-size sum (t8); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullSpray.Draw`, `Unbind` | spray |

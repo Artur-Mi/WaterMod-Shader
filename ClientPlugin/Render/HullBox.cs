@@ -149,6 +149,13 @@ public sealed class HullBox
     public bool Falls;
     private Vector3D sinkMiddle, sinkAlong;
     private float sinkSeconds, boils, throws, lumps;
+
+    /// <summary>What is kept of the wave as it leaves the box (HullRing.hlsli): so many columns and rows under the height patch.</summary>
+    public const int RingColumns = 256, RingRows = 256;
+    private const float RingIn = 6, RingFar = 70, RingRate = 20;    // m inside the box's sides; m that it runs on beyond that line; rows a second
+    private float ringRound, ringSlow, ringClock;
+    /// <summary>How far beyond the box's sides the wave of a ship that fell can be seen (m).</summary>
+    private float RingReach => Sinks && Falls ? Math.Min(RingFar, (RingRows - 8) / ringSlow) - RingIn : 0;
     /// <summary>How deep a box that takes water over has particles (m): deeper than the hole in the sea is drawn.</summary>
     public const float TakenDeep = 4;
 
@@ -220,6 +227,10 @@ public sealed class HullBox
         throws = falls ? (float)Math.Sqrt(9.81 * 2 * halfBeam) : 0;
         // The drops drawn at once are so many at most (SPRAY_MOST): along a waterline of more than 90 m fewer and larger ones
         lumps = falls ? (float)Math.Pow(Math.Max(4 * (halfLength + halfBeam) / 90, 1), 0.42) : 0;
+        // Its wave is about twice as long as it is wide, and runs as fast as such waves do on deep water
+        ringSlow = RingRate / MathHelper.Clamp((float)Math.Sqrt(9.81 * 2 * halfBeam / Math.PI), 3, 8);
+        ringClock = -1;     // so that row 0 is written, too: another fall may have left something in it
+        ringRound = Around - RingIn;
         H.RoomLow = H.RoomHigh = Vector4.Zero;
         Highest = falls ? FallHighest : SinkHighest;
         if (old != null)
@@ -239,7 +250,11 @@ public sealed class HullBox
                 return true;
             }
         }
-        return falls && FitsSinking(length + 2 * (around - Around), beam + 2 * (around - Around), fine) || FitsSinking(length, beam, fine);
+        ringRound = around - RingIn;
+        if (falls && FitsSinking(length + 2 * (around - Around), beam + 2 * (around - Around), fine))
+            return true;
+        ringRound = Around - RingIn;
+        return FitsSinking(length, beam, fine);
     }
 
     private bool FitsSinking(float length, float beam, bool fine)
@@ -424,6 +439,9 @@ public sealed class HullBox
         {
             H.RoomLow.Z = lumps;        // FELL_LUMPS, FELL_THROWS; 0 where none fell
             H.RoomLow.W = throws;
+            H.RoomLow.X = ringClock;    // RING_BEFORE, RING_NOW, RING_SLOW, RING_ROUND, RINGS
+            ringClock += seconds * RingRate;
+            H.RoomHigh = Falls ? new Vector4(ringClock, ringSlow, ringRound, 1) : Vector4.Zero;
         }
     }
 
@@ -582,13 +600,31 @@ public sealed class HullBox
     }
 
     /// <summary>
-    /// Whether a point is over or under the box where <see cref="Place"/> last put it. Its height is left to the caller.
+    /// Whether a point is over or under the box where <see cref="Place"/> last put it, with the sea around it that the wave of a
+    /// ship that fell runs over. Its height is left to the caller.
     /// </summary>
     public bool Holds(Vector3D point)
     {
         Vector3D from = point - Corner;
         double x = Vector3D.Dot(from, X), z = Vector3D.Dot(from, Z);
-        return x > 0 && z > 0 && x < Nx * Dx && z < Nz * Dx;
+        float more = RingReach;
+        return x > -more && z > -more && x < Nx * Dx + more && z < Nz * Dx + more;
+    }
+
+    /// <summary>The constants as the sea's shaders get them. room: the water in a room is drawn, too.</summary>
+    public HullConstants ForSea(bool room)
+    {
+        var h = H;
+        if (room)
+            return h;
+        // The box and its foam outlive a burst. Without its water the room would read as air to an eye in it (FindBurst in DryRooms.hlsli)
+        h.RoomPlane = Vector4.Zero;
+        if (Sinks && Falls)
+        {
+            h.RoomPlane.Z = H.RoomPlane.Z;
+            h.RoomHigh.X = MathHelper.Lerp(H.RoomLow.X, H.RoomHigh.X, H.PatchParams.X);
+        }
+        return h;
     }
 
     /// <summary>For the sea's shaders: from metres off the camera to the box's metres.</summary>
@@ -619,8 +655,8 @@ public sealed class HullBox
         Vector3 up = (Vector3)Y * (Math.Abs(H.SwellX.W) + Above + 1);
         if (patch)
         {
-            Vector3 x = (Vector3)X * (0.5f * Nx * Dx), z = (Vector3)Z * (0.5f * Nz * Dx);
-            SeaParts.Cover(ref rect, (Vector3)(Corner + Y * Rest - camera) + x + z, x, up, z, ref viewProj, screen);
+            Vector3 x = (Vector3)X * (0.5f * Nx * Dx), z = (Vector3)Z * (0.5f * Nz * Dx), middle = (Vector3)(Corner + Y * Rest - camera) + x + z;
+            SeaParts.Cover(ref rect, middle, x + (Vector3)X * RingReach, up, z + (Vector3)Z * RingReach, ref viewProj, screen);
         }
         if (foam)
         {

@@ -50,7 +50,7 @@ public static class HullFluid
         Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell,
         PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, SprayDrops, SprayWater, BubbleList,
         RoomSplat, RoomField, RoomSmooth, RoomBlend,
-        FillAround, Carry, CarryWhite, CarryPatch, PatchSteep, Count
+        FillAround, Carry, CarryWhite, CarryPatch, PatchSteep, Ring, Count
     }
 
     private static readonly ShaderMacro Pf = new ShaderMacro("PFMT", 48), Surf = new ShaderMacro("SURFQ", 1);
@@ -68,7 +68,7 @@ public static class HullFluid
         M("K_SPRAYLIST", new ShaderMacro("SOURCE", 2)),
         M("K_ROOMSPLAT", Pf), M("K_ROOMFIELD"), M("K_ROOMSMOOTH"), M("K_ROOMBLEND"),
         M("K_FILL", Pf, new ShaderMacro("AROUND", 1)), M("K_CARRY", Pf), M("K_CARRY", new ShaderMacro("WHITE", 1)), M("K_CARRYPATCH"),
-        M("K_PSMOOTH", new ShaderMacro("STEEP", 1)),
+        M("K_PSMOOTH", new ShaderMacro("STEEP", 1)), M("K_RING"),
     };
     private static ShaderMacro[] M(string kernel, params ShaderMacro[] more)
     {
@@ -176,8 +176,10 @@ public static class HullFluid
         diffuse = Make("Diffuse", WhitePool, 32); whiteCounter = Make("WhiteCounter", 8, 4);
         swellMap = Make("Swell", nx * nz, 16);
         patchTop = Make("PatchTop", nx * nz, 4); patchHigh = Make("PatchHigh", 8 * nx * nz, 4);
+        // The one that is drawn also keeps the wave that leaves the box, under its own rows (HullRing.hlsli). A room's burst reads it by shares of its size
         for (int i = 0; i < patches.Length; i++)
-            patches[i] = MyManagers.RwTextures.CreateUav("WaterHullPatch" + i, 2 * nx, 2 * nz, Format.R16G16B16A16_Float);
+            patches[i] = i == 4 && !room ? MyManagers.RwTextures.CreateUav("WaterHullPatch" + i, Math.Max(2 * nx, HullBox.RingColumns), 2 * nz + HullBox.RingRows, Format.R16G16B16A16_Float)
+                : MyManagers.RwTextures.CreateUav("WaterHullPatch" + i, 2 * nx, 2 * nz, Format.R16G16B16A16_Float);
         foamSum = Make("FoamSum", 2 * HullBox.FoamN * HullBox.FoamN, 4);
         // The map lies still in the world: what a burst or another ship left goes on in it
         if (foams[0] == null)
@@ -383,11 +385,11 @@ public static class HullFluid
     private static readonly IUavTexture[] patches = new IUavTexture[5];
     private static int patchNow = 2;
 
-    private static void RunOver(MyRenderContext rc, Kernel kernel, int width, int height, IUavBindable u0, ISrvBindable t0, ISrvBindable t1 = null)
+    private static void RunOver(MyRenderContext rc, Kernel kernel, int width, int height, IUavBindable u0, ISrvBindable t0, ISrvBindable t1 = null, ISrvBindable t2 = null)
     {
         var cs = rc.ComputeShader;
         cs.SetUav(0, null); cs.SetUav(1, null); cs.SetUav(2, null);
-        cs.SetSrv(0, t0); cs.SetSrv(1, t1); cs.SetSrv(2, null); cs.SetSrv(3, null); cs.SetSrv(4, null);
+        cs.SetSrv(0, t0); cs.SetSrv(1, t1); cs.SetSrv(2, t2); cs.SetSrv(3, null); cs.SetSrv(4, null);
         cs.SetUav(0, u0);
         cs.Set(shaders[(int)kernel]);
         rc.Dispatch((width + 7) / 8, (height + 7) / 8, 1);
@@ -408,8 +410,11 @@ public static class HullFluid
             RunOver(rc, Kernel.PatchSteep, w, h, patches[1 - at], patches[at]);
             at = 1 - at;
         }
-        RunOver(rc, Kernel.PatchSlope, w, h, patches[5 - patchNow], patches[at], patches[patchNow]);
+        bool rings = box.Sinks && box.Falls;
+        RunOver(rc, Kernel.PatchSlope, w, h, patches[5 - patchNow], patches[at], patches[patchNow], rings ? patches[4] : null);
         patchNow = 5 - patchNow;
+        if (rings)
+            RunOver(rc, Kernel.Ring, HullBox.RingColumns, 8, patches[4], patches[patchNow], patches[5 - patchNow]);
     }
 
     /// <summary>Every frame. Outside the timer's brackets: some 0.01 ms.</summary>
@@ -950,9 +955,7 @@ public static class HullFluid
         box.SetView(camera, 1.5f * k.Dt);
         IConstantBuffer cb = rc.GetObjectCB(Marshal.SizeOf(typeof(HullConstants)));
         var m = MyMapping.MapDiscard(rc, cb);
-        // The box and its foam outlive the burst. Without its water the room would read as air to an eye in it (FindBurst in DryRooms.hlsli)
-        var shown = box.H;
-        if (!RoomShown) shown.RoomPlane = Vector4.Zero;
+        var shown = box.ForSea(RoomShown);
         m.WriteAndPosition(ref shown);
         m.Unmap();
         rc.DeviceContext.PixelShader.SetConstantBuffer(HullSlot, cb.Buffer);
