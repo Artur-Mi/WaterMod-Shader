@@ -161,6 +161,7 @@ public static class WaterRenderer
         SeaAir.ResetForSession();
         SeaMirrorMap.ResetForSession();
         HullSpray.ResetForSession();
+        HullBubbles.ResetForSession();
         DryWater.ResetForSession();
         FloodSurfaces.ResetForSession();
         BurstSurface.ResetForSession();
@@ -179,6 +180,7 @@ public static class WaterRenderer
         DryWater.Clear();
         dryFrame = false;
         sprayWater = null;
+        bubbles = false;
         if (failed)
             return true;
         try
@@ -355,6 +357,7 @@ public static class WaterRenderer
                 if (!begun)
                 {
                     GpuTimer.Begin(rc);
+                    HullFluid.EyeLow = volumePending && !volumeOver && cameraStates[volumePlanet].Side < 1 || cameraStates[nearest].Height < 1;
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
                     SeaWaves.Update(rc, planets[nearest].Center, cameraPos, detailTime); // compute only, too
                     SeaAir.Update(rc, planets[nearest].Center, cameraPos);
@@ -407,6 +410,7 @@ public static class WaterRenderer
                 volumeCamera = cameraPos;
                 volumeViewProj = viewProj;
                 volumeVariant = Drawable(volumeSet);
+                bubbles = !volumeOver && volumeState.Side < 1;
             }
             if (begun && refraction && settings.Caustics && volumeSet % ShaderSet.ShadowVariants != 0)
                 SeabedShade.Arm(planets[nearest], cameraPos, cameraStates[nearest].Height, Config.Current.DetailWaves * (float)Math.Sqrt(SeaState(cameraStates[nearest].Amplitude)));
@@ -459,6 +463,16 @@ public static class WaterRenderer
     private static Vector3D sprayCamera;
     private static Matrix sprayViewProj;
     private static int sprayVariant;
+
+    // M8 step 6: the bubbles in a ship's water, right after the water around the eye, with what was recorded for that.
+    private static bool bubbles;
+
+    public static void DrawBubbles(MyRenderContext rc)
+    {
+        if (bubbles && !failed)
+            HullBubbles.Draw(rc, volumeWater, volumeCamera, ref volumeViewProj, volumeState, dryFrame);
+        bubbles = false;
+    }
 
     public static void DrawSpray(MyRenderContext rc)
     {

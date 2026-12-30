@@ -263,7 +263,7 @@ public class Config : INotifyPropertyChanged
         set => SetDriven(ref hullDetail, value);
     }
 
-    [Checkbox(description: "Drops and spray thrown up by the simulated water. Needs Hull water. Off is a little cheaper.")]
+    [Checkbox(description: "Drops and spray thrown up by the simulated water, and its bubbles seen from under water. Needs Hull water. Off is a little cheaper.")]
     public bool HullSpray
     {
         get => hullSpray;

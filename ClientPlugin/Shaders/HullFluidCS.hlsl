@@ -1441,7 +1441,14 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define KIND_SPRAY 0
 #define KIND_FOAM 1
 #define KIND_BUBBLE 2
+#define VENT_LIFE 10      // s: lives longer than this are those of air that streams out of a ship (Vent), and end here
+float LifeLeft(float life) { return life > VENT_LIFE ? life - VENT_LIFE : life; }
 struct Diffuse { float4 PosLife; float4 VelKind; };
+#ifdef HULL_FIELD
+#define SINKS (RoomPlane.z < 0)     // the box is around a ship that goes under
+#else
+#define SINKS false
+#endif
 
 #if defined(K_CARRY) && defined(WHITE)
 StructuredBuffer<Diffuse> Old : register(t0);
@@ -1658,8 +1665,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         uint s = id.x * 31u + (uint)Frame * 2654435761u;
         x.xz += (float2(Rand(s + 1), Rand(s + 2)) * 2 - 1) * (sqrt(6 * Churn * Dt) / Dx);      // even over -1..1: a third is its variance
     }
-    bool dead = life <= 0;
-    if (any(x < 0) || any(x >= (float3)N) || x.y < BandY) { dead = true; InterlockedAdd(WCounter[1], 1); }
+    bool dead = life <= 0 || life > VENT_LIFE - 2 && life <= VENT_LIFE;
+    // (Around a ship that goes under they live under the band of particles, too: the grid knows how the water moves there)
+    if (any(x < 0) || any(x >= (float3)N) || x.y < BandY && !SINKS) { dead = true; InterlockedAdd(WCounter[1], 1); }
     else if (NumPrims > 0 && HullSdf(x * Dx) < 0) { dead = true; InterlockedAdd(WCounter[2], 1); }
     d.PosLife = float4(x, dead ? 0 : life);
     d.VelKind = float4(v, kind);
@@ -1668,6 +1676,24 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
 
 #if defined(K_WHITEEMIT)
+#ifdef HULL_FIELD
+// Air that streams out of a ship that goes under, from a few spots on her that stay where they are on her, in fits: thin columns of bubbles that
+// she leaves behind as she sinks. Most are gone before they reach the surface. Returns how many now.
+static const float VentShare = 0.03, VentRate = 26;     // of all spots; bubbles a second
+int Vent(int3 c, uint seed)
+{
+    float3 pm = ((float3)c + 0.5) * Dx;
+    float away = HullSdf(pm);
+    if (away < 0 || away > 1.1 * Dx) return 0;
+    float4 p = float4(pm, 1);
+    p.y += SwellAt(pm.xz).x;
+    int3 spot = (int3)floor(float3(dot(FieldX, p), dot(FieldY, p), dot(FieldZ, p)) * (FieldSize.w / 0.6));
+    uint s = (uint)spot.x * 73856093u ^ (uint)spot.y * 19349663u ^ (uint)spot.z * 83492791u;
+    if (Rand(s) > VentShare) return 0;
+    float fit = Rand(s ^ (uint)(Frame / 18) * 2654435761u);
+    return (int)floor(VentRate * (0.1 + 1.8 * fit * fit) * saturate((-HullVelAt(pm).y - 0.1) * 2) * Dt + Rand(seed));
+}
+#endif
 // Per water cell with particles: Ihmsen's potentials on the grid. Trapped air: sum over the 26 neighbour water cells
 // of |v_ij| (1 - v^_ij . x^_ij) W_ij (velocity differences, more where the water closes in); crest: on a surface cell
 // whose water moves out of the surface (v^ . n^ >= 0.6), sum over the neighbour surface cells below its tangent
@@ -1701,8 +1727,27 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #if defined(POT)
     Pot[i] = 0;
 #endif
-    if (count == 0 || cv.w <= 0) return;
     int3 c = DecodeCell(i);
+#ifdef HULL_FIELD
+    [branch] if (SINKS && NumPrims > 0 && cv.w > 0 && c.y + 1.5 < RestY)
+    {
+        uint seed = (uint)i * 13u + (uint)Frame * 2654435761u;
+        int n = Vent(c, seed), first;
+        [branch] if (n > 0)
+        {
+            InterlockedAdd(WCounter[0], (uint)n, first);
+            [loop] for (int m = 0; m < n; m++)
+            {
+                uint s = seed * 31u + (uint)m * 97u;
+                Diffuse d;
+                d.PosLife = float4((float3)c + 0.3 + 0.4 * float3(Rand(s + 1), Rand(s + 2), Rand(s + 3)), VENT_LIFE + lerp(0.5, 1.7, Rand(s + 4)));
+                d.VelKind = float4(0.5 * HullVelAt(((float3)c + 0.5) * Dx), KIND_BUBBLE);
+                Parts[((uint)first + (uint)m) & (uint)(NumDiffuse - 1)] = d;
+            }
+        }
+    }
+#endif
+    if (count == 0 || cv.w <= 0) return;
     float3 vi = cv.xyz;
     float ek = 0.5 * dot(vi, vi);
     float phiK = Clamp01(ek, WhiteTauB.x, WhiteTauB.y);
@@ -1940,7 +1985,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float3 m = float3(d.PosLife.xz * Dx, 1);
     float2 t = float2(dot(FoamBoxU.xyz, m), dot(FoamBoxV.xyz, m)) - 0.5;
     float depth = BoxSize.w - d.PosLife.y * Dx;
-    float a = foam ? saturate(d.PosLife.w) : exp(-0.8 * max(0, depth));
+    float a = foam ? saturate(LifeLeft(d.PosLife.w)) : exp(-0.8 * max(0, depth));
 #ifdef HULL_FIELD
     [branch] if (AROUND_ROOM && OverRoom(d.PosLife.xz * Dx, 0) && d.PosLife.y * Dx > RoomLow.y && d.PosLife.y * Dx < RoomHigh.y)
         a *= lerp(1 - RoomHigh.w, 1, RoomPlane.z);
@@ -2186,12 +2231,16 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 #if defined(K_SPRAYLIST)
 // Step 7: what is drawn as spray. SOURCE 0: the drops; SOURCE 1: the water itself where it flies over a gap, which the height
-// patch cannot show (a lip that breaks, a sheet thrown at the bow).
+// patch cannot show (a lip that breaks, a sheet thrown at the bow). SOURCE 2 (step 6): the bubbles in the water and the foam on it, a list
+// of their own for an eye under water (HullBubblesVS.hlsl).
 #include "HullSpray.hlsli"
 RWStructuredBuffer<Drop> List : register(u0);
 RWBuffer<uint> Args : register(u1);                 // of the draw: vertices, instances, 0, 0
 #if SOURCE == 0
 StructuredBuffer<Diffuse> Parts : register(t0);
+#elif SOURCE == 2
+StructuredBuffer<Diffuse> Parts : register(t0);
+Texture2D<float2> FoamNow : register(t1);           // the foam map: how many bubbles there are under a point, all in all
 #else
 struct SprayParticle { uint4 A; uint4 B; uint4 C; };        // PStore of PFMT 48
 StructuredBuffer<SprayParticle> Particles : register(t0);
@@ -2225,7 +2274,30 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     Diffuse q = Parts[id.x];
     if (q.PosLife.w <= 0 || q.VelKind.w > 0.5) return;
     b = q.PosLife.xyz * Dx; v = q.VelKind.xyz;
-    o.Strength = saturate(q.PosLife.w * 2); o.Size = 0.26 + 0.16 * any;
+    o.Strength = saturate(LifeLeft(q.PosLife.w) * 2); o.Size = 0.26 + 0.16 * any;
+#elif SOURCE == 2
+    if ((int)id.x >= NumDiffuse) return;
+    Diffuse q = Parts[id.x];
+    uint number = (uint)(any * 1023);           // it says what the bubble is drawn as (HullBubblesVS.hlsl): one in four as nothing
+    if (q.PosLife.w <= 0 || q.VelKind.w < 0.5 || (number & 3) == 3) return;
+    b = q.PosLife.xyz * Dx; v = q.VelKind.xyz;
+    float deep = max(BoxSize.w - b.y, 0);
+    // They grow as they are torn apart and rise: small and dense where they come from, wide and thin near the end. Those of a stream stay thin
+    bool vent = q.PosLife.w > VENT_LIFE;
+    float life = LifeLeft(q.PosLife.w), old = 1 - saturate(life / (vent ? 1.7 : WhiteTauB.w));
+    bool haze = (number & 3) == 0;
+    o.Size = (vent ? lerp(0.14, 0.42, old) * (haze ? 1.7 : 1) : lerp(0.34, 0.95, old)) * (0.75 + 0.5 * any);
+    o.Strength = saturate(life * 1.5) * lerp(1, 0.45, old) * (q.VelKind.w < 1.5 ? 0.6 : 1);
+    // What the ones over it leave of the daylight. As far as these are known: how many under each point of the sea
+    int2 texel = (int2)float2(dot(FoamBoxU.xyz, float3(b.xz, 1)), dot(FoamBoxV.xyz, float3(b.xz, 1)));
+    float over = all(texel >= 0) && all(texel < FOAM_N) ? FoamNow[texel].y : 0;
+    // In a thick cloud fewer do, each for more: drawing all of them there cost as much as the whole sea around the eye
+    // And in a room that runs full a fifth: all of them at once in so little water were a wall before the eye
+    bool inRoom = RoomPlane.z > 0 && OverRoom(b.xz, 0);
+    float share = 1 / (1 + 3.5 * over), drawn = saturate((share * (inRoom ? 0.2 : 1) - frac(any * 1023)) * 5 + (inRoom ? 0.1 : 0.5));
+    o.Strength *= haze ? drawn / share * (vent ? 0.45 : 1) : drawn;
+    [flatten] if (inRoom) over *= 0.2;          // its light comes off the walls, too
+    o.Mist = number + min(exp(-(1.5 * over + 0.12) * min(deep, 4) * 0.7) * (0.8 + 0.4 * frac(any * 7)), 0.99);     // before the point: its own number
 #else
     if ((int)id.x >= NumParticles) return;
     float4 p = asfloat(Particles[id.x].A);
@@ -2250,21 +2322,27 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     // Nothing pops at the box's sides
     float2 size = N.xz * Dx;
     o.Strength *= saturate(min(min(b.x, size.x - b.x), min(b.z, size.y - b.z)) / 2);
+#if SOURCE == 2
+    o.Strength *= inRoom ? 1 - RoomHigh.w : ToSides(b.xz);
+#else
     if (RoomPlane.z > 0)
     {
         if (ShutSdf(float3(b.x, b.y + SwellAt(b.xz).x, b.z)) > 0) return;      // the drops in the room only: its floor is no deck
         o.Strength *= 1 - RoomHigh.w;
     }
     else o.Strength *= ToSides(b.xz) * OffDeck(b);
+#endif
     o.Strength *= min(pow(Dx / 0.5, 3), 1);      // with finer cells a drop stands for less water
     if (o.Strength <= 0.01) return;
+#if SOURCE != 2
     o.Mist = smoothstep(7, 16, length(v));          // only fast water is torn into mist
+#endif
     o.Pos = float3(b.x, b.y + SwellAt(b.xz).x, b.z);
     o.Vel = v - float3(1, 0, 1) * (HullAt0.xyz + cross(HullSpin.xyz, b)) - float3(PatchParams.w, 0, 0);
     uint at;
     InterlockedAdd(Args[1], 1, at);
-    Args[0] = 6;                                    // cleared to 0 before: without drops nothing is drawn
-    if (at < SPRAY_MOST) List[at] = o;
+    Args[0] = SOURCE == 2 ? 4 : 6;                  // cleared to 0 before: without drops nothing is drawn
+    if (at < (SOURCE == 2 ? BUBBLES_MOST : SPRAY_MOST)) List[at] = o;
 }
 #endif
 

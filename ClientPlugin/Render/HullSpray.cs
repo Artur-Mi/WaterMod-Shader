@@ -95,6 +95,20 @@ public static class HullSpray
         }
     }
 
+    /// <summary>The pictures of drops and mist, for this device; <see cref="HullBubbles"/> draws with them too. Null: they could not be made.</summary>
+    internal static ISrvBindable Pictures()
+    {
+        if (pictures == null)
+            return null;
+        if (sprite == null || sprite.Device != MyRender11.DeviceInstance)
+        {
+            sprite?.Dispose();
+            sprite = null;
+            sprite = new Sprite(pictures);
+        }
+        return sprite;
+    }
+
     /// <summary>
     /// From the postfix on the atmosphere. variant: the surface pass's, whose shadow filter it takes.
     /// </summary>
@@ -108,11 +122,7 @@ public static class HullSpray
             variant = ShaderSet.Resolve(variant % ShaderSet.ShadowVariants + ShaderSet.SpraySet * ShaderSet.ShadowVariants);
             if (variant < 0)
                 return;                             // still on its way
-            if (sprite == null || sprite.Device != MyRender11.DeviceInstance)
-            {
-                sprite?.Dispose();
-                sprite = new Sprite(pictures);
-            }
+            var sprite = Pictures();
             rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
             rc.VertexShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
             rc.SetInputLayout(null);

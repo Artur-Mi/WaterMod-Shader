@@ -24,7 +24,7 @@ namespace FluidBox
             var c = gpu.Ctx;
             var cs = c.ComputeShader;
             gpu.FieldMode = true;
-            ComputeShader drops = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "0")), flying = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "1"), ("PFMT", "48"));
+            ComputeShader drops = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "0")), flying = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "1"), ("PFMT", "48")), bubbles = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "2"));
             gpu.FieldMode = false;
             var vs = gpu.CompileVertex("HullSprayVS.hlsl", "SPRAY_TEST");
             var ps = gpu.CompilePixel("HullSprayPS.hlsl", "SPRAY_TEST");
@@ -109,7 +109,7 @@ namespace FluidBox
                     var a = new int[4];
                     System.Runtime.InteropServices.Marshal.Copy(box0.DataPointer, a, 0, 4);
                     c.UnmapSubresource(argsRead, 0);
-                    return a[0] == 6 && a[2] == 0 && a[3] == 0 || a[1] == 0 ? a[1] : -1;
+                    return a[0] == (kernel == bubbles ? 4 : 6) && a[2] == 0 && a[3] == 0 || a[1] == 0 ? a[1] : -1;
                 }
 
                 // What is listed: living spray only; water only where it flies over a gap; nothing over the deck
@@ -143,6 +143,29 @@ namespace FluidBox
                 }
                 wrong += Math.Abs(List(flying, parts1, 48, top0, out _) - want1);
                 say($"boat {seed}: {want0} drops and {want1} bits of flying water listed, {deck} drops over the deck left out, wrong", wrong, 0, "");
+
+                // The bubbles (step 6): three in four of those that live, wherever they are, and no drop; those of a stream off the ship are thinner
+                var parts2 = new Vector4[2 * pool];
+                for (int i = 0; i < pool; i++)
+                {
+                    bool stream = i % 2 == 1;
+                    parts2[2 * i] = new Vector4(AnyPlace(3), i % 8 == 0 ? 0 : (stream ? 10 : 0) + 1.5f);
+                    parts2[2 * i].Y = (stream ? 1 : 2) + (float)rnd.NextDouble();
+                    parts2[2 * i + 1] = new Vector4(AnyWay(), i % 8 == 2 ? 0 : 2);
+                }
+                int listed = List(bubbles, parts2, 32, null, out var those);
+                var got = those.Read<float>().Take(9 * Math.Max(listed, 0)).ToArray();
+                double strange = 0, thin = 0, wide = 0;
+                for (int i = 0; i < listed; i++)
+                {
+                    float x = got[9 * i] / box.Dx, z = got[9 * i + 2] / box.Dx, size = got[9 * i + 7];
+                    int from = Enumerable.Range(0, pool).First(k => k == pool - 1 || Math.Abs(parts2[2 * k].X - x) + Math.Abs(parts2[2 * k].Z - z) < 1e-3);
+                    if (Math.Abs(parts2[2 * from].X - x) > 1e-3 || from % 8 == 0 || from % 8 == 2 || !(got[9 * i + 3] > 0)) strange++;
+                    if (from % 2 == 1) thin += size; else wide += size;
+                }
+                say($"boat {seed}: {listed} bubbles listed of {pool * 3 / 4} that live, off three in four by", Math.Abs(listed / (pool * 9 / 16.0) - 1), 0.12, "");
+                say($"boat {seed}: drops, dead ones or ones without strength among them", strange, 0, "");
+                say($"boat {seed}: those of a stream are thinner", thin / 2 < wide ? 0 : 1, 0, "");
 
                 double off = 0, far = 0, hidden = 0, none = 0;
                 for (int k = 0; k < sum; k++)

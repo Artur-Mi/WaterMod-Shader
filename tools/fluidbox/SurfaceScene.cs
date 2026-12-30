@@ -259,6 +259,10 @@ namespace FluidBox
             public PixelShader Ps, Place;       // Place: of a version that draws in two steps (SeaPlacePS.hlsl)
             public PixelShader Volume;          // the water around the eye, a pass of its own (WATER_VOLUME)
             public Reflected VolumeReflection;
+            public VertexShader[] BubblesVs;    // the bubbles in a ship's water (HullBubblesVS/PS.hlsl): haze, single ones; and what lights them (WATER_BUBBLES)
+            public PixelShader[] BubblesPs;
+            public PixelShader BubblesLit;
+            public Reflected BubblesVsReflection, BubblesPsReflection, BubblesReflection;
             public VertexShader Vs;
             public Dictionary<string, Buffer> Buffers = new Dictionary<string, Buffer>();
             public Reflected Reflection, VsReflection;
@@ -328,7 +332,7 @@ namespace FluidBox
         static Reflected gameMask;
 
         static IEnumerable<(string, Reflected)> Stages(Version v) =>
-            new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection), ("volume ", v.VolumeReflection), ("shade ", v.ShadeReflection), ("bed ", v.BedReflection), ("mask ", gameMask), ("glass ", v.GlassReflection), ("corner ", v.CornerReflection) }.Where(x => x.Item2 != null);
+            new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection), ("volume ", v.VolumeReflection), ("bubbles vs ", v.BubblesVsReflection), ("bubbles ps ", v.BubblesPsReflection), ("bubbles ", v.BubblesReflection), ("shade ", v.ShadeReflection), ("bed ", v.BedReflection), ("mask ", gameMask), ("glass ", v.GlassReflection), ("corner ", v.CornerReflection) }.Where(x => x.Item2 != null);
 
         static float Bits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
         static Vector4 Cell(Vector3D p, double units, out Vector4 frac, float w)
@@ -509,6 +513,15 @@ namespace FluidBox
                     v.FloodPs = new PixelShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "BurstPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None));
                 }
                 v.Joined = File.Exists(Path.Combine(home, "RoomMouth.hlsli"));
+                if (bursting && !holed && File.Exists(Path.Combine(home, "HullBubblesVS.hlsl")))
+                {
+                    var kinds = new[] { new (string, string)[0], new[] { ("SINGLE", "1") } };
+                    var vs = kinds.Select(x => gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "HullBubblesVS.hlsl"), gameShaders), "__vertex_shader", "vs_5_0", ShaderFlags.None, x)).ToArray();
+                    var ps = kinds.Select(x => gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "HullBubblesPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None, x)).ToArray();
+                    var lit = gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "WaterPS.hlsl"), gameShaders), "__pixel_shader", "ps_5_0", ShaderFlags.None, ShadowMacros[0].Concat(new[] { ("WATER_BUBBLES", "") }).Concat(room ? new[] { ("DRY_ROOMS", "") } : new (string, string)[0]).ToArray());
+                    v.BubblesVs = vs.Select(x => new VertexShader(gpu.Device, x)).ToArray(); v.BubblesPs = ps.Select(x => new PixelShader(gpu.Device, x)).ToArray(); v.BubblesLit = new PixelShader(gpu.Device, lit);
+                    v.BubblesVsReflection = new Reflected(vs[0]); v.BubblesPsReflection = new Reflected(ps[0]); v.BubblesReflection = new Reflected(lit);
+                }
                 if (flooded || holed)
                 {
                     v.FloodVs = new VertexShader(gpu.Device, gpu.Bytecode(ShaderText.Flatten(Path.Combine(home, "FloodVS.hlsl"), gameShaders), "__vertex_shader", "vs_5_0", ShaderFlags.None));
@@ -571,6 +584,10 @@ namespace FluidBox
             using (var write = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Greater }))
             using (var always = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Always }))
             using (var bothSides = new RasterizerState(gpu.Device, new RasterizerStateDescription { FillMode = FillMode.Solid, CullMode = CullMode.None }))
+            using (var quarter = Target(gpu, (W + 3) / 4, (H + 3) / 4, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var quarterOut = new RenderTargetView(gpu.Device, quarter)) using (var quarterIn = new ShaderResourceView(gpu.Device, quarter))
+            using (var half = Target(gpu, (W + 3) / 4 * 2, (H + 3) / 4 * 2, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var halfOut = new RenderTargetView(gpu.Device, half)) using (var halfIn = new ShaderResourceView(gpu.Device, half))
+            using (var sprite = new Texture2D(gpu.Device, new Texture2DDescription { Width = SpraySprite.Size, Height = SpraySprite.Size, MipLevels = SpraySprite.Levels, ArraySize = 1, Format = Format.R8G8_UNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource }))
+            using (var spriteIn = new ShaderResourceView(gpu.Device, sprite))
             using (var sea = new SeaOnGpu(gpu)) using (var timer = new StageTimer(gpu))
             using (var count = new Query(gpu.Device, new QueryDescription { Type = QueryType.PipelineStatistics })) using (var seen = new Query(gpu.Device, new QueryDescription { Type = QueryType.Occlusion }))
             {
@@ -594,6 +611,15 @@ namespace FluidBox
                 var last = BlendStateDescription.Default();
                 last.RenderTarget[0] = Blend(BlendOption.One, BlendOption.SourceAlpha);
                 var layGlass = new BlendState(gpu.Device, last);
+                last.RenderTarget[0] = Blend(BlendOption.One, BlendOption.One);
+                var addUp = new BlendState(gpu.Device, last);
+                last.RenderTarget[0] = Blend(BlendOption.One, BlendOption.InverseSourceAlpha);
+                var layOver = new BlendState(gpu.Device, last);
+                if (bursting && !holed)
+                {
+                    var pictures_ = SpraySprite.Make();
+                    for (int m = 0; m < pictures_.Length; m++) ctx.UpdateSubresource(pictures_[m], sprite, m, 2 * (SpraySprite.Size >> m));
+                }
                 // The room: 12 x 12 x 12 cells of half a metre, all dry, each with its distance to the room's end
                 ShaderResourceView RoomCells(int number)
                 {
@@ -1023,6 +1049,44 @@ namespace FluidBox
                         for (int slot = 0; slot < 32; slot++) ctx.PixelShader.SetShaderResource(slot, null);
                         ctx.OutputMerger.SetBlendState(null);
                     }
+                    // As HullBubbles.Draw
+                    void DrawBubbles(Version v)
+                    {
+                        if (v.BubblesVs == null || moment?.Bubbles == null || moment.BubbleCount == 0 || view.Eye.Y > BurstScene.Sea + 1) return;
+                        ctx.OutputMerger.SetBlendState(addUp); ctx.OutputMerger.SetDepthStencilState(null);
+                        ctx.InputAssembler.InputLayout = null; ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleStrip;
+                        ctx.Rasterizer.State = bothSides;
+                        foreach (var b in v.BubblesVsReflection.Data.Keys) ctx.VertexShader.SetConstantBuffer(v.BubblesVsReflection.BufferSlot[b], v.Buffers["bubbles vs " + b]);
+                        foreach (var b in v.BubblesPsReflection.Data.Keys) ctx.PixelShader.SetConstantBuffer(v.BubblesPsReflection.BufferSlot[b], v.Buffers["bubbles ps " + b]);
+                        ctx.VertexShader.SetShaderResource(0, moment.Bubbles);
+                        if (v.BubblesVsReflection.Slot.TryGetValue("CSM", out int csm)) ctx.VertexShader.SetShaderResource(csm, mapsIn);
+                        if (v.BubblesVsReflection.Slot.TryGetValue("ShadowmapSampler", out int smooth)) ctx.VertexShader.SetSampler(smooth, samplers["ShadowmapSampler"]);
+                        ctx.PixelShader.SetShaderResource(8, spriteIn); ctx.PixelShader.SetShaderResource(22, depthIn);
+                        foreach (var s in samplers) if (v.BubblesPsReflection.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
+                        for (int i = 0; i < 2; i++)
+                        {
+                            var to = i == 0 ? quarterOut : halfOut;
+                            ctx.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null);
+                            ctx.ClearRenderTargetView(to, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
+                            ctx.OutputMerger.SetTargets((DepthStencilView)null, to);
+                            ctx.Rasterizer.SetViewport(0, 0, (W + 3) / 4 * (1 + i), (H + 3) / 4 * (1 + i));
+                            ctx.VertexShader.Set(v.BubblesVs[i]); ctx.PixelShader.Set(v.BubblesPs[i]);
+                            ctx.DrawInstanced(4, moment.BubbleCount, 0, 0);
+                        }
+                        ctx.VertexShader.SetShaderResource(0, null);
+                        ctx.OutputMerger.SetTargets((DepthStencilView)null, colorOut);
+                        ctx.OutputMerger.SetBlendState(layOver); ctx.Rasterizer.SetViewport(0, 0, W, H);
+                        ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                        Triangle(v); ctx.PixelShader.Set(v.BubblesLit);
+                        var r = v.BubblesReflection;
+                        foreach (var b in r.Data.Keys) ctx.PixelShader.SetConstantBuffer(r.BufferSlot[b], v.Buffers["bubbles " + b]);
+                        foreach (var i in inputs) if (r.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, Its(v, i.Key, i.Value));
+                        ctx.PixelShader.SetShaderResource(r.Slot["BubbleHaze"], quarterIn); ctx.PixelShader.SetShaderResource(r.Slot["BubbleSingle"], halfIn); ctx.PixelShader.SetShaderResource(r.Slot["MainDepth"], depthIn);
+                        foreach (var s in samplers) if (r.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
+                        ctx.Draw(3, 0);
+                        for (int slot = 0; slot < 32; slot++) ctx.PixelShader.SetShaderResource(slot, null);
+                        ctx.OutputMerger.SetBlendState(null);
+                    }
                     void Draw(Version v)
                     {
                         ctx.InputAssembler.InputLayout = null;
@@ -1146,7 +1210,7 @@ namespace FluidBox
                             if (versions[i].Bed != null) { Bed(versions[i]); timer.Mark(i + " bed"); }
                             Draw(versions[i]);
                             timer.Mark(i.ToString());
-                            if (waterline) { if (!boats || versions[i].Over || AtWater(view)) DrawVolume(versions[i]); if (covers > 0 && !wall) DrawGlass(versions[i]); timer.Mark(i + " eye"); }
+                            if (waterline) { if (!boats || versions[i].Over || AtWater(view)) DrawVolume(versions[i]); if (covers > 0 && !wall) DrawGlass(versions[i]); timer.Mark(i + " eye"); if (bursting) { DrawBubbles(versions[i]); timer.Mark(i + " bubbles"); } }
                             timer.End();
                         }
                     }
@@ -1165,15 +1229,17 @@ namespace FluidBox
                         string broken = Broken(gpu, color, "the sea");
                         if (waterline && (!boats || versions[i].Over || AtWater(view))) DrawVolume(versions[i]);
                         if (covers > 0 && !wall) DrawGlass(versions[i]);
+                        if (bursting) DrawBubbles(versions[i]);
                         if (broken == null) broken = Broken(gpu, color, "the water around the eye");
                         if (broken != null) brokenViews++;
                         double Ms(string stage) => timer.TotalMs[stage] * versions.Count / timer.Frames;      // each turn counts as a frame there
-                        double eye = waterline ? Ms(i + " eye") : 0, soft = versions[i].Bed != null ? Ms(i + " bed") : 0, ms = Ms(i.ToString()) + eye + soft;
+                        double eye = waterline ? Ms(i + " eye") : 0, bubbles = waterline && bursting ? Ms(i + " bubbles") : 0, soft = versions[i].Bed != null ? Ms(i + " bed") : 0, ms = Ms(i.ToString()) + eye + bubbles + soft;
                         totalEye[i] += eye;
                         total[i] += ms;
                         if (i == 0) first = ms;
                         string line = $"  {(i == 0 ? view.Name : ""),-28} {versions[i].Label,-26} {ms,6:0.00} ms" + (i == 0 ? "         " : $"  {ms - first,+6:+0.00;-0.00}");
                         if (waterline) line += $"   the water around the eye {eye:0.00}";
+                        if (bubbles > 0.01) line += $", the bubbles {bubbles:0.00}";
                         if (soft > 0) line += $"   the seabed's shadows {soft:0.00}";
                         line += $"   {stats.PSInvocationCount / 1e6:0.00} M shaded, {pixelsSeen / 1e6:0.00} M drawn, {versions[i].Reflection.Slot["patches"]} patches";
                         if (broken != null) line += "\n    BROKEN: " + broken;

@@ -29,6 +29,8 @@ namespace FluidBox
             public string Say;
             public FloodSurface[] Flat;         // with a level only
             public ShaderResourceView Patch;    // the sea before the hole
+            public ShaderResourceView Bubbles;  // the bubbles in the water (K_SPRAYLIST SOURCE 2)
+            public int BubbleCount;
             public HullBox.Lay? From;           // --handover: this box lies where the ship goes under, and took over the water of that one
         }
 
@@ -577,6 +579,7 @@ namespace FluidBox
                     ctx.CopyResource(foams[foamNow].texture, keptFoam.texture);
                     m.Foam = keptFoam.srv;
                     m.Patch = keptPatch.srv;
+                    ListBubbles(gpu, fluid, open, keptFoam.srv, m);
                     if (Program.F(o, "profile", 0) > 0)
                     {
                         Profile(patches[patchNow].texture, box, s);
@@ -603,6 +606,38 @@ namespace FluidBox
             Console.WriteLine("  each step: " + Short(stepping));
             Console.WriteLine("  its surface: " + Short(drawing));
             gpu.Field = null;
+        }
+
+        /// <summary>As HullFluid.ListBubbles: the bubbles and foam of this moment, in a list of their own.</summary>
+        protected static void ListBubbles(Gpu gpu, Fluid fluid, FieldOnGpu its, ShaderResourceView foam, Moment m)
+        {
+            const int most = 32768;     // BUBBLES_MOST
+            bool was = gpu.FieldMode;
+            gpu.FieldMode = true;
+            var kernel = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "2"));
+            gpu.FieldMode = was;
+            var c = gpu.Ctx.ComputeShader;
+            var list = gpu.StructuredStride(36, most, null);
+            using (var args = new SharpDX.Direct3D11.Buffer(gpu.Device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments, 0)))
+            using (var argsUav = new UnorderedAccessView(gpu.Device, args, new UnorderedAccessViewDescription
+                { Format = Format.R32_UInt, Dimension = UnorderedAccessViewDimension.Buffer, Buffer = new UnorderedAccessViewDescription.BufferResource { ElementCount = 4 } }))
+            using (var read = new SharpDX.Direct3D11.Buffer(gpu.Device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
+            {
+                gpu.Ctx.ClearUnorderedAccessView(argsUav, new RawInt4(0, 0, 0, 0));
+                c.Set(kernel);
+                c.SetConstantBuffer(0, fluid.SimCb); c.SetConstantBuffer(1, fluid.HullCb);
+                c.SetShaderResource(0, fluid.Diffuse.Srv); c.SetShaderResource(1, foam); c.SetShaderResource(8, its.Swell.Srv); c.SetShaderResource(9, its.Srv); c.SetSampler(2, its.Linear);
+                c.SetUnorderedAccessView(0, list.Uav); c.SetUnorderedAccessView(1, argsUav);
+                gpu.Ctx.Dispatch((fluid.Diffuse.Count + 255) / 256, 1, 1);
+                c.SetUnorderedAccessView(0, null); c.SetUnorderedAccessView(1, null);
+                c.SetShaderResource(0, null); c.SetShaderResource(1, null);
+                gpu.Ctx.CopyResource(args, read);
+                gpu.Ctx.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None, out var stream);
+                var n = new int[4]; stream.ReadRange(n, 0, 4); gpu.Ctx.UnmapSubresource(read, 0);
+                m.Bubbles = list.Srv;
+                m.BubbleCount = Math.Min(n[1], most);
+                Console.WriteLine($"    {n[1]} bubbles and flecks of foam under water" + (n[1] > most ? $", {most} drawn" : ""));
+            }
         }
 
         protected static string Short(StageTimer t) => string.Join(", ", t.Order.Select(x => $"{x} {t.TotalMs[x] / t.Frames:0.00}")) + $": {t.Order.Sum(x => t.TotalMs[x]) / t.Frames:0.00} ms";

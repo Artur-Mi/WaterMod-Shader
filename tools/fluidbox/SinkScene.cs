@@ -236,6 +236,7 @@ namespace FluidBox
                     var keptFoam = Foam(gpu);
                     ctx.CopyResource(foams[foamNow].texture, keptFoam.texture);
                     m.Foam = keptFoam.srv;
+                    ListBubbles(gpu, fluid, its, keptFoam.srv, m);
                     Tell(t);
                 }
             }

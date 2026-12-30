@@ -20,7 +20,7 @@ namespace ClientPlugin.Render;
 /// </summary>
 public static class ShaderSet
 {
-    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "PaneTintPS.hlsl", "SeaShadePS.hlsl", "SeabedShadePS.hlsl", "SunBeside.hlsli", "WaterPS.hlsl", "RoomLightVS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "DryRooms.hlsli", "HullRoom.hlsli", "BurstVS.hlsl", "BurstPS.hlsl", "RoomMouth.hlsli", "FloodMouths.hlsli", "FloodVS.hlsl", "FloodPS.hlsl", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
+    private static readonly string[] Files = { "WaterCommon.hlsli", "WaveNoise.hlsli", "WaterLights.hlsli", "WaterVS.hlsl", "SeaPlacePS.hlsl", "PaneTintPS.hlsl", "SeaShadePS.hlsl", "SeabedShadePS.hlsl", "SunBeside.hlsli", "WaterPS.hlsl", "RoomLightVS.hlsl", "UnderwaterVS.hlsl", "HullFluidCS.hlsl", "HullField.hlsli", "HullPatch.hlsli", "HullPatchKernels.hlsli", "HullFoam.hlsli", "HullSpray.hlsli", "HullSprayVS.hlsl", "HullSprayPS.hlsl", "HullBubblesVS.hlsl", "HullBubblesPS.hlsl", "DryRooms.hlsli", "HullRoom.hlsli", "BurstVS.hlsl", "BurstPS.hlsl", "RoomMouth.hlsli", "FloodMouths.hlsli", "FloodVS.hlsl", "FloodPS.hlsl", "SeaWaves.hlsli", "SeaMirror.hlsli", "SeaMirrorCS.hlsl", "SeaWavesCS.hlsl", "SeaAir.hlsli", "SeaAirCS.hlsl" };
 
     public static MyVertexShaders.Id VertexShader = MyVertexShaders.Id.NULL;
     /// <summary>Full-screen triangle, for the sea's second step and the underwater volume pass (M6).</summary>
@@ -46,6 +46,8 @@ public static class ShaderSet
     public const int Place = 4 * ShadowVariants;
     /// <summary>The underwater pass once more, for the water before the game's glass alone (D23): it needs none either.</summary>
     public const int BeforeGlass = Place + 1;
+    /// <summary>M8 step 6: lights the bubbles in a ship's water, which bring their shadows along. Only asked for when there are some.</summary>
+    public const int Bubbles = BeforeGlass + 1;
 
     /// <summary>
     /// Low and Medium cap the shadow filter at the game's LOW gather (8 PCF taps), High at NORMAL (12 taps): the moving sea hides the
@@ -98,6 +100,8 @@ public static class ShaderSet
     {
         if (variant == Place)
             return dry ? new[] { new ShaderMacro("DRY_ROOMS", null) } : null;
+        if (variant == Bubbles)
+            return dry ? new[] { new ShaderMacro("NO_SHADOWS", null), new ShaderMacro("WATER_BUBBLES", null), new ShaderMacro("DRY_ROOMS", null) } : new[] { new ShaderMacro("NO_SHADOWS", null), new ShaderMacro("WATER_BUBBLES", null) };
         var macros = new List<ShaderMacro>(PixelMacros[variant == BeforeGlass ? 0 : variant % ShadowVariants]);
         int set = variant == BeforeGlass ? VolumeSet : variant / ShadowVariants;
         if (set == SpraySet)
@@ -186,7 +190,7 @@ public static class ShaderSet
             catch (Exception e)
             {
                 Volatile.Write(ref state[i], 3);
-                Log.Error(e, $"Shader {i} did not compile" + (variant == BeforeGlass ? "; windows look too dark from under water" : parts != 0 ? "; another stands in for it where a ship or a lamp is" : dry ? "; the sea shows inside watertight rooms" : ""));
+                Log.Error(e, $"Shader {i} did not compile" + (variant == Bubbles ? "; ships leave no bubbles under water" : variant == BeforeGlass ? "; windows look too dark from under water" : parts != 0 ? "; another stands in for it where a ship or a lamp is" : dry ? "; the sea shows inside watertight rooms" : ""));
             }
         });
     }

@@ -1152,7 +1152,7 @@ float4 WaterSurfacePS(float4 position)
         float3 skyE = SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
         float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
-        // (From below they are between the surface and the eye: BubblesOnWay.)
+        // (From below they are between the surface and the eye: HullBubbles.)
         if (above)
             shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
         // Thinner than this it covers nothing, and its pattern is most of what foam costs
@@ -1161,9 +1161,9 @@ float4 WaterSurfacePS(float4 position)
         float cover = HullFoamCover(foamAt, hullFoam.x, footprint) * saturate(DetailParams.y);
         float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14), heap = saturate(hullFoam.x * 1.6 - 0.2);
         float3 white;
-        // From below the light comes through it: a thread glows, a heap is grey. Its hollows and heaps are on the other side
+        // From below the light comes through it: a thread glows brighter than the sky through the waves, a heap is grey. Its hollows and heaps are on the other side
         [branch] if (!above)
-            white = ShadingParams.z * grain * (FOAM_LETS * lerp(1, 0.55, heap) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, upAir)) + skyE) + localFoam + waterOnFoam);
+            white = ShadingParams.z * grain * (lerp(1, 0.3, heap) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, upAir)) + skyE) + localFoam + waterOnFoam);
         else
         {
         // Foam is a thick layer: it shades itself
@@ -1233,56 +1233,6 @@ struct VolumeOut
     float4 InScatter : SV_Target0;
     float4 Transmit : SV_Target1;
 };
-
-// M8 step 6: the bubbles under a ship's foam, for an eye among them. The foam's map says how many there are under each point of the sea; most
-// are near the surface. From start along dir (m, mu: how fast it rises) for path metres, from a depth of z0. light: of the daylight at the
-// surface, as WaterInScatter takes it. Returns what they leave of the light behind them; glow: what they scatter to the eye; way: how far they are.
-static const float BUBBLES_DEEP = 5, BUBBLES_FADE = 1.7, BUBBLES_WHITE = 0.8;      // m; m; how white: they send much of the light on, down to an eye under them
-#define BUBBLE_STEPS 8
-float BubblesOnWay(float3 start, float3 dir, float z0, float mu, float path, float3 light, float3 extinction, float2 pixel, out float3 glow, out float way)
-{
-    glow = 0; way = 0;
-    // Where the view is in that layer
-    float t0 = 0, t1 = path;
-    if (mu > 1e-3) { t0 = max((z0 - BUBBLES_DEEP) / mu, 0); t1 = min(t1, z0 / mu); }
-    else if (z0 > BUBBLES_DEEP) return 1;
-    else if (mu < -1e-3) t1 = min(t1, (BUBBLES_DEEP - z0) / -mu);
-    // And over the map
-    float2 at = HullFoamTexel(start), along = float2(dot(FoamAxisU.xyz, dir), dot(FoamAxisV.xyz, dir));
-    along = abs(along) < 1e-5 ? 1e-5 : along;
-    float2 a = -at / along, b = (FOAM_N - at) / along, near = min(a, b), far = max(a, b);
-    t0 = max(t0, max(near.x, near.y)); t1 = min(t1, min(far.x, far.y));
-    // Beyond this nothing is seen of them
-    float clear = min(extinction.r, min(extinction.g, extinction.b));
-    t1 = min(t1, 2.3 / max(clear, 0.02));
-    [branch] if (t1 - t0 < 0.01) return 1;
-    float left = 1, seen = 0, turn = 0.2 + 0.6 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715)))), last = t0, zLast = max(z0 - mu * t0, 0), nearLast = exp(-zLast / BUBBLES_FADE);
-    int steps = clamp((int)ceil((t1 - t0) / 1.6), 2, BUBBLE_STEPS);
-    // Short steps near the eye, long ones far off. How they thin out with depth is summed up exactly over a step: that changes most in it
-    [loop] for (int i = 0; i < steps && left > 0.05; i++)
-    {
-        float f = (i + 1.0) / steps, next = t0 + (t1 - t0) * f * lerp(f, 1, 0.3), t = lerp(last, next, turn), z = max(z0 - mu * t, 0);
-        float zNext = max(z0 - mu * next, 0), nearNext = exp(-zNext / BUBBLES_FADE);
-        float near_ = abs(zNext - zLast) < 0.02 ? nearNext : BUBBLES_FADE * (nearLast - nearNext) / (zNext - zLast);
-        zLast = zNext; nearLast = nearNext;
-        float2 texel = at + along * t;
-        float many = HullFoamAt(texel).y;
-        [branch] if (many > 0.004)
-        {
-            // In clouds, longer than wide, as they rise; an even haze where a step is longer than those. Without that noise bound it reads 0: haze, too
-            float3 w = float3(texel * FOAM_TEXEL + FoamParams.yz, z).xzy * float3(0.9, 0.45, 0.9) / CAUSTIC_CELLS;
-            float cloud = saturate(0.6 + 1.4 * saturate(1.6 / (next - last) - 0.15) * CausticNoise.SampleLevel(SEA_SAMPLER, w, 0));
-            float stops = 1 - exp(-many * cloud * near_ * (next - last));
-            glow += left * stops * BUBBLES_WHITE * light * exp(-DaylightLoss() * z - extinction * t);
-            seen += left * stops; way += left * stops * t;
-            left *= 1 - stops;
-        }
-        last = next;
-    }
-    way = seen > 0 ? way / seen : 0;
-    glow *= saturate(DetailParams.y);
-    return 1 - (1 - left) * saturate(DetailParams.y);
-}
 
 VolumeOut UnderwaterVolumePS(float4 position)
 {
@@ -1456,7 +1406,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // Extinction along the view ray: absorption plus out-scattering (grey), so everything fades into the water colour.
     float3 extinction = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
     float3 transmit = exp(-extinction * path);
-    float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path), onBubbles = bodyLight;
+    float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
 #ifdef DRY_ROOMS
     [branch] if (RoomSpan.y > RoomSpan.x)
     {
@@ -1467,9 +1417,6 @@ VolumeOut UnderwaterVolumePS(float4 position)
             + exp(-extinction * in_) * WaterInScatter(own, zCam - rising * in_, rising, out_ - in_)
             + exp(-extinction * out_) * WaterInScatter(bodyLight, zCam - rising * out_, rising, path - out_);
     }
-    // Bubbles around an eye in such a room, too
-    [branch] if (BurstSide > 0 || RoomSpan.y > RoomSpan.x && RoomSpan.x - tStart < 0.05)
-        onBubbles = sunLight * (RoomSun * sunUp / M_PI) + AmbientDiffuse(1, upC, 0) * frame_.Light.ambientDiffuseFactor;
     if (lead > 0)
         inScatter *= OutOfWater;
 #endif
@@ -1535,18 +1482,6 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // LBuffer x transmit + InScatter = daylight x transmit + local x localTransmit + emissive x viewTransmit.
     o.InScatter = float4(inScatter + localFix, 0);
     o.Transmit = float4(transmit, 1);
-    [branch] if (FoamParams.x > 0 && path > 0.01)
-    {
-        float3 glow;
-        float way, left = BubblesOnWay(waterStart, ray / rayLen, zCam, rising, path, onBubbles, extinction, position.xy, glow, way);
-        [branch] if (left < 0.999)
-        {
-            // The water before them glows as it did, what is behind them shows through what they leave
-            float3 before = WaterInScatter(onBubbles, zCam, rising, way);
-            o.InScatter.rgb = before + (o.InScatter.rgb - before) * left + glow;
-            o.Transmit.rgb *= left;
-        }
-    }
     if (debugView == DEBUG_UNDERWATER)
     {
         // red: under water at the near plane; green: light left after the view path; blue: ray ends at the surface;
@@ -1583,6 +1518,73 @@ VolumeOut __pixel_shader(float4 position : SV_Position)
     o.InScatter = Whole(o.InScatter, -6e4);     // it takes light away, too
     o.Transmit = Whole(o.Transmit, 0);
     return o;
+}
+#elif defined(WATER_BUBBLES)
+// M8 step 6: the bubbles in a ship's water, over the finished picture (HullBubblesPS.hlsl added them up in two small ones), for an eye in that
+// water. Blended as colour times cover. It needs no shadows: each bubble brings its own.
+Texture2D<float4> BubbleHaze : register(t8);        // a quarter of the picture a side
+Texture2D<float4> BubbleSingle : register(t9);      // half
+Texture2D<float> MainDepth : register(t22);
+float FarAt(int2 pixel) { float hw = MainDepth.Load(int3(pixel, 0)); return hw <= 0 ? 1e3 : min(compute_depth(hw), 1e3); }
+static const float BUBBLES_WHITE = 0.85;
+
+#ifdef DRY_ROOMS
+float4 __pixel_shader(float4 position : SV_Position, nointerpolation float roomSun : ROOMSUN) : SV_Target0
+{
+    RoomSun = roomSun;
+#else
+float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
+{
+#endif
+    float2 size;
+    BubbleSingle.GetDimensions(size.x, size.y);
+    float4 sum = Whole(BubbleSingle.SampleLevel(LinearSampler, position.xy * 0.5 / size, 0), 0);
+    // Of the four texels of haze around a pixel those count that saw something as far away as it does: the edges of things stay sharp
+    float2 at = position.xy * 0.25 - 0.5;
+    int2 low = (int2)floor(at), last = (int2)frame_.Screen.resolution - 1;
+    float2 f = at - low;
+    float mine = FarAt(position.xy), all_ = 0;
+    float4 haze = 0;
+    [unroll] for (int i = 0; i < 4; i++)
+    {
+        int2 o = int2(i & 1, i >> 1), texel = low + o;
+        float theirs = FarAt(clamp(texel * 4 + 2, 0, last));
+        float2 w = o ? f : 1 - f;
+        float share = (w.x * w.y + 1e-3) / (0.03 + abs(theirs - mine) / mine);
+        haze += share * BubbleHaze.Load(int3(clamp(texel, 0, last / 4), 0));
+        all_ += share;
+    }
+    sum += Whole(haze / all_, 0);
+    [branch] if (sum.x < 0.004)
+        return 0;
+    float cover = (1 - exp(-sum.x)) * saturate(DetailParams.y), depth = sum.y / sum.x;
+    float2 lit = sum.zw / sum.x;
+    float3 ray = view_to_world(compute_screen_ray(position.xy / frame_.Screen.resolution)), P = ray * depth;
+    float3 up = -normalize(PlanetCenterRadius.xyz), V = -normalize(P), toSun = -frame_.Light.directionalLightVec;
+    float way = length(P), rising = -dot(V, up), eye = max(UnderwaterParams.y, 0), deep = max(eye - dot(up, P), 0);
+    // In a room that runs full: its own light, as the game's map of what stands around the camera knows it, and as deep as under its own level
+    float3 inBox = float3(dot(BoxAxisX.xyz, P) + BoxAxisX.w, dot(BoxAxisY.xyz, P) + BoxAxisY.w, dot(BoxAxisZ.xyz, P) + BoxAxisZ.w);
+    Indoors = RoomPlane.z > 0 && all(inBox > RoomLow.xyz) && all(inBox < RoomHigh.xyz);
+    [flatten] if (Indoors)
+    {
+        deep = max(RoomPlane.x - inBox.y, 0);
+        eye = min(eye, max(RoomPlane.x - BoxAxisY.w, 0));
+#ifdef DRY_ROOMS
+        lit.x = RoomSun * lit.y;        // what falls in through the hole goes from wall to wall
+#endif
+    }
+    float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * (saturate(dot(toSun, up)) / M_PI);
+    float3 sky = SkyLight(up, GetAmbientFarFactor(depth)) * frame_.Light.ambientDiffuseFactor;
+    SurfaceInterface s = (SurfaceInterface)0;
+    s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;
+    float3 lamps;
+    LocalLightsSurfaceAndFoam(s, 1, V, position.xy, lamps);
+    // White: in a thick cloud the light goes to and fro and most of it comes out again. Then through the water to the eye, which glows on that way
+    // The water around them glows on them, too: without that a cloud in the shade was darker than the water behind it, like ink
+    float3 around = sun * (AirUp.w > 0 && !Indoors ? 1 : lit.x / max(lit.y, 1e-3)) + sky;
+    float3 white = BUBBLES_WHITE * ((sun * lit.x + sky * lit.y) * exp(-DaylightLoss() * deep) + lamps) + WaterInScatter(around, deep, 0, 1e4);
+    float3 c = white * exp(-(Absorption.rgb + Absorption.w) * UnderwaterParams.w * way) + WaterInScatter(around, eye, rising, way);
+    return Whole(float4(c * cover, cover), 0);
 }
 #elif defined(WATER_SPRAY)
 // M8 step 7: the spray over the finished picture (HullSprayPS.hlsl added it up at half size). Drops scatter the light every way,

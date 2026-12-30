@@ -115,6 +115,7 @@ ClientPlugin/
                              the debug view HullWater, or with HullWaterProbe (a made-up boat, nothing drawn).
                              Its kernels compile on a thread of their own
     HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
+    HullBubbles.cs           M8 step 6: draws the bubbles in a ship's water for an eye in it: haze at a quarter, single bubbles at half size, then one full-screen pass. Fails alone
     SpraySprite.cs           M8 step 7: the pictures of drops and mist, worked out; the prototype uses the same
     SeaWaves.cs              the FFT waves of the open sea: the map of their slopes, every frame, compute only. Fails alone
     SeaAir.cs                the air over the whole sky for the sea to mirror, by the game's atmosphere shader. Fails alone
@@ -134,7 +135,7 @@ ClientPlugin/
                              Arithmetic only: the prototype checks it
     GpuTimer.cs              D3D11 timestamp queries, the GpuTiming log, the CostSweep
   Patches/
-    AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass and the spray (postfix), the water before glass, and the ConsumeWork postfix
+    AtmosphereRendererPatch.cs  the surface pass (prefix), the volume pass, the bubbles and the spray (postfix), the water before glass, and the ConsumeWork postfix
     LocalLightSplitPatches.cs   frame start, and the prefix on RenderDirectionalEnvironmentLight
     UnderwaterFogPatch.cs       cancels the mod's underwater fog and sun dimming while the plugin draws that sea
     FlarePatch.cs               glare dimming
@@ -156,7 +157,7 @@ ClientPlugin/
     SeaShadePS.hlsl          between the two steps, too: how much sun gets into the water under each 8 x 8 pixels
     SeabedShadePS.hlsl       in the game's light pass: the game's mask of the sun's shadows, with soft, swaying edges under the sea
     SunBeside.hlsli          one look at the sun's shadow maps some metres beside a place, for it and for the seabed
-    WaterPS.hlsl             the light, from those: pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY) and the debug views
+    WaterPS.hlsl             the light, from those: pixel shader in four sets (opaque, WATER_REFRACTION, WATER_VOLUME, WATER_SPRAY), once more with WATER_BUBBLES, and the debug views
     UnderwaterVS.hlsl        full-screen triangle, for the sea's second step and the volume pass
     RoomLightVS.hlsl         the same triangle on frames with watertight rooms: brings along how much sun gets into the flooded room nearest the eye (M8, D24)
     SeaWavesCS.hlsl          the FFT waves: rows, then columns (cs_5_0)
@@ -177,6 +178,7 @@ ClientPlugin/
     HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
     HullSpray.hlsli          M8 step 7: a drop in the list and where it is in this frame
     HullSprayVS/PS.hlsl      M8 step 7: a quad for each drop, added up at half size
+    HullBubblesVS/PS.hlsl    M8 step 6: a quad for each bubble of the simulation: haze, or with SINGLE a handful of single bubbles
     HullField.hlsli          M8: the hull's volume, the swell over the box and b12, for the kernels and the debug view
 tools/compile_shaders.py     offline compile check of every permutation (d3dcompiler_47)
 WaterModShader.xml           PluginHub manifest; AssetFolder = ClientPlugin/Shaders
@@ -201,7 +203,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   at frame start (`BeginFrame`, render thread), and the FFT waves it reads are the last frame's. The light patterns on the seabed take their shadow from the same mask ([why](milestones/sea-surface.md#a-soft-shadow-on-the-seabed-2026-12-29)).
 - Pixel shader permutations: 4 sets (opaque; `WATER_REFRACTION`; `WATER_VOLUME`; `WATER_SPRAY`, M8 step 7, only while a ship throws some) × 4 shadow variants (`NO_SHADOWS`,
   and the game's LOW, NORMAL and HIGH gathers). `ShaderSet.Variant` picks one. Vertex shaders: `WaterVS`,
-  `UnderwaterVS`, `RoomLightVS`, and the pairs `HullSprayVS`, `HullSprayPS` `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`, `PaneTintPS` and `SeaShadePS`, and `SeabedShadePS` in two forms. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. 109 in all, of which a game makes 8 to 19. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 41 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
+  `UnderwaterVS`, `RoomLightVS`, and the pairs `HullSprayVS`, `HullSprayPS`, `HullBubblesVS`, `HullBubblesPS` (with and without `SINGLE`, the first also without shadows), `FloodVS`, `FloodPS`, and `BurstVS`, `BurstPS`; `SeaPlacePS`, `PaneTintPS` and `SeaShadePS`, and `SeabedShadePS` in two forms. The first two sets come in five kinds (plain, a ship's water, lamps, both, all with the debug views). All but the spray again with `DRY_ROOMS` (M8 step 4: only when a watertight room is near). `WATER_GLASS`, the volume set once more for the water before the game's glass alone, with and without `DRY_ROOMS`. `WATER_BUBBLES`, without shadows, only for an eye in a ship's bubbles, with and without `DRY_ROOMS`. 117 in all, of which a game makes 8 to 19. 2 compute kernels for the FFT waves (`SeaWaves.Macros`), one for the air (`SeaAir`), and 47 more (M8, `HullFluid.Macros`); `tools/compile_shaders.py` compiles the
   same list.
 - Everything else (refraction strength, reflections, caustics, local lights, debug views) is a constant, not a
   permutation. With a feature off its loop runs zero times.
@@ -254,9 +256,10 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |
 | b12 (vertex and pixel stage); t8, t9, t21 (pixel stage) | M8 step 7b: the box; the water's surface in that room (3D texture, R16F, cells half as large as the simulation's), the room as at t10, the scene's depth | `BurstSurface.Draw`, unbound after it | the sea's first step |
 | b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves or goes under, or water bursts into a room | `HullFluid.BindView`, `UnbindView` | surface, volume |
-| t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m (0.5 or 1 m where a ship longer than 128 m goes under) lying still in the world, while a ship makes waves and up to 30 s after | same | surface, volume, the water before glass |
+| t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m (0.5 or 1 m where a ship longer than 128 m goes under) lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
 | b8, b12, t0 (vertex stage); b8, b12, t8, t22 (pixel stage) | M8 step 7: the list of drops (t0); the drops' pictures, then the half-size sum (t8); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullSpray.Draw`, `Unbind` | spray |
+| b0, b4, b8, b12, t0, t16, s15 (vertex stage); b8, b12, t8, t9, t22 (pixel stage); with dry rooms their slots, too | M8 step 6: the list of bubbles (t0) and the sun's shadow maps, looked up once for each (t16); the drops' pictures, then the two small sums (t8, t9: amount, that times depth, times sun, times sky; RGBA16F); the scene's depth (t22). The second pass binds the lighting inputs and lights of the other passes too | `HullBubbles.Draw`, unbound after it | bubbles |
 | t18 (pixel stage) | the FFT waves: slopes and their squares, 3 layers of 256 × 256 with mip levels; read with s3, which repeats | `SeaWaves.Bind`, `Unbind` | surface |
 | t19 (pixel stage) | the air over the sky, 128 × 128 with mip levels; the alpha of its first three texels: the light of the sky | `BindLighting`, `UnbindCommon` | all |
 | b0, b1 and b2 (one buffer, 192 bytes), t5, t10, u0, s0–s5 (compute stage) | the frame's constants, the game's `AtmosphereConstants` with ours behind them, its density table, the skybox | `SeaAir.Update`, before `Begin` | the map of the air |

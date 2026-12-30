@@ -48,7 +48,7 @@ public static class HullFluid
     {
         Fill, Solid, SortCount, Scan1, Scan2, Scan3, Scatter, SortTotal, MarkTail, DeepAdvect, P2GTile, P2GLoose, Mark,
         Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell,
-        PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, SprayDrops, SprayWater,
+        PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, SprayDrops, SprayWater, BubbleList,
         RoomSplat, RoomField, RoomSmooth, RoomBlend,
         FillAround, Carry, CarryWhite, CarryPatch, PatchSteep, Count
     }
@@ -65,6 +65,7 @@ public static class HullFluid
         M("K_SWELL"), M("K_TOP"), M("K_PSPLAT", Pf), M("K_PATCH"), M("K_PSMOOTH"), M("K_PSMOOTH", new ShaderMacro("FILL", 1)), M("K_PSLOPE"),
         M("K_PBLEND"), M("K_FOAMSPLAT"), M("K_FOAM"),
         M("K_SPRAYLIST", new ShaderMacro("SOURCE", 0)), M("K_SPRAYLIST", new ShaderMacro("SOURCE", 1)),
+        M("K_SPRAYLIST", new ShaderMacro("SOURCE", 2)),
         M("K_ROOMSPLAT", Pf), M("K_ROOMFIELD"), M("K_ROOMSMOOTH"), M("K_ROOMBLEND"),
         M("K_FILL", Pf, new ShaderMacro("AROUND", 1)), M("K_CARRY", Pf), M("K_CARRY", new ShaderMacro("WHITE", 1)), M("K_CARRYPATCH"),
         M("K_PSMOOTH", new ShaderMacro("STEEP", 1)),
@@ -100,6 +101,7 @@ public static class HullFluid
                         shaders[i] = MyComputeShaders.Create(flat, Macros[i]);
                     }
                     HullSpray.Prepare(folder);
+                    HullBubbles.Prepare(folder);
                     Log.Info($"Hull water: {shaders.Length} kernels ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
                     compileState = 2;
                 }
@@ -135,9 +137,9 @@ public static class HullFluid
     private static readonly HullBox box = new HullBox();
     private static int numCells;
     private static ISrvUavBuffer particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid,
-        vel2, valid2, p, open, flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum, sprayList;
-    private static IIndirectResourcesBuffer sprayArgs;
-    private static bool sprayThere;
+        vel2, valid2, p, open, flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum, sprayList, bubbleList;
+    private static IIndirectResourcesBuffer sprayArgs, bubbleArgs;
+    private static bool sprayThere, bubblesThere;
     private static bool secondHalfPending;
     private static int step, seedsSinceSort, loosePerStep;
 
@@ -186,6 +188,8 @@ public static class HullFluid
         }
         sprayList = Make("SprayList", SprayMost, 36);
         sprayArgs = MyManagers.Buffers.CreateIndirectArgsBuffer("WaterHullSprayArgs", 4, 4);
+        bubbleList = Make("BubbleList", BubblesMost, 36);
+        bubbleArgs = MyManagers.Buffers.CreateIndirectArgsBuffer("WaterHullBubbleArgs", 4, 4);
         if (!room)
             return;
         roomSum = Make("RoomSum", 16 * numCells, 4);
@@ -200,7 +204,7 @@ public static class HullFluid
             Clear(rc, b);
         foreach (var t in patches)
             rc.ClearUav(t, default(RawInt4));
-        sprayThere = false;
+        sprayThere = bubblesThere = false;
         step = seedsSinceSort = 0;
         secondHalfPending = false;
         BeginHalf(rc);
@@ -266,7 +270,7 @@ public static class HullFluid
     private static ISrvUavBuffer[] All() => new[]
     {
         particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid, vel2, valid2, p, open,
-        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum, sprayList,
+        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum, sprayList, bubbleList,
     };
 
     private static int Groups(int n) => (n + 255) / 256;
@@ -472,17 +476,42 @@ public static class HullFluid
     {
         rc.ComputeShader.SetUav(1, null);
         rc.ClearUav(sprayArgs, default(RawInt4));
-        RunSpray(rc, Kernel.SprayDrops, WhitePool, diffuse, null);
-        RunSpray(rc, Kernel.SprayWater, k.NumParticles, particles, patchTop, count);
+        RunSpray(rc, Kernel.SprayDrops, WhitePool, sprayList, sprayArgs, diffuse, null);
+        RunSpray(rc, Kernel.SprayWater, k.NumParticles, sprayList, sprayArgs, particles, patchTop, count);
         sprayThere = true;
     }
 
-    private static void RunSpray(MyRenderContext rc, Kernel kernel, int elements, ISrvBindable t0, ISrvBindable t1, ISrvBindable t2 = null)
+    private const int BubblesMost = 32768;      // BUBBLES_MOST (HullSpray.hlsli)
+
+    /// <summary>The eye is under water or nearly so: only from there the bubbles are drawn, and listed. Set by the renderer before each update.</summary>
+    public static bool EyeLow;
+
+    /// <summary>After every step of a real ship: the bubbles in the water and the foam on it, a list of their own (step 6; drawn by HullBubbles).</summary>
+    private static void ListBubbles(MyRenderContext rc)
+    {
+        bubblesThere = EyeLow && Config.Current.HullSpray;
+        if (!bubblesThere)
+            return;
+        rc.ComputeShader.SetUav(1, null);
+        rc.ClearUav(bubbleArgs, default(RawInt4));
+        RunSpray(rc, Kernel.BubbleList, WhitePool, bubbleList, bubbleArgs, diffuse, foams[foamNow]);
+    }
+
+    /// <summary>What there is to draw of them in this frame, in which sea. False: none.</summary>
+    public static bool Bubbles(out ISrvBindable list, out IBuffer args, out long planetId)
+    {
+        list = bubbleList;
+        args = bubbleArgs;
+        planetId = ship?.PlanetId ?? 0;
+        return (PatchShown || RoomShown) && bubblesThere && viewReady && Config.Current.HullSpray;
+    }
+
+    private static void RunSpray(MyRenderContext rc, Kernel kernel, int elements, ISrvUavBuffer list, IIndirectResourcesBuffer args, ISrvBindable t0, ISrvBindable t1, ISrvBindable t2 = null)
     {
         var cs = rc.ComputeShader;
         cs.SetUav(0, null); cs.SetUav(1, null); cs.SetUav(2, null);
         cs.SetSrv(0, t0); cs.SetSrv(1, t1); cs.SetSrv(2, t2); cs.SetSrv(3, null); cs.SetSrv(4, null);
-        cs.SetUav(0, sprayList); cs.SetUav(1, sprayArgs);
+        cs.SetUav(0, list); cs.SetUav(1, args);
         cs.Set(shaders[(int)kernel]);
         rc.Dispatch(Groups(elements), 1, 1);
     }
@@ -614,6 +643,7 @@ public static class HullFluid
             return;
         MakeFoam(rc);
         ListSpray(rc);
+        ListBubbles(rc);
         foamSeconds = 0;
     }
 
@@ -1197,11 +1227,11 @@ public static class HullFluid
     private static void Free()
     {
         MyManagers.Buffers.Dispose(All());
-        MyManagers.Buffers.Dispose(sprayArgs);
+        MyManagers.Buffers.Dispose(sprayArgs, bubbleArgs);
         if (roomSum != null)
             MyManagers.Buffers.Dispose(roomSum);
         roomSum = null;
-        sprayThere = false;
+        sprayThere = bubblesThere = false;
         DisposePatches();
         particles = null;
         strength = 0;
