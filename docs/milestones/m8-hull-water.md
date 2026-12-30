@@ -1,7 +1,7 @@
 # M8: Hull water
 
 Status (2026-12-30): all eight steps are built and were played in the game by the scenes of `tests/run.py game`. The user judged the films of the sinking ships (7c) and of the splashes (7d and 7e, by day) and found them good; the rest is not
-confirmed by the user. Splashes at night in the light of lamps showed three faults; they are fixed offline, not played since. Dearer than its budget: section 2 and the log.
+confirmed by the user. Splashes at night in the light of lamps showed three faults; the films taken after the fix no longer show them (not yet seen by the user). Dearer than its budget: section 2 and the log.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -28,7 +28,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
 climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, was fixed and played the same day.
 
-**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30. At night by lamps (scene `splashnight`) played on 2026-12-30: faults in the light, fixed offline the same day.
+**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30. At night by lamps (scene `splashnight`) played on 2026-12-30: faults in the light, fixed and played again the same day: gone.
 
 **Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game three times on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found the first time, are gone; the user found nothing else strange in the films.
 
@@ -1142,3 +1142,7 @@ from inside and through the window from outside; two rooms with a door between; 
     3. **Foam like dirt** against the lamps: it hid the lit water and got little light itself, as the lamps stand low. The water's glow comes through it now.
   - *Offline* (`surface --splash 1 --lamp 1..4`, new: night and one spotlight with a glass of bars): all three seen before and gone after. By day 16 of 18 pictures are the same to the pixel, the other two within 2 of 255; no measurable cost.
   - `splashnight` looks for the splash over the horizon now, where the lamps' glitter on the waves is not: against the lamps the old film has 17 of 255 there, 40 are asked for.
+- 2026-12-30, **`splashnight` played again**, passed: no bars in the spray from beside, it glows against the lamps, the foam there is no longer darker than the water, and the bubbles under a person and a rock show from below, where only foam was seen before. `adds` 166 from beside, 168 against
+  the lamps (over the horizon; 17 before), 61 from below, 11 in the dark. No puff of the mod's, no error of the plugin in the log.
+  - `presets` stopped at its first new step, by a mistake in the test: it handed the script that switches the lamps off a text for a yes or no. So the open sea without lamps, and the ship newly found in a swell, are still not measured. The offline check of the scripts looks at
+    what the tests hand to them now, too; it finds this mistake.

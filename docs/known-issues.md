@@ -54,7 +54,7 @@ line here.
 - **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
   night and from below. Still to see: a second planet's sea in view.
 - **Splashes of small things** (2026-12-29, [M8, D27](milestones/m8-hull-water.md#progress-log)): played in the game the same day and on 2026-12-30 (scene `splash`); passed the second time, without the mod's puff; the user found
-  nothing strange in the films. At night by lamps (scene `splashnight`, 2026-12-30): dark bars in the spray, black drops and dirty foam against the lamps; fixed offline, not played since. By hand: a meteor, a body, another player, a splash beside a ship's bow wave.
+  nothing strange in the films. At night by lamps (scene `splashnight`, 2026-12-30): dark bars in the spray, black drops and dirty foam against the lamps; gone when played again the same day. By hand: a meteor, a body, another player, a splash beside a ship's bow wave.
 - **Choosing another preset** for the first time stands still for one or two seconds (2026-12-30, scene `presets`); most likely the graphics driver making the shaders ready. Afterwards it does not.
 - **A ship newly found in a swell taken for a falling one** (2026-12-30): she got the water of a fall instead of her bow wave for some seconds. Fixed, not played since (scene `presets` looks for it).
 - **A ship that falls into the sea** (2026-12-29, [M8, D28](milestones/m8-hull-water.md#progress-log)): played in the game three times on 2026-12-30 (scene `shipfall`, passed). The user found one thing strange: the

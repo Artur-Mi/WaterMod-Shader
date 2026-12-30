@@ -1498,7 +1498,7 @@ def _presets(mcp, scene, folder):
     mcp.run(FPS, fps=1000)
     try:
         turns("lamps", 45, 3)
-        mcp.run(LAMPS, timeout=20, on="false")
+        mcp.run(LAMPS, timeout=20, on=False)
         turns("sea", 45, 3)
         mcp.run(CRUISE, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
         for how in names:
