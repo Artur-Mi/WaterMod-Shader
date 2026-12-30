@@ -4,7 +4,7 @@ Asked for by the user on 2026-12-30: "improving the contact between water with c
 foam does not cut anymore." No milestone of its own number: like [the sea's surface](sea-surface.md) it goes beside
 [M8](m8-hull-water.md), before the release (M9).
 
-**Status:** planned 2026-12-30. Nothing is built.
+**Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline; nothing is in the game.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -64,10 +64,10 @@ Low has none of this: no refraction, no shore foam, a hard edge. That stays.
 - **C5. At a wall the water begins at once** (about 5 cm), on a beach softly as now, and in between by the steepness.
 - **C6. What moves tells the shader.** A list of up to 16 people and grids at the surface: place, size, velocity. Without it a boat that rides the swell would
   get the foam of a pier.
-- **C7. People and small craft get ripples: a small map of the water's height round the camera** (512 x 512 texels of 6 cm, so 32 m), pushed by the list of
-  C6, with their foam in the same map. *This comes close to something the user dropped:* on 2026-12-13 waves in a height map were given up, because they cannot overturn or throw spray.
-  That was for ships, and ships keep the simulation. These are ripples of a few centimetres, round things too small for its
-  cells. **The user decides before step 3.** Without the map, people would still get foam, and rings like those of the small splashes.
+- **C7. Ships, people and small craft get waves and foam without the simulation** (decided by the user, 2026-12-30: "You can add ripples and foam for ships, no
+  problem. This will be used for people without power for hull volumetric sim. But, they need to look similar to the hull simulation."). On 2026-12-13 waves in a height
+  map had been dropped, because they cannot overturn or throw spray. They still cannot: this is the cheaper level of the same thing, for graphics cards that cannot pay for
+  the simulation, and the simulation stays what High and Ultra have. How it works: [below](#ships-without-the-simulation).
 - **C8. Beside a ship with simulated water, the simulation wins:** the new foam gives way where the box's foam map is.
 - **C9. Wet sides** (a hull or a suit dark and shiny for some seconds where the water was) are the last step and the user's choice. Wet *sand* was built twice in M4 and the
   user took it out, so sand is left alone.
@@ -93,12 +93,52 @@ laid out in full; the others are fixed in what they build and how they are check
 `WaterDebugView`). New scene `contact` in `tests/wms`: films of a beach, a pillar, a boat at rest and one riding the swell, with the setting on and
 off; checks that off is the sea of before and that a boat at rest has no foam.
 
-**Step 3: people and small craft.** After the user's word on C7. First only the map's cost, measured with nothing drawn; then the look offline (a person
-who wades, swims and stands still; a craft of 4 m); then the scene `contact` with the same.
+**Step 3: ships without the simulation** (C7). The look is built offline and waits for the user's word (progress log). Then in the game: `HullWater` gets three
+values, off, light and simulated; light runs the kernels of `HullLightCS.hlsl` in `HullFluid`'s place on the same hull volume, box, height patch, foam map and spray list.
+Which preset gets it is decided by its cost there; planned is Medium, and Low if it stays within 2 fps. The scenes `boat` and `openboat` with it, beside the simulation. If it fails it
+switches off alone, like the simulation.
+
+**Step 3b: people and small craft.** The same waves on a finer grid round the camera, pushed by the list of C6. First only the cost, then the look offline (a person who
+wades, swims and stands still; a craft of 4 m); then the scene `contact` with the same.
 
 **Step 4: wet sides** (C9), if the user wants them.
 
 **Step 5: every preset, the cost and the docs.**
+
+## Ships without the simulation
+
+Built offline 2026-12-30: `tools/fluidbox/Shaders/HullLightCS.hlsl`, `LightWater.cs`; `fluid.py follow --light 1 --look top,bow,side --draw game`.
+
+- **It fills what the simulation fills:** the raw heights of the height patch and the pool of drops. Everything drawn from them is the same code.
+- **Waves:** a grid of 256 x 256 cells (0.5 m, as the simulation's) as a sum of waves. Each goes at its own speed as in deep water, worked out exactly in the spectrum, 30 steps a
+  second, so the wake has the right shape at every speed. The grid follows the ship by a turn of each wave, which blurs nothing.
+- **What pushes it:** the hull's draft over each cell. The sea is raised 4 m ahead of the bow, falls behind the corner of a blunt bow, and falls in at the stern. The three strengths were
+  fitted to the simulation's heights; they go by speed and draft, not by the boat.
+- **Foam:** drops thrown where the hull pushes water and where the stern tears it. Before a blunt bow they go with the ship for a moment, white up to a round edge; at a pointed one they leave
+  along its sides. Some fly up as spray, some go under as bubbles, the rest lies on the sea and gathers into streaks.
+
+Tried first and dropped: a layer of shallow water (one speed for all waves gives a wedge like a shock and no trough at the sides; agreement under 0.1).
+
+How well it agrees with the simulation, where 1 is the same (heights: the mean over 4 s; foam: smoothed over 1 m, one moment):
+
+| | Heights | Foam | Foam on the sea, simulated and light |
+|---|---|---|---|
+| Boat, 10 m/s | 0.83 | 0.82 | 592 and 468 m2 |
+| Boat, 5 m/s | 0.78 | 0.73 | 66 and 58 m2 |
+| Boat, 10 m/s, turning | 0.77 | 0.65 | 543 and 473 m2 |
+| Launch with a pointed bow, 10 m/s | 0.92 | 0.88 | 170 and 173 m2 |
+| Raft, 13 m/s | 0.82 | 0.76 | 906 and 672 m2 |
+| Skiff, 8 m/s | 0.84 | 0.59 | 283 and 208 m2 |
+| Frigate, 12 m/s (not used for the fit) | not compared | not compared | 1452 and 1475 m2 |
+
+GPU time on the GTX 1050 Ti, the boat at 10 m/s, both measured offline the same day: a step 3.38 ms simulated and 0.24 ms light, 30 a second; for each picture 0.67 and 0.16 ms. Worked out from that, not
+measured in the game: at 73 fps the light water takes 1 to 2 fps where the simulation takes about 11. Drawing the waves, foam and spray comes on top and is the same for both.
+
+What it cannot do, against the simulation: the bow wave never curls over and its foam lies flat, like a carpet, where the simulation's is a heap; less spray stands at the bow; in a turn the inner side is
+too white; the skiff's foam gathers elsewhere; nothing for ships that sink, fall in, or have a hole. On film it is steady where the simulation surges and settles, and a small white lump stands at
+the stern.
+
+![Left the simulation, right without it: the boat from above and from its bow, a pointed bow, a big ship](img/contact-light-ships.jpg)
 
 ## 5. Cost and settings
 
@@ -125,11 +165,14 @@ who wades, swims and stands still; a craft of 4 m); then the scene `contact` wit
 ## 7. Known limitations
 
 - The far side of a hull gets no foam at its foot while the hull hides that edge from the view: the shader only knows what lies behind the water.
-- Ripples will not bounce off hulls or the shore at first.
+- Ripples will not bounce off hulls or the shore at first. The light waves know no shore: they go on as over deep water.
 - No foam at the shore from under water, as today.
-- Ships from 6 m that lie still, and all but the one with the simulation, get foam but no ripples.
+- One ship at a time gets waves, simulated or light; the others only foam.
 
 ## Progress log
 
 - **2026-12-30, planned.** Read: `ShoreFoam` and the soft edge in `WaterPS.hlsl`, the mod's `WaterPhysicsComponentCharacter`, `SplashWatch`, and the game pictures
   of the scenes `shore`, `openboat`, `boat`, `shipshadow` and `boatwindow`. The pictures of people show splashes, not somebody standing or wading: that part goes by the code.
+- **2026-12-30, ships without the simulation, offline.** C7 decided by the user. Built and compared as told [above](#ships-without-the-simulation). On the way: `follow` had not compiled since the falling ships of M8 step 7e (`FELL` was
+  only known to real hulls); mended, and the offline tests now run it. The big ship's foam stopped dead along her side at first: she threw so many drops that the pool overwrote them after 1.5 s; now a drop stands for more
+  area on a bigger ship. Two runs of the simulation itself differ as much as before and after these changes, so those left it alone. Asked whether it looks realistic, the answer was: from above and from afar yes, close up not yet.

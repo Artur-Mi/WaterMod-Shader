@@ -52,6 +52,7 @@ namespace FluidBox
         {
             var m = new List<ShaderMacro> { new ShaderMacro(kernel, "1"), new ShaderMacro("SIM_REG", "b0"), new ShaderMacro("HULL_REG", "b1") };
             if (FieldMode) m.Add(new ShaderMacro("HULL_FIELD", "1"));
+            else m.Add(new ShaderMacro("FELL", "false"));       // no ship here that falls into the sea (HullField.hlsli)
             return m;
         }
 

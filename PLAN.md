@@ -48,7 +48,8 @@ The open sea's surface (FFT waves, light, reflections) was reworked on 2026-12-2
 times; a strip of sea in a window's waterline is still too dark: [sea-surface.md](docs/milestones/sea-surface.md).
 
 Next, asked for by the user on 2026-12-30: the contact of the water with people, ships and land, in place of the white
-ribbon of foam. Planned, nothing built: [contact.md](docs/milestones/contact.md).
+ribbon of foam, and waves and foam at ships without the simulation, for weaker graphics cards. The second is built offline,
+nothing is in the game: [contact.md](docs/milestones/contact.md).
 
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).

@@ -63,6 +63,8 @@ namespace FluidBox
         readonly bool levels;                   // --patchlevels 1: print the patch's heights
         public readonly StageTimer Prepare, Draw;
         readonly GameLook quads;
+        /// <summary>The heights come from it and not from the water's particles (follow --light 1).</summary>
+        public LightWater Light;
 
         public Look(Gpu gpu, Fluid fluid, Dictionary<string, string> o, int width, int height, bool game = false)
         {
@@ -178,6 +180,40 @@ namespace FluidBox
             return (all * Texel * Texel, half * Texel * Texel);
         }
 
+        /// <summary>The lowest and the highest point of the height patch as drawn (m).</summary>
+        public (double Low, double High) Heights()
+        {
+            var now = quads.ReadPatch(); double low = 0, high = 0;
+            for (int i = 0; i < now.Length; i += 4) { low = Math.Min(low, now[i]); high = Math.Max(high, now[i]); }
+            return (low, high);
+        }
+
+        float[] patchSum;
+        int patchSums;
+        /// <summary>--dump 1: the patch, added up for a mean.</summary>
+        public void AddUp()
+        {
+            var now = quads.ReadPatch();
+            if (patchSum == null) patchSum = new float[now.Length];
+            for (int i = 0; i < now.Length; i++) patchSum[i] += now[i];
+            patchSums++;
+        }
+
+        /// <summary>--dump 1: the mean patch, the last one and the foam map, for a look at them outside (floats, a line of what they are before them).</summary>
+        public void Dump(string path, Hull hull, float speed)
+        {
+            using (var f = new BinaryWriter(File.Create(path)))
+            {
+                var c = System.Globalization.CultureInfo.InvariantCulture;
+                string head = string.Join(" ", new[] { 2 * k.Nx, 2 * k.Nz, FoamSize, 0 }.Select(x => x.ToString())) + " " + string.Join(" ", new[] { k.Dx / 2, Texel, k.CornerX, k.CornerZ, k.BoxCos, k.BoxSin, k.FoamX, k.FoamZ, hull.X, hull.Z,
+                    hull.Length, hull.Beam, hull.Draft, speed, k.HullMost }.Select(x => x.ToString("R", c)));
+                f.Write(System.Text.Encoding.ASCII.GetBytes(head.PadRight(1023) + "\n"));
+                foreach (var x in patchSum) f.Write(x / patchSums);
+                foreach (var x in quads.ReadPatch()) f.Write(x);
+                foreach (var x in foamA.Read<float>()) f.Write(x);
+            }
+        }
+
         static int G(int n, int size) => (n + size - 1) / size;
 
         /// <summary>After every simulation frame, drawn or not: the foam map has a memory.</summary>
@@ -209,19 +245,23 @@ namespace FluidBox
             if (game)
             {
                 var q = quads;
+                int px = G(2 * k.Nx, 8), pz = G(2 * k.Nz, 8), at = 0;
+                if (Light != null) Light.Patch(q.Uavs[0]);
+                else
+                {
                 q.High.Clear();
                 Run(q.CsTop, G(k.Nx, 8), G(k.Nz, 8), 1, new[] { fluid.Flag.Srv, fluid.Open.Srv }, q.Top.Uav);
                 Run(q.CsSplat, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, q.Top.Srv }, q.High.Uav);
-                int px = G(2 * k.Nx, 8), pz = G(2 * k.Nz, 8), at = 0;
                 Run(q.CsPatch, px, pz, 1, new[] { q.High.Srv, q.Top.Srv }, q.Uavs[0]);
                 for (int i = 0; i < smooths + 4; i++) { Run(i < smooths ? q.CsSmooth : q.CsFill, px, pz, 1, new[] { q.Srvs[at] }, q.Uavs[1 - at]); at = 1 - at; }
+                }
                 Run(q.CsSlope, px, pz, 1, new[] { q.Srvs[at], q.Srvs[q.Now] }, q.Uavs[5 - q.Now]);
                 q.Now = 5 - q.Now;
                 Prepare.Mark("height patch");
                 if (levels) Console.WriteLine($"  t={time:0.0} " + q.Levels(at) + "; drawn " + q.Levels(q.Now));
                 q.ResetArgs();
                 Run(q.CsList, G(k.NumDiffuse, 256), 1, 1, new[] { fluid.Diffuse.Srv }, q.List.Uav, q.ArgsUav);
-                Run(q.CsListWater, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, q.Top.Srv }, q.List.Uav, q.ArgsUav);
+                if (Light == null) Run(q.CsListWater, G(k.Pool, 256), 1, 1, new[] { fluid.Particles.Srv, q.Top.Srv }, q.List.Uav, q.ArgsUav);
                 Prepare.Mark("spray list");
             }
             Prepare.End();

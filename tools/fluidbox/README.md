@@ -82,6 +82,10 @@ are), `--roof` (no air bubbles under the hull). `--swell SCALE` puts the hull on
 M8 (`follow`): `--field 4` gives the boat as the volume of distances the game uses (4 cells per block); `--offset 0.12`
 moves it off the cells' borders, where a real ship always is.
 
+Without the simulation (`follow --light 1`): the ship's waves and foam as weaker graphics cards get them (`LightWater.cs`, [contact.md](../../docs/milestones/contact.md#ships-without-the-simulation)),
+with `--look` and `--draw game`; `--lightfoam` (how much foam, 1). `--dump 1` writes the drawn heights (their mean over the last 4 s) and the foam map as floats into
+`out/<name>.dump`, to compare the two.
+
 P7 look (`follow`): `--look VIEWS` draws with the GPU renderer in place of the panels: views (commas) `chase`, `bow`,
 `side`, `top`, `wake`, and for the frigate `fbow`, `fside`, `fchase`; at `--shots TIMES` (s, commas; default the end), into
 `out/<name>-look.png`. `--film VIEW` writes every frame after `--from S` (3) as JPEG into `out/film-<name>/`; make a

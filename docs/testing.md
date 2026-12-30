@@ -5,7 +5,7 @@ that the sea is drawn, costs what it may and matches the mod's waves; whether it
 
 | | Command | Takes | Shows |
 |---|---|---|---|
-| Without the game | `python3 tests/run.py` | 5 s, 45 s after a shader change | Every shader permutation compiles, the plugin builds, the scripts of the game tests compile against the game, links in the docs lead somewhere, the prototype's still water stays still, a real ship's hull gets into the simulation where it lies and watertight rooms are dry up to the glass (`fluid.py field`) |
+| Without the game | `python3 tests/run.py` | 5 s, 45 s after a shader change | Every shader permutation compiles, the plugin builds, the scripts of the game tests compile against the game, links in the docs lead somewhere, the prototype's still water stays still, a real ship's hull gets into the simulation where it lies and watertight rooms are dry up to the glass (`fluid.py field`), and a ship's waves and foam without the simulation have about its size, with none at rest (`fluid.py follow --light 1`) |
 | In the game | `.venv/bin/python tests/run.py game [scene or group]` | 90 s for all scenes, and the start of the game | The plugin draws the sea in a test world made for it: cost, wave heights, log errors, pictures with it on and off |
 
 ## Tests in the game

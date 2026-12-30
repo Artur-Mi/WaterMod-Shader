@@ -127,7 +127,11 @@ namespace FluidBox
                 gpu.FieldMode = true;
                 gpu.Field = new FieldOnGpu(gpu, hull.Field, s.Nx * s.Nz);
             }
+            // --light 1: waves and foam without the simulation (LightWater.cs), to hold against it; --lightfoam: how much foam (1)
+            bool lighter = Program.F(o, "light", 0) > 0;
+            if (lighter) s.WhitePool = 1 << 16;
             var fluid = new Fluid(gpu, s, parts, hull);
+            var light = lighter ? new LightWater(gpu, fluid, Program.F(o, "lightfoam", 1)) : null;
             string name = $"p4-{boat}{(bow ? "" : "-box")}{(prow > 0 ? $"-prow{prow:0.#}" : "")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
                           $"-{(openFloor ? "openfloor" : "floor")}{depth:0.#}-dx{s.Dx:0.##}" +
                           (o.TryGetValue("tag", out var tag) ? "-" + tag : "");
@@ -143,6 +147,7 @@ namespace FluidBox
             var look = looking ? new Look(gpu, fluid, o, (int)Program.F(o, "width", 960), (int)Program.F(o, "height", 540), draw == "game") : null;
             // --draw both: the same moments drawn both ways, the reference above
             var look2 = looking && draw == "both" ? new Look(gpu, fluid, o, (int)Program.F(o, "width", 960), (int)Program.F(o, "height", 540), true) : null;
+            if (looking) look.Light = light;
             var shots = (o.TryGetValue("shots", out var sh) ? sh : (seconds - 0.01f).ToString(System.Globalization.CultureInfo.InvariantCulture)).Split(',')
                 .Select(x => (int)Math.Round(float.Parse(x, System.Globalization.CultureInfo.InvariantCulture) * rate)).ToArray();
             string filmDir = Path.Combine(outDir, "film-" + name);
@@ -228,7 +233,8 @@ namespace FluidBox
                     // In the box the hull keeps still; its velocity is its world velocity in the box's axes.
                     hull.Vx = v; hull.Vz = 0; hull.YawRate = yawRate;
                     fluid.WantPot = frame == frames && sub == substeps - 1;
-                    fluid.Step(frame > rate ? timer : null);
+                    if (light != null) light.Step(wx, wz, yaw1, cornerX, cornerZ, frame > rate ? timer : null);
+                    else fluid.Step(frame > rate ? timer : null);
                 }
                 if (hull.Holed && breached && frame % (int)rate == 0) HoldReport(fluid, hull, frame / rate - breach, ref handHeld);
                 if (frame % (int)rate == 0 && o.ContainsKey("trace"))
@@ -253,6 +259,11 @@ namespace FluidBox
                 {
                     look.Update(frame / rate, 1 / rate, cornerX, cornerZ, boxYaw, wx, wz);
                     look2?.Update(frame / rate, 1 / rate, cornerX, cornerZ, boxYaw, wx, wz);
+                    if (o.ContainsKey("dump") && frame > frames - 4 * rate)
+                    {
+                        look.AddUp();
+                        if (frame == frames) look.Dump(Path.Combine(outDir, name + ".dump"), hull, speed);
+                    }
                     if (film && frame > filmFrom)
                     {
                         if (filmView.Contains(","))
@@ -299,6 +310,7 @@ namespace FluidBox
                 Console.WriteLine($"GPU time per step:\n{timer.Report()}\nper simulated frame:\n{look.Prepare.Report()}\nper picture ({look.Draw.Frames}):\n{look.Draw.Report()}");
                 var (all, half) = look.Foam();
                 Console.WriteLine($"foam on the sea: {all:0} m2 in all, {half:0} m2 at least half white");
+                if (light != null) { var (low, high) = look.Heights(); Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "heights drawn: {0:0.00} to {1:0.00} m", low, high)); }
                 if (look2 != null) { Console.WriteLine($"the game's way, per simulated frame:\n{look2.Prepare.Report()}\nper picture:\n{look2.Draw.Report()}"); look2.Dispose(); }
                 if (rows.Count > 0) { Views.Grid(rows).Save(Path.Combine(outDir, name + "-look.png")); Console.WriteLine("Wrote out/" + name + "-look.png"); }
                 if (film) Console.WriteLine($"Wrote {filmed} frames to out/film-{name}");

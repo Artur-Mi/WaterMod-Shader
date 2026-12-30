@@ -96,6 +96,26 @@ namespace FluidBox
             }
         }
 
+        /// <summary>All four numbers of each texel of the patch as drawn, row by row.</summary>
+        public float[] ReadPatch()
+        {
+            var d = tex[Now].Description; d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read;
+            var all = new float[4 * d.Width * d.Height];
+            using (var copy = new Texture2D(gpu.Device, d))
+            {
+                gpu.Ctx.CopyResource(tex[Now], copy);
+                var box = gpu.Ctx.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                var row = new short[4 * d.Width];
+                for (int y = 0; y < d.Height; y++)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(box.DataPointer + y * box.RowPitch, row, 0, row.Length);
+                    for (int i = 0; i < row.Length; i++) all[y * row.Length + i] = Half(row[i] & 0xffff);
+                }
+                gpu.Ctx.UnmapSubresource(copy, 0);
+            }
+            return all;
+        }
+
         static float Half(int u)
         {
             int e = u >> 10 & 31, m = u & 1023;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the plugin and of the fluid prototype. Guide: docs/testing.md
 
-    python3 tests/run.py                    without the game, about a minute: shaders, build, scripts, docs, still water
+    python3 tests/run.py                    without the game, about a minute: shaders, build, scripts, docs, still water, light water
     python3 tests/run.py doctor             what the tests in the game would find here. Changes nothing
     python3 tests/run.py setup              adds this folder to Pulsar's plugins (game closed; keeps copies of its files)
     .venv/bin/python tests/run.py game      a quick look in the running game, or in one it starts: 5 scenes
@@ -78,6 +78,21 @@ def hulls():
     return [] if "field: ok" in text else [x[5:] for x in text.splitlines() if x.startswith("FAIL")] or ["it did not run to its end: " + text.strip()[-400:]]
 
 
+def light():
+    """A ship's waves and foam without the simulation (tools/fluidbox/LightWater.cs): the boat at 10 m/s has a bow wave, a trough and foam of about the simulation's size, at rest nothing."""
+    wrong = []
+    for speed, least, most, high, low in (("10", 330, 650, (0.3, 0.6), (-1.0, -0.5)), ("0", 0, 1, (0, 0.01), (-0.01, 0))):
+        command, env = fluid.windows_command(fluid.FLUIDBOX, "follow", "--boat", "boat", "--speed", speed, "--seconds", "6", "--light", "1", "--look", "top", "--draw", "game", "--width", "160", "--height", "90", "--tag", "test")
+        text = subprocess.run(command, env=env, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+        foam, heights = re.search(r"foam on the sea: (\d+) m2", text), re.search(r"heights drawn: (-?[0-9.]+) to (-?[0-9.]+) m", text)
+        if not foam or not heights:
+            return ["the light water did not run to its end: " + text.strip()[-400:]]
+        area, down, up = int(foam[1]), float(heights[1]), float(heights[2])
+        if not (least <= area <= most and high[0] <= up <= high[1] and low[0] <= down <= low[1]):
+            wrong.append(f"light water at {speed} m/s: {area} m2 of foam, heights {down} to {up} m")
+    return wrong
+
+
 def judge_water(text):
     rows = [(float(a), float(b), float(c)) for a, b, c in re.findall(r"t=\s*([0-9.]+) s\s+surface\s+([0-9.]+) mm\s+volume\s+([+-]?[0-9.]+) %", text)]
     if not rows or rows[-1][0] < 5:
@@ -86,10 +101,10 @@ def judge_water(text):
 
 
 def offline(verbose):
-    fluid.build_fluidbox()                    # before the others: two of them use it
+    fluid.build_fluidbox()                    # before the others: three of them use it
     if not fluid.WINDOWS:
         fluid.windows_command(fluid.FLUIDBOX)
-    checks = {"shaders": shaders, "build": build, "scripts of the game tests": scripts, "links in the docs": docs, "still water": water, "hull shapes": hulls}
+    checks = {"shaders": shaders, "build": build, "scripts of the game tests": scripts, "links in the docs": docs, "still water": water, "hull shapes": hulls, "light water": light}
 
     def timed(check):
         begin = time.time()

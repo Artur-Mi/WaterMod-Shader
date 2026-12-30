@@ -254,6 +254,9 @@ namespace FluidBox
 
         void SetK() => gpu.SetConstants(cb, ref k);
 
+        /// <summary>A step of the light water (LightWater.cs) in place of this one's: its number and the constants.</summary>
+        public void CountStep() { k.Frame = stepCount++; k.MovePending = 0; SendConstants(); }
+
         /// <summary>One step. The hull's state (position, velocity) is what it is at the end of the step: the caller
         /// moves it first.</summary>
         public void Step(StageTimer t = null)
