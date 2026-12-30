@@ -38,6 +38,9 @@ cbuffer HullField : register(HULL_REG)
     float4 RoomHigh;    // w: 0 the simulation's water, 1 the level it has calmed down to
     float4 RoomPlane;   // x: that level (m over the box's floor), or from how deep a sinking ship's air boils up (m); y: the room's number in DryCells, or for how long a ship has been going under (s); z: over 0: the box is around a room, 1 where its sea is the real one, less the further it has gone down with the room; 0: around a ship, -1: where one goes under, -2: that box took over a room's water; w: the box's height (m)
 };
+#define FELL (RoomPlane.z < -1.1 && RoomPlane.z > -1.4)     // that ship falls into the sea (step 7e): -1.25
+#define FELL_LUMPS RoomLow.z                                // how much larger than usual its drops are (1: up to 90 m of waterline)
+#define FELL_THROWS RoomLow.w                               // and how fast its size lets it throw water: the root of g times its width
 #define FOAM_N 512      // texels each way
 #define FOAM_TEXEL (0.25 * (SwellCell.w & 255))     // m: 0.25, and larger around a long ship that goes under
 #define FOAM_BEFORE (0.25 * (SwellCell.w >> 8))

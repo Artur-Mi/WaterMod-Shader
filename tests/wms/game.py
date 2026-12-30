@@ -342,6 +342,13 @@ Console.Write(string.Join("|", "height=" + N(p.Length() - (double)Get(Sea, "Radi
   "fore=" + N(wet[0]), "aft=" + N(wet[1]), "top=" + N(top), "sealed=" + string.Join(",", holds.Select(h => Boat.IsRoomAtPositionAirtight(h[h.Length / 2]))), "lift=" + N((double)Get(f, "Lift")), "tons=" + N(Boat.Physics.Mass / 1000)));
 """
 
+# Lifts it so far that its lowest point is this high over the calm sea, its bow up by so many degrees, and lets go
+DROP_SHIP = """
+double a = $bow$ * Math.PI / 180; var m = MatrixD.CreateTranslation(-Mid) * MatrixD.CreateRotationZ(a); var box = (BoundingBoxD)Boat.PositionComp.LocalAABB;
+double low = box.GetCorners().Min(c => Vector3D.Transform(c, m).Y); m *= MatrixD.CreateTranslation(0, $height$ - low, 0) * Place($place$);
+for (int i = 0; i < 2; i++) { Boat.PositionComp.SetWorldMatrix(m); Boat.Physics.LinearVelocity = Vector3.Zero; Boat.Physics.AngularVelocity = Vector3.Zero; yield return null; }
+"""
+
 # A camera that goes with it: level, x its way ahead, or fixed to its blocks (from the middle of the first block)
 FOLLOW = """
 for (int i = 0; i < 4; i++)
@@ -1332,6 +1339,64 @@ def _under_in_time(text):
     return faults, waits
 
 
+FALL_AFTER = 0.3          # s: from when the plugin sees her fall until she touches (Fall.Lead)
+
+
+def _falls_in_time(text):
+    """(faults, seconds): from the log, how long after a ship was seen to fall into the sea the water around her was simulated."""
+    at = lambda line: sum(float(x) * s for x, s in zip(re.search(r" (\d+):(\d+):([\d.]+) - ", line).groups(), (3600, 60, 1)))
+    began, waits = None, []
+    for line in text.splitlines():
+        if "] Hull water: '" in line and "falls into the sea" in line:
+            if began is not None: waits.append(None)
+            began = at(line)
+        elif "] Hull water: a ship falls into the sea; box" in line and began is not None:
+            waits.append(round(at(line) - began, 2))
+            began = None
+    if began is not None: waits.append(None)
+    late = [x for x in waits if x is None or x > FALL_AFTER]
+    return [f"the water around a falling ship came late or not at all (after {', '.join('never' if x is None else f'{x} s' for x in late)}; {FALL_AFTER} s are allowed)"] if late else [], waits
+
+
+def _ship_fall(mcp, scene, folder, log):
+    """(faults, numbers): a ship that floats by herself is lifted and dropped, level and bow first; a film of each, and the frame rate at rest and while she falls in."""
+    wrong, at = _afloat(mcp)
+    if wrong: return wrong, {"afloat": at}
+    faults, now = [], {"afloat": at}
+    rate = lambda ticks: float(_told(mcp, RATE.replace("$ticks$", str(ticks)))["fps"])
+    for name, eye, target, height, bow in (("level", scene.eye, scene.target, 12, 3), ("bowfirst", scene.eye, scene.target, 12, -25), ("near", (4, 1.8, -20), (0, 2.5, 0), 12, 3), ("below", (0, -5, -24), (0, -2, 0), 12, 3)):
+        frames, start = folder / "frames" / name, log.stat().st_size
+        frames.mkdir(parents=True)
+        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+        mcp.run(WAIT, timeout=60, ticks=240)
+        mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=False)
+        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=height, bow=bow)
+        lies = []
+        for _ in range(16):
+            mcp.run(WAIT, timeout=60, ticks=45)
+            lies.append(_told(mcp, FERRY_LIES)["height"])
+        seen, state = _told(mcp, SHOT), _told(mcp, FLOOD)
+        _video(frames, folder / f"{name}.mp4")
+        wrong, waits = _falls_in_time(log.read_bytes()[start:].decode("utf-8", "replace"))
+        now[name] = {"pictures": seen["taken"], "simulated after": waits, "her middle": ", ".join(lies)}
+        faults += [f"{name}: {x}" for x in wrong]
+        if len(waits) != 1: faults.append(f"{name}: she fell once, the plugin saw {len(waits)} falls")
+        if state["flood_failed"] == "True": faults.append(f"{name}: hull water switched itself off"); break
+        mcp.run(WAIT, timeout=60, ticks=600)
+    # What it costs, with no pictures taken: at rest, then from just before she touches
+    mcp.run(AIM, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
+    mcp.run(FPS, fps=1000)
+    try:
+        mcp.run(WAIT, timeout=60, ticks=240)
+        now["fps at rest"] = rate(240)
+        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=12, bow=3)
+        mcp.run(WAIT, timeout=60, ticks=80)
+        now["fps while she falls in"] = [rate(60) for _ in range(5)]
+    finally:
+        mcp.run(FPS, fps=60)
+    return faults, now
+
+
 def _splash(mcp, scene, folder):
     """(faults, numbers): what falls into the sea makes a splash of the plugin's and no puff of the mod's; a film of each, and the frame rate with many."""
     faults, now = [], {}
@@ -1564,7 +1629,11 @@ def run(mcp, scene, log):
             wrong, numbers = _water_hole(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
-        if scene.sinking:
+        if scene.ship_fall:
+            wrong, numbers = _ship_fall(mcp, scene, folder, log)
+            faults += wrong
+            now.update(numbers)
+        elif scene.sinking:
             wrong, numbers = (_film_liner if scene.liner else _film if scene.film else _sinking)(mcp, scene, folder)
             faults += wrong
             now.update(numbers)

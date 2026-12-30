@@ -372,10 +372,15 @@ public sealed class HullState
     /// <summary>The sea closes over it (<see cref="Plunge"/>): how much of the water around all of it shows, 0 to 1, and which time that is.</summary>
     public readonly float Sinks;
     public readonly int SinkNumber;
+    /// <summary>That began as it fell into the sea (<see cref="Fall"/>).</summary>
+    public readonly bool Fell;
+    /// <summary>It is still in the air: there is no water around it yet.</summary>
+    public readonly bool Above;
 
-    public HullState(long gridId, long planetId, HullField field, uint renderId, MatrixD world, Vector3 velocity, Vector3 spin, Vector3I ahead, Vector3I up, float sinks = 0, int sinkNumber = 0)
+    public HullState(long gridId, long planetId, HullField field, uint renderId, MatrixD world, Vector3 velocity, Vector3 spin, Vector3I ahead, Vector3I up, float sinks = 0, int sinkNumber = 0,
+        bool fell = false, bool above = false)
     {
-        Sinks = sinks; SinkNumber = sinkNumber;
+        Sinks = sinks; SinkNumber = sinkNumber; Fell = fell; Above = above;
         GridId = gridId; PlanetId = planetId; Field = field; RenderId = renderId; World = world;
         Velocity = velocity; Spin = spin; Ahead = ahead; Up = up;
     }

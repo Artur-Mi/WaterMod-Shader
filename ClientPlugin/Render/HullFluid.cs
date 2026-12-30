@@ -469,7 +469,7 @@ public static class HullFluid
 
     // ---- the spray in the air (step 7; drawn by HullSpray)
 
-    private const int SprayMost = 16384;        // SPRAY_MOST (HullSpray.hlsli)
+    private const int SprayMost = 32768;        // SPRAY_MOST (HullSpray.hlsli)
 
     /// <summary>After every step of a real ship: all that flies, in one list, and how many quads that makes.</summary>
     private static void ListSpray(MyRenderContext rc)
@@ -782,7 +782,7 @@ public static class HullFluid
     /// <param name="seconds">of game time since the last frame</param>
     private static bool PrepareShip(WaterSnapshot[] waters, double seconds)
     {
-        if (!Find(HullShape.Current, waters))
+        if (!Find(HullShape.Current, waters) || ship.Above)
             return false;
         var f = ship.Field;
         Vector3 size = f.Max - f.Min;
@@ -837,11 +837,11 @@ public static class HullFluid
                 TakeWater();
             else
                 Release();
-            tooWide = !box.LayOutSinking(ship, shipWater, shipWorld, fine, goesOn ? taken.Lay : (HullBox.Lay?)null);
+            tooWide = !box.LayOutSinking(ship, shipWater, shipWorld, fine, goesOn ? taken.Lay : (HullBox.Lay?)null, ship.Fell);
             if (tooWide)
                 DropTaken();
             Log.Info(tooWide ? "Hull water: too large a ship to simulate how it goes under"
-                : $"Hull water: a ship goes under; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m" + (goesOn ? ", with the water that ran into her hold" : ""));
+                : $"Hull water: a ship {(ship.Fell ? "falls into the sea" : "goes under")}; box {box.Nx} x {box.Ny} x {box.Nz} cells of {box.Dx} m" + (goesOn ? ", with the water that ran into her hold" : ""));
         }
         float change = 4 * (float)seconds;
         sinkShown += MathHelper.Clamp(ship.Sinks - sinkShown, -change, change);
@@ -1116,7 +1116,7 @@ public static class HullFluid
                 box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
             if (real)
                 seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
-            stepTime.SetSpeed(inRoom ? BurstSpeed : sinking ? SinkSpeed : real ? SpeedInBox() : ProbeSpeed, box.Dx);
+            stepTime.SetSpeed(inRoom ? BurstSpeed : sinking ? box.Falls ? Math.Max(SinkSpeed, Math.Abs(Vector3D.Dot(ship.Velocity, box.Y))) : SinkSpeed : real ? SpeedInBox() : ProbeSpeed, box.Dx, sinking && box.Falls);
             stepTime.Add(seconds);
             if (starting)
             {

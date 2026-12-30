@@ -1438,10 +1438,13 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 //   K_WHITEEMIT:   per water cell with particles, the potentials (trapped air, crest, kinetic energy) and the
 //                  detached-water test; new secondary particles into the ring pool.
 // A secondary particle: float4 (position in cells, life in s; dead at <= 0), float4 (velocity m/s, kind).
+#define KIND_CROWN -1     // spray that a ship throws up as it falls into the sea (step 7e): heavier drops, that fly on over the box and beyond its sides
 #define KIND_SPRAY 0
 #define KIND_FOAM 1
 #define KIND_BUBBLE 2
 #define VENT_LIFE 10      // s: lives longer than this are those of air that streams out of a ship (Vent), and end here
+#define CROWN_LIFE 6      // s, and how old such a drop is says how it is drawn
+static const float CrownBeyond = 24;        // m beyond the box's sides that they, and the foam where they come down, may lie
 float LifeLeft(float life) { return life > VENT_LIFE ? life - VENT_LIFE : life; }
 struct Diffuse { float4 PosLife; float4 VelKind; };
 #ifdef HULL_FIELD
@@ -1641,7 +1644,26 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float3 v = Turn(d.VelKind.xyz, BoxMove.x, BoxMove.y);
     float life = d.PosLife.w;
     float kind = KindAt(x);
-    if (kind == KIND_SPRAY)
+    float2 past = max(-x.xz, x.xz - N.xz) * Dx;
+    bool beyond = FELL && max(past.x, past.y) > 0;
+    [branch] if (d.VelKind.w == KIND_CROWN && (v.y > 0 || kind == KIND_SPRAY))
+    {
+        // Whole lumps of water at first: the air holds back the small ones among them only
+        kind = KIND_CROWN;
+        float heavy = (Hash(id.x + 5) & 0xffffff) / 16777216.0, fall = lerp(24, 11, heavy * heavy);
+        v.y -= Gravity * Dt;
+        v *= 1 / (1 + Gravity * length(v) * Dt / (fall * fall));
+        life -= Dt;
+    }
+    else if (d.VelKind.w == KIND_CROWN || beyond)
+    {
+        // Come down: foam where it fell. Beyond the box's sides the sea is calm
+        if (d.VelKind.w == KIND_CROWN) life = lerp(2, 7, Rand(id.x * 31u + 7u));
+        kind = beyond ? KIND_FOAM : kind;
+        v = 0;
+        life -= Dt;
+    }
+    else if (kind == KIND_SPRAY)
     {
         // Quadratic air drag with terminal speed WhiteMisc.x: dv/dt = -g |v| v / vt^2 (implicit).
         v.y -= Gravity * Dt;
@@ -1667,7 +1689,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     }
     bool dead = life <= 0 || life > VENT_LIFE - 2 && life <= VENT_LIFE;
     // (Around a ship that goes under they live under the band of particles, too: the grid knows how the water moves there)
-    if (any(x < 0) || any(x >= (float3)N) || x.y < BandY && !SINKS) { dead = true; InterlockedAdd(WCounter[1], 1); }
+    bool gone = any(x < 0) || any(x >= (float3)N);
+    [flatten] if (FELL) gone = x.y < 0 || max(past.x, past.y) > CrownBeyond || x.y >= N.y && kind != KIND_CROWN;
+    if (gone || x.y < BandY && !SINKS) { dead = true; InterlockedAdd(WCounter[1], 1); }
     else if (NumPrims > 0 && HullSdf(x * Dx) < 0) { dead = true; InterlockedAdd(WCounter[2], 1); }
     d.PosLife = float4(x, dead ? 0 : life);
     d.VelKind = float4(v, kind);
@@ -1712,6 +1736,42 @@ RWStructuredBuffer<uint> WCounter : register(u1);
 #if defined(POT)
 RWStructuredBuffer<float4> Pot : register(u2);
 #endif
+#ifdef HULL_FIELD
+// Step 7e: the water that shoots out from under a hull that comes down on it, along the waterline: a sheet much thinner than a cell, so the grid
+// has none of it. By how fast the hull comes down there; torn into fingers some metres wide.
+static const float CrownRate = 75;     // new drops per cell at the waterline and second, for cells of half a metre
+void Crown(int3 c, uint seed)
+{
+    float3 pm = ((float3)c + 0.5) * Dx;
+    float away = HullSdf(pm), down = -HullVelAt(pm).y, hit = saturate((down - 2) / 8) * max(1, down / 14);
+    if (hit <= 0 || away > 1.6 * Dx) return;
+    float e = 0.5 * Dx;
+    float3 g = float3(HullSdf(pm + float3(e, 0, 0)) - HullSdf(pm - float3(e, 0, 0)), HullSdf(pm + float3(0, e, 0)) - HullSdf(pm - float3(0, e, 0)), HullSdf(pm + float3(0, 0, e)) - HullSdf(pm - float3(0, 0, e)));
+    float side = length(g.xz) / max(length(g), 1e-4);
+    if (side < 0.5) return;     // under it
+    down = min(down, 1.15 * sqrt(down * FELL_THROWS));      // a narrow hull throws less high than a wide one
+    float2 n = g.xz / max(length(g.xz), 1e-4), along = float2(-n.y, n.x);
+    // A finger stays where it is on the hull and dies down and comes up again
+    float at = dot(pm.xz, along) / 2.2, f = frac(at); int place = (int)floor(at);
+    float finger = lerp(Rand((uint)(place + 512) * 73856093u ^ (uint)(Frame / 24) * 83492791u), Rand((uint)(place + 513) * 73856093u ^ (uint)(Frame / 24) * 83492791u), f * f * (3 - 2 * f));
+    int many = min((int)floor(CrownRate / (FELL_LUMPS * FELL_LUMPS) * (Dx / 0.5) * hit * (0.35 + 1.3 * finger) * Dt + Rand(seed)), 24), first;
+    if (many <= 0) return;
+    InterlockedAdd(WCounter[0], (uint)many, first);
+    [loop] for (int m = 0; m < many; m++)
+    {
+        uint s = seed * 31u + (uint)m * 97u;
+        // Most of it stays low; a few strands out of each finger fly far over the rest
+        float fast = Rand(s + 4); fast = (0.25 + 0.75 * fast + 0.45 * fast * fast * fast * fast) * (0.5 + 0.65 * finger);
+        float steep = lerp(0.75, 1.4, Rand(s + 5));
+        float3 v = float3(n.x, 0, n.y) * cos(steep) + float3(0, sin(steep), 0);
+        v = v * (fast * down) + float3(along.x, 0, along.y) * ((Rand(s + 6) - 0.5) * 0.25 * down);
+        Diffuse d;
+        d.PosLife = float4((float3)c + float3(Rand(s + 1), 1 + Rand(s + 2), Rand(s + 3)) + float3(n.x, 0, n.y) * 0.5, CROWN_LIFE);
+        d.VelKind = float4(v, KIND_CROWN);
+        Parts[((uint)first + (uint)m) & (uint)(NumDiffuse - 1)] = d;
+    }
+}
+#endif
 static const float CollarWide = 2.5, CollarRate = 70;     // cells; new particles per cell and second
 static const float RoomTorn = 0.16, SeaTorn = 0.10;
 static const float WashTorn = 0.24, BoilTorn = 0.20, AirTorn = 0.10;
@@ -1748,6 +1808,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     }
 #endif
     if (count == 0 || cv.w <= 0) return;
+#ifdef HULL_FIELD
+    [branch] if (FELL && CellN[i].w > 0) Crown(c, (uint)i * 17u + (uint)Frame * 2654435761u);
+#endif
     float3 vi = cv.xyz;
     float ek = 0.5 * dot(vi, vi);
     float phiK = Clamp01(ek, WhiteTauB.x, WhiteTauB.y);
@@ -1822,7 +1885,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
             collar = max(shoots > 0 ? collar : 0, falls * max(wash, boil));
         }
         else if (falls > 0 && away < 1.5 * Dx)
-            collar = AirTorn * falls;       // bubbles that stream off her
+            collar = AirTorn * falls * (FELL ? 1 + 4 * saturate((-HullVelAt(pm).y - 2) / 8) : 1);       // bubbles that stream off her
     }
 #endif
     if (phiK <= 0 && collar <= 0) return;   // calm water makes nothing, detached or not (a lone particle poking out of a calm surface)
@@ -1897,6 +1960,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #define PATCH_MOST HullSpin.w
 #define PATCH_ROOM (RoomPlane.z > 0)
 #define PATCH_SINKS (RoomPlane.z < 0)
+#define PATCH_FELL FELL
 #define PATCH_DEPTH(c) HullSdf((float3(c) + 0.5) * Dx)
 #define PATCH_STEEL(c) (HullSdf((float3(c) + 0.5) * Dx) < 0)
 #define PATCH_FALLS(c) max(-HullVelAt((float3(c) + 0.5) * Dx).y, 0)     // m/s
@@ -1929,6 +1993,7 @@ float ToSides(float2 b)
     float2 size = N.xz * Dx;
 #ifdef HULL_FIELD
     // Around a room, where a ship goes under and over a wreck the foam spreads over the open sea, on all sides. Before a room's hole there is less of that
+    [branch] if (FELL) return smoothstep(-CrownBeyond, 0.3 - CrownBeyond, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
     [branch] if (RoomPlane.z != 0) return smoothstep(0, AROUND_ROOM ? 3 : 4, min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)));
 #endif
     return smoothstep(0, 5, size.x - b.x) * smoothstep(0, 4, min(b.y, size.y - b.y));
@@ -1979,7 +2044,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 {
     if ((int)id.x >= NumDiffuse) return;
     Diffuse d = Parts[id.x];
-    if (d.PosLife.w <= 0) return;
+    if (d.PosLife.w <= 0 || d.VelKind.w < -0.5) return;
     // Spray counts as foam: it is thrown up where the water breaks, and the water under it is white
     bool foam = d.VelKind.w < 1.5;
     float3 m = float3(d.PosLife.xz * Dx, 1);
@@ -2053,6 +2118,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     [branch] if (AROUND_ROOM && !OverRoom(b, 0)) down = lerp(0.3, 5, RoomPlane.z);
     float2 follow = 1 - exp(-FoamParams.w * (now > old ? 60 : down));
     float2 kept = old * exp(-FoamParams.w / float2(FoamFade, FoamFade * 0.5));
+    [flatten] if (FELL) kept = max(kept, lerp(old, now, follow));      // of what it threw up some comes down beyond the box
     New[c] = lerp(kept, lerp(old, now, follow), inside);
 }
 #endif
@@ -2275,6 +2341,14 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     if (q.PosLife.w <= 0 || q.VelKind.w > 0.5) return;
     b = q.PosLife.xyz * Dx; v = q.VelKind.xyz;
     o.Strength = saturate(LifeLeft(q.PosLife.w) * 2); o.Size = 0.26 + 0.16 * any;
+    bool crown = q.VelKind.w < -0.5;
+    float old = CROWN_LIFE - q.PosLife.w;
+    [flatten] if (crown)
+    {
+        // Lumps that tear apart as they fly; the small ones among them (see K_DIFFUSE) hang in the air as mist
+        o.Size = FELL_LUMPS * lerp(0.3, 0.75, any) * (1 + (any > 0.7 ? 1.0 : 0.35) * min(old, 1.5));
+        o.Strength = saturate(old / 0.05) * exp(-0.5 * old) * (any > 0.7 ? 0.35 : 1.5);
+    }
 #elif SOURCE == 2
     if ((int)id.x >= NumDiffuse) return;
     Diffuse q = Parts[id.x];
@@ -2321,6 +2395,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 #endif
     // Nothing pops at the box's sides
     float2 size = N.xz * Dx;
+#if SOURCE == 0
+    if (!crown)
+#endif
     o.Strength *= saturate(min(min(b.x, size.x - b.x), min(b.z, size.y - b.z)) / 2);
 #if SOURCE == 2
     o.Strength *= inRoom ? 1 - RoomHigh.w : ToSides(b.xz);
@@ -2330,12 +2407,19 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         if (ShutSdf(float3(b.x, b.y + SwellAt(b.xz).x, b.z)) > 0) return;      // the drops in the room only: its floor is no deck
         o.Strength *= 1 - RoomHigh.w;
     }
+#if SOURCE == 0
+    else if (!crown) o.Strength *= ToSides(b.xz) * OffDeck(b);
+#else
     else o.Strength *= ToSides(b.xz) * OffDeck(b);
+#endif
 #endif
     o.Strength *= min(pow(Dx / 0.5, 3), 1);      // with finer cells a drop stands for less water
     if (o.Strength <= 0.01) return;
 #if SOURCE != 2
     o.Mist = smoothstep(7, 16, length(v));          // only fast water is torn into mist
+#if SOURCE == 0
+    [flatten] if (crown) o.Mist = any > 0.7 ? 6 : 0.4;
+#endif
 #endif
     o.Pos = float3(b.x, b.y + SwellAt(b.xz).x, b.z);
     o.Vel = v - float3(1, 0, 1) * (HullAt0.xyz + cross(HullSpin.xyz, b)) - float3(PatchParams.w, 0, 0);

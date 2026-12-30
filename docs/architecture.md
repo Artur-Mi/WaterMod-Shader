@@ -89,6 +89,8 @@ ClientPlugin/
                              Numbers only: the prototype checks it
     HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
     Plunge.cs                M8 step 7c: when the sea closes over that ship, and how much of that water shows. Numbers only: the prototype checks it
+    Fall.cs                  M8 step 7e: when that ship falls into the sea, from just before it touches until it lies calm. Numbers only: the prototype
+                             checks it
     SplashWatch.cs           M8 step 7d, game thread: the small things near the camera that go through the sea's surface, each a splash; leaves the
                              mod's puff out there: a prefix on the game's MyParticlesManager.TryCreateParticleEffect, put on at the start
     Splash.cs                M8 step 7d: one such splash, and how all of them go to the shaders. Numbers only: the prototype checks it

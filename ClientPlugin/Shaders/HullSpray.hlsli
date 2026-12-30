@@ -6,7 +6,7 @@
 
 #include "HullField.hlsli"
 
-#define SPRAY_MOST 16384
+#define SPRAY_MOST 32768
 #define BUBBLES_MOST 32768
 
 // Box metres with the swell on them (y from the box's floor), m/s against the ship; 36 bytes

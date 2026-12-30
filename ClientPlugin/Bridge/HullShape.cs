@@ -39,6 +39,10 @@ public static class HullShape
     private static bool haveLast;
     private static uint renderId;
     private static Plunge plunge;
+    private static Fall fall;
+    private static bool fell;           // the box that is there now came for a fall
+    private const int LookForFalls = 10;
+    private const double FallsSoon = 2.5;           // s until it touches: enough to read its blocks
     private static int plunges;
     private static float lastSwell;
 
@@ -73,7 +77,12 @@ public static class HullShape
         haveLast = false;
         renderId = uint.MaxValue;
         plunge = default;
+        fall = default;
+        fell = false;
     }
+
+    /// <summary>The water around all of it is simulated: it falls into the sea, or that closes over it. It stays the one until then.</summary>
+    private static bool Busy => plunge.Running || fall.Running;
 
     /// <summary>The sea closes over a ship there now, and the water around all of it is simulated (<see cref="HullState.SinksBy"/>).</summary>
     public static bool SinksBy(Vector3D place, double reach) => current?.SinksBy(place, reach) ?? false;
@@ -115,10 +124,12 @@ public static class HullShape
         }
         Vector3D eye = camera.Position;
         // One that goes under stays the one until the sea has closed over it, however deep it is by then
-        if (grid != null && (grid.Closed || grid.MarkedForClose || !plunge.Running && !Touches(grid, waters, out _) || Score(grid, eye) <= 0))
+        if (grid != null && (grid.Closed || grid.MarkedForClose || !Busy && !Touches(grid, waters, out _) && !Falls(grid, waters, out _) || Score(grid, eye) <= 0))
             Drop();
-        if (tick % LookEvery == 0 && !plunge.Running && (grid == null || tick - chosenAt >= KeepTicks))
-            Choose(eye, waters);
+        if (tick % LookEvery == 0 && !Busy && (grid == null || tick - chosenAt >= KeepTicks))
+            Choose(eye, waters, false);
+        else if (tick % LookForFalls == 0 && !Busy)
+            Choose(eye, waters, true);      // that one does not wait
         if (grid == null)
             return;
 
@@ -128,7 +139,8 @@ public static class HullShape
         bool goesOn = haveLast;
         haveLast = true;
 
-        if (!Touches(grid, waters, out var water))
+        bool touches = Touches(grid, waters, out var water);
+        if (!touches && !Falls(grid, waters, out water))
             foreach (var w in waters)
                 if (w.PlanetId == planetId) water = w;
         if (water == null)
@@ -144,10 +156,11 @@ public static class HullShape
             renderId = RenderRoot(grid);
         if (built != null)
             FollowPlunge(water, world, seaUp, velocity, spin, goesOn);
-        current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up, plunge.Strength, plunges);
+        current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up,
+            Math.Max(plunge.Strength, fall.Strength), plunges, fell, !touches && !Busy);
     }
 
-    // ---- when it goes under (D26)
+    // ---- when it falls into the sea (D28), and when it goes under (D26)
 
     private static void FollowPlunge(WaterSnapshot water, MatrixD world, Vector3D seaUp, Vector3 velocity, Vector3 spin, bool goesOn)
     {
@@ -165,20 +178,46 @@ public static class HullShape
         lastSwell = swell;
         MatrixD back = MatrixD.Transpose(world);
         Vector3 localUp = (Vector3)Vector3D.TransformNormal(seaUp, back), localSpin = (Vector3)Vector3D.TransformNormal(spin, back);
-        bool before = plunge.Running;
+        bool before = plunge.Running, busy = Busy;
         // Along the sea goes its middle: the grid's origin, at one end of it, swings round as that end stands up
         Vector3 along = velocity + (Vector3)Vector3D.Cross(spin, Vector3D.TransformNormal((field.Min + field.Max) / 2, world));
+        float sideways = (along - (Vector3)seaUp * Vector3.Dot(along, (Vector3)seaUp)).Length();
+        float low = float.MaxValue, high = float.MinValue;
+        Reach(field.Upper, localUp, ref low, ref high);
+        Reach(field.Lower, localUp, ref low, ref high);
+        // How fast its middle falls: one end of a ship that turns over is faster
+        float middle = rise - rate + Vector3.Dot(Plunge.Turning(localSpin, localUp), (field.Min + field.Max) / 2);
+        bool falls = fall.Running;
+        fall.Next(low + (float)height, high + (float)height, middle, sideways, 1f / MyEngineConstants.UPDATE_STEPS_PER_SECOND);
+        if (fall.Running && !falls)
+            Log.Info($"Hull water: '{grid.DisplayName}' falls into the sea at {-middle:F0} m/s, {low + height:F1} m over it");
         plunge.Next(up.X + up.Y + up.Z > 0 ? field.Upper : field.Lower, localUp, (float)height, rise - rate, Plunge.Turning(localSpin, localUp),
-            (along - (Vector3)seaUp * Vector3.Dot(along, (Vector3)seaUp)).Length(), 1f / MyEngineConstants.UPDATE_STEPS_PER_SECOND, Plunge.Boils(field.Max - field.Min));
+            sideways, 1f / MyEngineConstants.UPDATE_STEPS_PER_SECOND, Plunge.Boils(field.Max - field.Min));
+        // The water of a fall stays the same when the sea then closes over the ship
+        if (Busy && !busy)
+        {
+            plunges++;
+            fell = fall.Running;
+        }
         if (plunge.Running == before)
             return;
-        if (plunge.Running) plunges++;
         Log.Info($"Hull water: the sea {(plunge.Running ? "closes" : "has closed")} over '{grid.DisplayName}'");
+    }
+
+    private static void Reach(Vector3[] points, Vector3 up, ref float low, ref float high)
+    {
+        foreach (var p in points)
+        {
+            float h = Vector3.Dot(up, p);
+            low = Math.Min(low, h);
+            high = Math.Max(high, h);
+        }
     }
 
     // ---- which ship (D7)
 
-    private static void Choose(Vector3D eye, IReadOnlyList<WaterSnapshot> waters)
+    /// <param name="falling">only one that is about to fall into the sea</param>
+    private static void Choose(Vector3D eye, IReadOnlyList<WaterSnapshot> waters, bool falling)
     {
         found.Clear();
         var sphere = new BoundingSphereD(eye, MaxDistance);
@@ -190,7 +229,7 @@ public static class HullShape
             if (!(e is MyCubeGrid g) || g == grid || g.Closed || g.MarkedForClose || g.IsPreview || g.BlocksCount == 0)
                 continue;
             double score = Score(g, eye);
-            if (score <= most || !Touches(g, waters, out _))
+            if (score <= most || (falling || !Touches(g, waters, out _)) && !Falls(g, waters, out _))
                 continue;
             most = score;
             best = g;
@@ -217,17 +256,40 @@ public static class HullShape
         return Math.Max(speed, 0.5) * width / Math.Max(distance, 5);
     }
 
-    private static bool Touches(MyCubeGrid g, IReadOnlyList<WaterSnapshot> waters, out WaterSnapshot water)
+    /// <summary>It comes down on the sea so soon that its shape is wanted now (D28).</summary>
+    private static bool Falls(MyCubeGrid g, IReadOnlyList<WaterSnapshot> waters, out WaterSnapshot water)
     {
-        Vector3D centre = g.PositionComp.WorldAABB.Center;
-        MatrixD m = g.WorldMatrix;
-        Vector3 half = g.PositionComp.LocalAABB.HalfExtents;
+        water = null;
+        if (g.Physics == null || g.IsStatic)
+            return false;
+        Vector3 velocity = g.Physics.LinearVelocity;
         foreach (var w in waters)
         {
-            Vector3D dir = centre - w.Center;
-            double r = dir.Normalize();
-            double height = r - w.Radius - Vector3D.Dot(dir, w.TideDirection) * w.TideHeight;
-            double reach = Math.Abs(Vector3D.Dot(m.Right, dir)) * half.X + Math.Abs(Vector3D.Dot(m.Up, dir)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, dir)) * half.Z;
+            double over = OverSea(g, w, out double reach, out Vector3D dir) - reach;
+            if (Fall.Until(over, Vector3D.Dot(velocity, dir), g.Physics.Gravity.Length()) > FallsSoon || over <= 0)
+                continue;
+            water = w;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>How high its middle is over the calm sea, and how far it reaches from there up and down (m).</summary>
+    private static double OverSea(MyCubeGrid g, WaterSnapshot w, out double reach, out Vector3D dir)
+    {
+        MatrixD m = g.WorldMatrix;
+        Vector3 half = g.PositionComp.LocalAABB.HalfExtents;
+        dir = g.PositionComp.WorldAABB.Center - w.Center;
+        double r = dir.Normalize();
+        reach = Math.Abs(Vector3D.Dot(m.Right, dir)) * half.X + Math.Abs(Vector3D.Dot(m.Up, dir)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, dir)) * half.Z;
+        return r - w.Radius - Vector3D.Dot(dir, w.TideDirection) * w.TideHeight;
+    }
+
+    private static bool Touches(MyCubeGrid g, IReadOnlyList<WaterSnapshot> waters, out WaterSnapshot water)
+    {
+        foreach (var w in waters)
+        {
+            double height = OverSea(g, w, out double reach, out _);
             double swell = w.HasWaveTimer ? w.WaveHeight * w.WaveHeightMultiplier : 0;
             if (Math.Abs(height) < reach + Math.Abs(swell) + 0.5)
             {

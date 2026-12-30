@@ -140,11 +140,15 @@ public sealed class HullBox
     // ---- the box where a ship goes under (D26)
 
     private const float Around = 9, SinkDepth = 8, SinkAir = 3;     // m of sea around the hull, of box under and over the sea
+    private const float FallHighest = 1.3f;                         // m: as Highest, where a ship falls into the sea
+    private static float AroundFall(float length) => MathHelper.Clamp(length / 2, Around, 14);      // there the waves run out further
     private const float SinkHighest = 0.8f;                         // m: as Highest, for the sea that closes over a deck
     /// <summary>The box lies still where a ship goes under, and lets it go down through its floor.</summary>
     public bool Sinks;
+    /// <summary>That ship falls into the sea: FELL in the shaders.</summary>
+    public bool Falls;
     private Vector3D sinkMiddle, sinkAlong;
-    private float sinkSeconds, boils;
+    private float sinkSeconds, boils, throws, lumps;
     /// <summary>How deep a box that takes water over has particles (m): deeper than the hole in the sea is drawn.</summary>
     public const float TakenDeep = 4;
 
@@ -181,8 +185,10 @@ public sealed class HullBox
 
     /// <summary>All of the hull as it lies now and as it would lie level, with sea around it. False: too large.</summary>
     /// <param name="old">a box whose water it takes over (<see cref="TakeOver"/>): it covers that one too, if there are cells enough</param>
-    public bool LayOutSinking(HullState ship, WaterSnapshot water, in MatrixD world, bool fine, in Lay? old = null)
+    /// <param name="falls">it falls into the sea (step 7e): the box comes before it</param>
+    public bool LayOutSinking(HullState ship, WaterSnapshot water, in MatrixD world, bool fine, in Lay? old = null, bool falls = false)
     {
+        Falls = falls;
         haveLast = InRoom = false;
         Sinks = true;
         sinkSeconds = 0;
@@ -206,10 +212,16 @@ public sealed class HullBox
         MatrixD m = world;
         float Reach(Vector3D axis) => (float)(Math.Abs(Vector3D.Dot(m.Right, axis)) * half.X + Math.Abs(Vector3D.Dot(m.Up, axis)) * half.Y + Math.Abs(Vector3D.Dot(m.Backward, axis)) * half.Z);
         float length = Vector3.Dot(half, Vector3.Abs(new Vector3(ship.Ahead))), beam = half.X + half.Y + half.Z - length - Vector3.Dot(half, Vector3.Abs(new Vector3(ship.Up)));
+        float around = falls ? AroundFall(2 * length) : Around;
+        float halfLength = length, halfBeam = beam;
         length = 2 * (Math.Max(length, Reach(X)) + Around);
         beam = 2 * (Math.Max(beam, Reach(Z)) + Around);
+        // Water is thrown no faster than what lies beside a hull so wide can give way (as Splash.Of for small things)
+        throws = falls ? (float)Math.Sqrt(9.81 * 2 * halfBeam) : 0;
+        // The drops drawn at once are so many at most (SPRAY_MOST): along a waterline of more than 90 m fewer and larger ones
+        lumps = falls ? (float)Math.Pow(Math.Max(4 * (halfLength + halfBeam) / 90, 1), 0.42) : 0;
         H.RoomLow = H.RoomHigh = Vector4.Zero;
-        Highest = SinkHighest;
+        Highest = falls ? FallHighest : SinkHighest;
         if (old != null)
         {
             Vector2 low = new Vector2(-length / 2, -beam / 2), high = -low;
@@ -227,7 +239,7 @@ public sealed class HullBox
                 return true;
             }
         }
-        return FitsSinking(length, beam, fine);
+        return falls && FitsSinking(length + 2 * (around - Around), beam + 2 * (around - Around), fine) || FitsSinking(length, beam, fine);
     }
 
     private bool FitsSinking(float length, float beam, bool fine)
@@ -242,7 +254,7 @@ public sealed class HullBox
             Ny = rest + Cells(SinkAir, dx);
             Nz = Cells(beam, dx);
             H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
-            H.RoomPlane = new Vector4(boils, 0, -1, Ny * dx);
+            H.RoomPlane = new Vector4(boils, 0, Falls ? -1.25f : -1, Ny * dx);
             if ((long)Nx * Ny * Nz <= (fine ? MaxFineCells : MaxCells))
                 return true;
         }
@@ -408,6 +420,11 @@ public sealed class HullBox
         lastY = Y;
         lastZ = Z;
         haveLast = true;
+        if (Sinks)
+        {
+            H.RoomLow.Z = lumps;        // FELL_LUMPS, FELL_THROWS; 0 where none fell
+            H.RoomLow.W = throws;
+        }
     }
 
     /// <summary>Once a frame, before <see cref="Place"/>; seconds of game time since the last.</summary>
@@ -451,6 +468,7 @@ public sealed class HullBox
     public struct StepTime
     {
         public const double Shortest = 1.0 / 30, Longest = 1.0 / 20;    // s, of a usual step; looked at offline from 1/30 to 1/20
+        private const double ShortestInFall = 1.0 / 60;                 // for a second or two only
         private const double Most = 1.0 / 16, CellsInAStep = 0.8;
         private double since, late, shortest;                           // the smaller cells of HullWaterDetail.Fine need shorter steps
         /// <summary>What a step should take at the ship's speed (s): how often they are due. Set by <see cref="SetSpeed"/>.</summary>
@@ -459,9 +477,9 @@ public sealed class HullBox
         public double Now;
         public void Reset() { since = 0; late = 1; Now = Usual; }
         /// <summary>speed: of the hull through the water, where it is fastest (m/s); dx: a cell (m). Before anything else.</summary>
-        public void SetSpeed(double speed, double dx)
+        public void SetSpeed(double speed, double dx, bool falls = false)
         {
-            shortest = Shortest * Math.Min(dx / 0.5, 1);
+            shortest = (falls ? ShortestInFall : Shortest) * Math.Min(dx / 0.5, 1);
             Usual = MathHelper.Clamp(CellsInAStep * dx / Math.Max(speed, 0.01), shortest, Longest);
         }
         /// <summary>Game time that went by. A long gap is no measure of the pace.</summary>

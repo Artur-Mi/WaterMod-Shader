@@ -31,6 +31,8 @@ namespace FluidBox
             public ShaderResourceView Patch;    // the sea before the hole
             public ShaderResourceView Bubbles;  // the bubbles in the water (K_SPRAYLIST SOURCE 2)
             public int BubbleCount;
+            public ShaderResourceView Drops;    // the spray (SOURCE 0 and 1)
+            public int DropCount;
             public HullBox.Lay? From;           // --handover: this box lies where the ship goes under, and took over the water of that one
         }
 
@@ -611,10 +613,20 @@ namespace FluidBox
         /// <summary>As HullFluid.ListBubbles: the bubbles and foam of this moment, in a list of their own.</summary>
         protected static void ListBubbles(Gpu gpu, Fluid fluid, FieldOnGpu its, ShaderResourceView foam, Moment m)
         {
-            const int most = 32768;     // BUBBLES_MOST
+            m.BubbleCount = List(gpu, fluid, its, 32768, out m.Bubbles, "bubbles and flecks of foam under water", ("2", fluid.Diffuse, foam, null));     // BUBBLES_MOST
+        }
+
+        /// <summary>As HullFluid.ListSpray: the drops, and the water itself where it flies.</summary>
+        protected static void ListSpray(Gpu gpu, Fluid fluid, FieldOnGpu its, ShaderResourceView top, Moment m)
+        {
+            m.DropCount = List(gpu, fluid, its, 32768, out m.Drops, "drops of spray", ("0", fluid.Diffuse, null, null), ("1", fluid.Particles, top, fluid.Count.Srv));     // SPRAY_MOST
+        }
+
+        static int List(Gpu gpu, Fluid fluid, FieldOnGpu its, int most, out ShaderResourceView srv, string what, params (string source, GpuBuffer from, ShaderResourceView t1, ShaderResourceView t2)[] of)
+        {
             bool was = gpu.FieldMode;
             gpu.FieldMode = true;
-            var kernel = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "2"));
+            var kernels = of.Select(x => x.source == "1" ? gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", x.source), ("PFMT", "48")) : gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", x.source))).ToArray();
             gpu.FieldMode = was;
             var c = gpu.Ctx.ComputeShader;
             var list = gpu.StructuredStride(36, most, null);
@@ -624,19 +636,22 @@ namespace FluidBox
             using (var read = new SharpDX.Direct3D11.Buffer(gpu.Device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
             {
                 gpu.Ctx.ClearUnorderedAccessView(argsUav, new RawInt4(0, 0, 0, 0));
-                c.Set(kernel);
-                c.SetConstantBuffer(0, fluid.SimCb); c.SetConstantBuffer(1, fluid.HullCb);
-                c.SetShaderResource(0, fluid.Diffuse.Srv); c.SetShaderResource(1, foam); c.SetShaderResource(8, its.Swell.Srv); c.SetShaderResource(9, its.Srv); c.SetSampler(2, its.Linear);
-                c.SetUnorderedAccessView(0, list.Uav); c.SetUnorderedAccessView(1, argsUav);
-                gpu.Ctx.Dispatch((fluid.Diffuse.Count + 255) / 256, 1, 1);
-                c.SetUnorderedAccessView(0, null); c.SetUnorderedAccessView(1, null);
-                c.SetShaderResource(0, null); c.SetShaderResource(1, null);
+                for (int i = 0; i < of.Length; i++)
+                {
+                    c.Set(kernels[i]);
+                    c.SetConstantBuffer(0, fluid.SimCb); c.SetConstantBuffer(1, fluid.HullCb);
+                    c.SetShaderResource(0, of[i].from.Srv); c.SetShaderResource(1, of[i].t1); c.SetShaderResource(2, of[i].t2); c.SetShaderResource(8, its.Swell.Srv); c.SetShaderResource(9, its.Srv); c.SetSampler(2, its.Linear);
+                    c.SetUnorderedAccessView(0, list.Uav); c.SetUnorderedAccessView(1, argsUav);
+                    gpu.Ctx.Dispatch(((of[i].source == "1" ? fluid.NumParticles : of[i].from.Count) + 255) / 256, 1, 1);
+                    c.SetUnorderedAccessView(0, null); c.SetUnorderedAccessView(1, null);
+                    c.SetShaderResource(0, null); c.SetShaderResource(1, null); c.SetShaderResource(2, null);
+                }
                 gpu.Ctx.CopyResource(args, read);
                 gpu.Ctx.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None, out var stream);
                 var n = new int[4]; stream.ReadRange(n, 0, 4); gpu.Ctx.UnmapSubresource(read, 0);
-                m.Bubbles = list.Srv;
-                m.BubbleCount = Math.Min(n[1], most);
-                Console.WriteLine($"    {n[1]} bubbles and flecks of foam under water" + (n[1] > most ? $", {most} drawn" : ""));
+                srv = list.Srv;
+                Console.WriteLine($"    {n[1]} {what}" + (n[1] > most ? $", {most} drawn" : ""));
+                return Math.Min(n[1], most);
             }
         }
 

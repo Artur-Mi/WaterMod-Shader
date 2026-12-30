@@ -195,6 +195,20 @@ float Over(int2 c)
     c = clamp(c, 0, PN - 1);
     float2 b = (c + 0.5) * Dx * 0.5; float edge = min(min(b.x, PATCH_BOX.x - b.x), min(b.y, PATCH_BOX.y - b.y));
     float h = Steady(c);
+#if defined(PATCH_SINKS)
+    // The sea that rushes back in at a ship that fell runs up its sides: a white heap a metre wide, like snow. So beside it the sea is little higher than 4 m off;
+    // the wave that rolls away keeps its height
+    [branch] if (PATCH_FELL)
+    {
+        float3 p = float3(b.x, PATCH_REST, b.y); float away = HullSdf(p);
+        [branch] if (away < 4)
+        {
+            float2 g = float2(HullSdf(p + float3(0.5, 0, 0)) - HullSdf(p - float3(0.5, 0, 0)), HullSdf(p + float3(0, 0, 0.5)) - HullSdf(p - float3(0, 0, 0.5)));
+            float off = Steady(c + (int2)round(g / max(length(g), 1e-3) * (4 - max(away, 0)) / (0.5 * Dx))), most = lerp(0.3, 3, smoothstep(1, 4, away));
+            [flatten] if (h > off) h = off + most * (1 - exp((off - h) / most));
+        }
+    }
+#endif
     h = Low(h) * smoothstep(CalmLow, CalmHigh, abs(h)) * smoothstep(0.3, EdgeFade, edge);
 #if defined(PATCH_ROOM)
     if (PATCH_ROOM) h *= RoomPlane.z;       // a box that has gone down with its room holds a sea of its own
