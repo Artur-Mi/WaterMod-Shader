@@ -95,7 +95,7 @@ Since then Low has the soft shade in the water, too: 0.2 to 0.35 ms offline. In 
 **Beside the boat all of these are probably too good for High and Ultra:** the test boat hung up to 1.5 m too high for part of each round ([testing.md](testing.md)), where she makes little foam. With her in the water all the way (`lightwave`, 2026-12-30, High): 74 fps without the ship's water, 55 with the simulation, 64 with the light water.
 Since then the foam and waves at a ship cost 59 % less to draw offline ([contact.md](milestones/contact.md#progress-log)); worked out: 3 to 4 fps more beside the boat, on every preset with ship water. Played once since (`lightwave`): 71 fps without the ship's water, 56 with the simulation, 64 with the light water. The sea without a ship was slower in that run too, so the gain is not proven in the game.
 
-**More ships** (`OtherShips`, 2026-12-30): offline, drawing eight ships' light water costs 0.94 ms more than one ship's at most, and a step of each about 0.7 ms in the game, 30 a second near the camera and 15 beyond 60 m. Worked out, not measured in the game yet: 5 to 7 fps for four others near a simulated ship ([contact.md](milestones/contact.md#all-ships)).
+**More ships** (`OtherShips`, 2026-12-30): offline, drawing eight ships' light water costs 0.94 ms more than one ship's at most, and a step of each about 0.7 ms in the game, 30 a second near the camera and 15 beyond 60 m. In the game (`fleet`, four boats seen from above): 61 fps without ships' water, 54 with one light ship, 49 with four, 48 with one simulated, 44 with one simulated and three light ([contact.md](milestones/contact.md#all-ships)).
 
 ## Where the time goes, and what could cut it
 

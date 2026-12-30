@@ -628,6 +628,10 @@ foreach (var at in new[] { new Vector2D(14, -30), new Vector2D(-30, 28), new Vec
 FLEET_WATER = WAKE[:WAKE.index("var middle = Boat")] + """
 Console.Write(string.Join("|", Boats.Select((b, i) => "boat" + (i + 1) + "=" + WaterOf(b) + " " + N((float)seen(b.PositionComp.WorldAABB.Center)))) + "|far=" + N((float)seen(Boat.PositionComp.WorldAABB.Center + Boat.WorldMatrix.Right * 700)) + "|failed=" + ShipWaterFailed);
 """
+# The same for five seconds, a sprite at each boat in every tick: how many of them would show
+FLEET_SLIPS = WAKE[:WAKE.index("var middle = Boat")] + """
+int slips = 0; for (int i = 0; i < 300; i++) { slips += Boats.Count(b => seen(b.PositionComp.WorldAABB.Center) > 0); yield return null; } Console.Write("slips=" + slips);
+"""
 FLEET_WAYS = {"none": "HullWater=false", "one light": "HullWater=true;HullDetail=Light;OtherShips=0", "all light": "HullWater=true;HullDetail=Light;OtherShips=3",
               "one simulated": "HullWater=true;HullDetail=Normal;OtherShips=0", "one simulated, three light": "HullWater=true;HullDetail=Normal;OtherShips=3"}
 FLEET_WANTED = {"none": "none none none none", "one light": "light none none none", "all light": "light light light light",
@@ -655,6 +659,9 @@ def _fleet(mcp, scene, folder):
         if kinds != sorted(FLEET_WANTED[way].split()): faults.append(f"{way}: the boats have {' '.join(kinds)}")
         if float(state["far"]) != 2: faults.append("the mod's wake foam is left out far from all of them, too")
         if state["failed"] == "True": return faults + ["the water of the ships switched itself off"], now
+        if way in ("all light", "one simulated, three light"):
+            now["slips, " + way] = int(_told(mcp, FLEET_SLIPS)["slips"])
+            if now["slips, " + way]: faults.append(f"{way}: {now['slips, ' + way]} of 1200 of the mod's sprites would show at the boats")
         if way == "all light":
             now.update(x.split("=", 1) for x in mcp.run(WATER_TIME, timeout=60).split("|"))
             if not 0.9 < float(now["water_time"]) < 1.1: faults.append("the light water does not keep up with the game")

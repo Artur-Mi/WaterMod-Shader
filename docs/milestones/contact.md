@@ -5,7 +5,7 @@ foam does not cut anymore." No milestone of its own number: like [the sea's surf
 [M8](m8-hull-water.md), before the release (M9).
 
 **Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin,
-first for one ship at a time (`HullDetail` Light), now for up to eight (C10; built, not played in the game yet). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. No preset sets it yet, and the user has not said whether it looks right. The other steps are not begun.
+first for one ship at a time (`HullDetail` Light), now for up to eight (C10; four boats at once played in the game the same day, `fleet`). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. No preset sets it yet, and the user has not said whether it looks right. The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -287,3 +287,22 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   - Found on reading the code again: the mod's wake sprites would have come through now and then, as the render side takes back which ships have foam for a moment of every frame. The hiding holds on for 15 ticks now. Whether it does what it should at every ship is for the game to show (`fleet`).
 
 ![Offline, left only one ship with waves and foam, right all of them: from above, and 60 m off](img/contact-all-ships.jpg)
+
+- **2026-12-30, every ship, played in the game (`fleet`, passed at the first run).** Four boats of 22 x 8 m in one circle at 8 to 12 m/s, seen from 52 m up, 1440 x 900 on the GTX 1050 Ti; three turns, the middle one:
+
+  | Water at the ships | fps | each turn | the sea's GPU time |
+  |---|---|---|---|
+  | none | 60.8 | 56.8 to 61.2 | 6.73 ms |
+  | one light | 53.6 | 51.6 to 56.4 | 7.51 ms |
+  | all four light | 48.8 | 48.4 to 51.2 | 7.97 ms |
+  | one simulated | 48.4 | 48.4 to 48.8 | 7.57 ms |
+  | one simulated, three light | 43.6 | 41.6 to 44.8 | 8.35 ms |
+
+  - Three more ships cost 5 fps, with either kind at the first; four light ships cost what one simulated ship costs. The view from high up is a dear one: compare within the table.
+  - Each boat had the water the settings say. The light water kept the game's time (1.006, 30 steps a second). No error in the log.
+  - One of the mod's own wake sprites, made at each boat, was gone wherever a boat had our foam, and as the mod made it at the others and 700 m off. That was one sprite for each setting; `fleet` has since a check of every tick for five seconds, which has not run. The boats are moved by the test, not by
+    thrusters, so the mod makes no wakes there by itself: a ship under her own power at over 10 m/s has not been looked at.
+  - Not a fault: with one ship only, the picture from above also has a little foam at another boat's bow. The camera had just moved, and she had become the first ship 0.2 s before.
+  - How it looks is for the user to say.
+
+![In the game: no water of ours at the ships, one ship, all four from above and from near](img/contact-fleet-game.jpg)
