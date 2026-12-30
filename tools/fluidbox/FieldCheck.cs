@@ -150,7 +150,7 @@ namespace FluidBox
         static void Shapes()
         {
             var rnd = new Random(1);
-            var boat = HullBox.TestBoat();
+            var boat = TestBoat.Field();
             // The prototype's boat is the same one, made of exact boxes and a wedge
             var exact = Hull.Blocky("boat", 20, 7.5f, 1.5f, true);
             double faces = 0, slope = 0, wrongSide = 0;
@@ -225,7 +225,7 @@ namespace FluidBox
             var rnd = new Random(seed);
             Vector3D Any() => Vector3D.Normalize(new Vector3D(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
             var solid = new[] { new BoundingBox(new Vector3(-1.25f), new Vector3(18.75f, 3.75f, 6.25f)) };
-            var field = thin ? ThinDeck(out solid) : HullBox.TestBoat();
+            var field = thin ? ThinDeck(out solid) : TestBoat.Field();
             const double radius = 60000;
             const float speed = 0.1f, scale = 3;     // 2.5 times the usual speed, so that the swell's rise counts
             var centre = Any() * 1e6;

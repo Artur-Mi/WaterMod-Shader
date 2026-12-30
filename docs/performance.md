@@ -26,7 +26,8 @@ Medium sits between Low and High (0.8 ms, as `GpuTimer` reports it). M7 set its 
    lights the local-light copy's stand-in.
 2. Keep the camera still and turn `CostSweep` on. It steps through Low, Medium, High, Ultra, then High with one feature
    changed at a time (no refraction, no SSR, no caustics, no ripples, no glow, mesh 3, no local lights, lights on the
-   surface only, no light shadows), 3 s per window with the first window after each change discarded. It logs each step
+   surface only, no light shadows, no dry rooms, and at last without the ship's spray and without her water, which show only beside one under way with
+   `HullWater` on), 3 s per window with the first window after each change discarded. It logs each step
    and turns itself off, without touching the saved settings.
 3. Compare High with `High-again` in the same sweep: that is the noise. It was up to 0.7 ms in one M7 sweep and
    0.14 ms in another.
@@ -61,7 +62,7 @@ Local lights ([M7 log](milestones/m7-local-lights.md#progress-log)), GTX 1050 Ti
 
 Hull water ([M8 log](milestones/m8-hull-water.md#progress-log)), the simulation alone with nothing drawn, GTX 1050 Ti,
 in game 2026-12-27: 4.5–4.9 ms per step at 30 steps a second, about 2.4 ms per frame at 60 frames per second. It does not
-depend on the resolution. Measure with `HullWaterProbe` or `tests/run.py game hullcost`.
+depend on the resolution. Measured then with a made-up boat, a probe that is gone since M8 step 8; `tests/run.py game bowwave` measures it with a real one.
 
 These times move with the GPU's clock: in that run the sea's own pass got faster (6.7 to 4.9 ms) when the simulation gave
 the GPU more to do. Compare numbers only at the same load, or record the clock.

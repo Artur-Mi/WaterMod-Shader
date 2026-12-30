@@ -93,7 +93,6 @@ public class Config : INotifyPropertyChanged
     private bool localLightShadows = true;
     private float lightScatter = 1f;
     private bool costSweep = false;
-    private bool hullWaterProbe = false;
     private bool applyingPreset;
     private static bool loading;
 
@@ -341,13 +340,6 @@ public class Config : INotifyPropertyChanged
     {
         get => costSweep;
         set => SetField(ref costSweep, value);
-    }
-
-    [Checkbox(description: "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming; the first start compiles for a while.")]
-    public bool HullWaterProbe
-    {
-        get => hullWaterProbe;
-        set => SetField(ref hullWaterProbe, value);
     }
 
     [Checkbox(description: "Draw each water sphere outline and the mod's surface points around the camera")]

@@ -27,8 +27,7 @@ In the plugin's config dialog, group "Debug":
 | Setting | What it does |
 |---|---|
 | `DebugView` | Shows one term of the shading instead of the final colour (below) |
-| `GpuTiming` | Times the sea passes with GPU timestamps and logs a 5 s average and max |
-| `HullWaterProbe` | M8: runs the hull water simulation with a made-up boat and draws nothing. With `GpuTiming` on, the log gets `GPU HullWater: ...` every 5 s: both halves of a step, the whole step, and how much water is alive. The first start compiles for a while |
+| `GpuTiming` | Times the sea passes with GPU timestamps and logs a 5 s average and max. Beside a ship under way also `GPU HullWater: ...`: both halves of a step of the simulation, the whole step, and how much water is alive |
 | `CostSweep` | With `GpuTiming` on and the camera still: steps through the presets and High with one feature off, logs each, then turns itself off. Never changes the saved settings |
 | `DebugDraw` | Cyan grid on each water sphere at its radius, red markers at the mod's own surface points, yellow links between |
 | `ParityProbe` | Every 5 s logs the error of the GPU wave function against the mod's (see [testing.md](testing.md#parity-probe)) |

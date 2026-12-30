@@ -480,32 +480,6 @@ def _black_patch(picture):
     return 100 * small.histogram()[0] / (180 * 112)
 
 
-def _hull(mcp, most):
-    """(faults, numbers): the hull water probe off and on, at the frame rate the machine can do."""
-    read = lambda: dict(x.split("=", 1) for x in mcp.run(HULL, timeout=20).split("|"))
-    mcp.run(FPS, fps=1000)
-    try:
-        mcp.run(WAIT, timeout=60, ticks=660)                 # two windows of the timer: the last is clean
-        off = read()
-        mcp.run('Configure("HullWaterProbe=true");', timeout=20)
-        for _ in range(20):                                  # the kernels compile first
-            mcp.run(WAIT, timeout=60, ticks=300)
-            on = read()
-            if float(on["step"]) > 0 or on["hull_failed"] == "True":
-                break
-        mcp.run(WAIT, timeout=60, ticks=960)
-        on = read()
-    finally:
-        mcp.run(FPS, fps=60)
-    step, worst = float(on["step"]), float(on["worst_half"])
-    frame_off, frame_on = (1000 / max(float(x["fps"]), 1) for x in (off, on))
-    numbers = {"hull_step_ms": step, "hull_worst_half_ms": worst, "frame_ms_off": round(frame_off, 2), "frame_ms_on": round(frame_on, 2),
-               "frame_grew_ms": round(frame_on - frame_off, 2), "timer_says_ms": round(30 * step / max(float(on["fps"]), 1), 2), "sea_ms_off": off["sea"], "sea_ms_on": on["sea"]}
-    if on["hull_failed"] == "True" or not step:
-        return ["the hull water did not run"], numbers
-    return [f"a step costs {step} ms, {most} are allowed"] if step > most else [], numbers
-
-
 def _colours(picture):
     """Pixels of the debug view HullWater by colour (WaterPS.hlsl, HullWaterView)."""
     import io
@@ -610,6 +584,7 @@ def _bow_wave(mcp, scene, folder):
         mcp.run(FPS, fps=60)
     for name, shot in zip(("switch_on", "switch_off", "switch_off2"), shots):
         (folder / f"{name}.jpg").write_bytes(shot)
+    if float(now["step_ms"]) > scene.hull_ms: faults.append(f"a step of the ship's water costs {now['step_ms']} ms, {scene.hull_ms} are allowed")
     now["wake_off"] = wake()["wake_here"]
     if float(now["wake_off"]) != 2:
         faults.append("without the ship's own foam the mod's wake foam should be back")
@@ -819,6 +794,7 @@ foreach (var how in $order$.Split(','))
 
 
 # As LEVELS: with everything, without the tint of glass under the sea, and without dry rooms (the sea stands in the hold)
+PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure("Quality=" + how); for (int i = 0; i < $warm$;').replace("i < 60;", "i < 150;")
 WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
 
 
@@ -1405,37 +1381,35 @@ def _ship_fall(mcp, scene, folder, log):
     return faults, now
 
 
+def _film_drops(mcp, scene, folder, faults, now, name, eye, target, drops, eyes=False, settings="Splashes=true", ours=True):
+    """A film of things that fall into the sea one after the other: each must make a splash of the plugin's and no puff of the mod's."""
+    frames = folder / "frames" / name
+    frames.mkdir(parents=True)
+    mcp.run(SWEEP, timeout=20)
+    mcp.run(SET, timeout=20, pairs=settings)
+    mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
+    mcp.run(WAIT, timeout=60, ticks=420)                 # what fell before is over
+    if drops[0][0] == "person": mcp.run(DROP, timeout=30, kind="person", at=drops[0][1], height=drops[0][2], hold=HELD)
+    before = _told(mcp, SPLASHES)
+    mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=eyes)
+    for kind, at, height in drops:
+        mcp.run(DROP, timeout=30, kind=kind, at=at, height=height, hold=2)
+        mcp.run(WAIT, timeout=60, ticks=270)
+    seen, after = _told(mcp, SHOT), _told(mcp, SPLASHES)
+    made = int(after["made"]) - int(before["made"])
+    _video(frames, folder / f"{name}.mp4")
+    now[name] = {"made": made, "drawn": seen["drawn"], "puffs": seen["puffs"], "pictures": seen["taken"]}
+    if after["failed"] == "True": faults.append(f"{name}: splashes switched themselves off")
+    if ours and (made < len(drops) or int(seen["drawn"]) < 1): faults.append(f"{name}: {len(drops)} things fell in, {made} splashes were made, at most {seen['drawn']} drawn at once")
+    if ours and seen["puffs"] != "0": faults.append(f"{name}: the mod's puff shows too")
+    if not ours and int(seen["drawn"]) > 0: faults.append(f"{name}: splashes although they are off")
+
+
 def _splash(mcp, scene, folder):
     """(faults, numbers): what falls into the sea makes a splash of the plugin's and no puff of the mod's; a film of each, and the frame rate with many."""
     faults, now = [], {}
-
-    def film(name, eye, target, drops, eyes=False, settings="Splashes=true", ours=True):
-        frames = folder / "frames" / name
-        frames.mkdir(parents=True)
-        mcp.run(SWEEP, timeout=20)
-        mcp.run(SET, timeout=20, pairs=settings)
-        mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
-        mcp.run(WAIT, timeout=60, ticks=420)                 # what fell before is over
-        if drops[0][0] == "person": mcp.run(DROP, timeout=30, kind="person", at=drops[0][1], height=drops[0][2], hold=HELD)
-        before = _told(mcp, SPLASHES)
-        mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=eyes)
-        for kind, at, height in drops:
-            mcp.run(DROP, timeout=30, kind=kind, at=at, height=height, hold=2)
-            mcp.run(WAIT, timeout=60, ticks=270)
-        seen, after = _told(mcp, SHOT), _told(mcp, SPLASHES)
-        made = int(after["made"]) - int(before["made"])
-        _video(frames, folder / f"{name}.mp4")
-        now[name] = {"made": made, "drawn": seen["drawn"], "puffs": seen["puffs"], "pictures": seen["taken"]}
-        if after["failed"] == "True": faults.append(f"{name}: splashes switched themselves off")
-        if ours and (made < len(drops) or int(seen["drawn"]) < 1): faults.append(f"{name}: {len(drops)} things fell in, {made} splashes were made, at most {seen['drawn']} drawn at once")
-        if ours and seen["puffs"] != "0": faults.append(f"{name}: the mod's puff shows too")
-        if not ours and int(seen["drawn"]) > 0: faults.append(f"{name}: splashes although they are off")
-
-    for _ in range(40):
-        if (state := _told(mcp, SPLASHES))["state"] in "23": break
-        mcp.run(WAIT, timeout=60, ticks=60)
-    if state["state"] != "2":
-        return [f"the shaders for splashes are not there ({state})"], state
+    film = lambda *a, **more: _film_drops(mcp, scene, folder, faults, now, *a, **more)
+    if (state := _splashes_ready(mcp))["state"] != "2": return [f"the shaders for splashes are not there ({state})"], state
     eye, target = scene.eye, scene.target
     film("above", eye, target, [("person", (10, 0, 0), 8), ("rock", (12, 0, 0), 12), ("block", (18, 0, 0), 16)])
     film("below", (0, -2.5, 0), (8, -1, 0), [("person", (5, 0, 0), 8), ("rock", (6, 0, 0), 12), ("block", (10, 0, 0), 16)])
@@ -1456,6 +1430,70 @@ def _splash(mcp, scene, folder):
         mcp.run(FPS, fps=60)
         mcp.run(SWEEP, timeout=20)
     if int(now["hail"]["splashes"]) < 12: faults.append(f"24 rocks fell in, at most {now['hail']['splashes']} splashes were drawn")
+    return faults, now
+
+
+def _splashes_ready(mcp):
+    for _ in range(40):
+        if (state := _told(mcp, SPLASHES))["state"] in "23": break
+        mcp.run(WAIT, timeout=60, ticks=60)
+    return state
+
+
+def _splash_night(mcp, scene, folder):
+    """(faults, numbers): the same at night, ahead of a boat in the light of its lamps, seen from beside, against the lamps and from under water; then behind it,
+    where no lamp shines. What a splash adds to the picture: much in the light, next to nothing in the dark."""
+    faults, now = [], {}
+    if (state := _splashes_ready(mcp))["state"] != "2": return [f"the shaders for splashes are not there ({state})"], state
+    ahead, behind = [("person", (23, 0, 2), 8), ("rock", (26, 0, -2), 12), ("block", (31, 0, 1), 16)], [("person", (-32, 0, -4), 8), ("rock", (-30, 0, -6), 12)]
+    for name, eye, target, drops in (("beside", scene.eye, scene.target, ahead), ("against", (42, 2.5, 6), (24, 1, 0), ahead), ("below", (25, -3, 11), (26, -1, 0), ahead), ("dark", (-44, 3, 8), (-31, 1, -5), behind)):
+        _film_drops(mcp, scene, folder, faults, now, name, eye, target, drops)
+        now[name]["adds"] = _adds(folder / "frames" / name)
+    mcp.run(SWEEP, timeout=20)
+    if now["beside"]["adds"] < 8: faults.append(f"a splash in the light of lamps does not show ({now['beside']['adds']} of 255)")
+    if now["dark"]["adds"] > now["beside"]["adds"] / 3: faults.append(f"a splash in the dark glows ({now['dark']['adds']} of 255, {now['beside']['adds']} in the light of lamps)")
+    return faults, now
+
+
+def _adds(frames):
+    """How much brighter the brightest hundredth of the picture gets than it was at first, at most (0..255)."""
+    from PIL import Image, ImageChops
+    shots = [Image.open(f).convert("L").resize((240, 150), Image.BOX) for f in sorted(frames.glob("*.jpg"), key=lambda f: int(f.stem))[::3]]
+    most = 0
+    for shot in shots[1:]:
+        more = sorted(ImageChops.subtract(shot, shots[0]).getdata())[-360:]
+        most = max(most, sum(more) / len(more))
+    return round(most, 1)
+
+
+def _presets(mcp, scene, folder):
+    """(faults, numbers): the frame rate and the sea's GPU time on each preset, on the open sea and beside a ship under way. The frame rate is free, and as it wanders
+    by itself the presets take turns. Only High and Ultra simulate the ship's water."""
+    orders, names = ("Low,Medium,High,Ultra", "Ultra,High,Medium,Low", "Medium,Ultra,Low,High", "High,Low,Ultra,Medium"), ("Low", "Medium", "High", "Ultra")
+    faults, now = [], {}
+
+    def turns(what, warm, rounds):
+        rows = [x.split() for order in orders[:rounds] for x in mcp.run(PRESETS, timeout=120, order=order, warm=warm).strip("|").split("|")]
+        for how in names:
+            its = [r for r in rows if r[0] == how]
+            now[f"{what} {how}"] = {"fps": round(sum(int(r[1]) for r in its) / sum(float(r[2]) for r in its), 1), "each": [round(int(r[1]) / float(r[2]), 1) for r in its],
+                                    "sea_ms": round(sum(float(r[3]) for r in its) / max(sum(int(r[4]) for r in its), 1), 2)}
+
+    mcp.run(AIM, timeout=20, place=scene.place, eye=(0, 12, 30), target=(0, 0, 90))          # the boat lies behind the camera
+    mcp.run(FPS, fps=1000)
+    try:
+        turns("sea", 45, 4)
+        mcp.run(CRUISE, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
+        for how in names:
+            mcp.run(SET, timeout=20, pairs="Quality=" + how)
+            mcp.run(WAIT, timeout=60, ticks=480)
+            state = _told(mcp, WAVES)
+            (folder / f"{how.lower()}.jpg").write_bytes(mcp.picture())
+            if state["hull_failed"] == "True": faults.append(f"{how}: the ship's water switched itself off")
+            elif (state["shown"] == "True") != (how in ("High", "Ultra")): faults.append(f"{how}: the ship's water is {'there' if state['shown'] == 'True' else 'not there'}")
+        turns("ship", 300, 3)
+    finally:
+        mcp.run(FPS, fps=60)
     return faults, now
 
 
@@ -1606,10 +1644,6 @@ def run(mcp, scene, log):
                 there = _look(mcp)
                 if (there["handled"] != "0") != on:
                     faults.append(f"switched {'on' if on else 'off'}, but it has {there['handled']} seas")
-        if scene.hull_ms:
-            wrong, numbers = _hull(mcp, scene.hull_ms)
-            faults += wrong
-            now.update(numbers)
         if scene.no_black:
             for wrong, numbers in (_waterline(mcp, folder), _just_over(mcp, scene, folder), _just_under(mcp, scene, folder)):
                 faults += wrong
@@ -1647,7 +1681,11 @@ def run(mcp, scene, log):
             faults += wrong
             now.update(numbers)
         if scene.splash:
-            wrong, numbers = _splash(mcp, scene, folder)
+            wrong, numbers = (_splash_night if scene.boat else _splash)(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.presets:
+            wrong, numbers = _presets(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.open_boat:

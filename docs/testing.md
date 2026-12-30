@@ -30,7 +30,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `hullshape` (M8 step 3) drives a boat round a circle, rolling and pitching, and counts the colours of the debug view
   `HullWater` at rest and in three moments of the turn. `python3 tools/fluid.py field` checks the same code without the
   game. Played 2026-12-27: passes, no red and no magenta in any picture.
-- `bowwave` (M8 step 5) drives a boat at 10 m/s with `HullWater` on, the camera going along: nothing at rest; under way the
+- `bowwave` (M8 step 5) drives a boat at 10 m/s with `HullWater` on, the camera going along: a step of the simulation may cost 6.5 ms; nothing at rest; under way the
   water at the hull must change when the waves are switched off, by more than it does by itself in the same time. Reports the
   frame rate with and without and leaves pictures from the side, the bow, the stern and above. Played 2026-12-27: passes, with
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
@@ -51,6 +51,10 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
 - `splash` (M8 step 7d) drops a rock, the player's character and a block of steel into the sea from 8 to 16 m, filmed from above (`above.mp4`), from 2.5 m under it (`below`), once through the character's eyes (`eyes`) and once with `Splashes`
   off (`before`: the mod's own puff). Then 24 rocks at once, with the frame rate before and with them. It fails when a thing makes no splash, when the mod's puff shows beside ours, when splashes are drawn although they are off, or when they
   switched themselves off. It needs ffmpeg. Played on 2026-12-29 and twice on 2026-12-30: it failed on the mod's puff the first two times. That came of the test itself, which took the person out of the sea in no time; they are held up in the air first now, and it passed. Without the game: `python3 tools/fluid.py field` (when there is one and how large), `python3 tools/fluid.py surface --splash 1` (`--waterline 1` from below).
+- `splashnight` (M8 step 7d) drops the same things at night ahead of a boat with two lamps: filmed from beside (`beside.mp4`), against the lamps (`against`) and from under water (`below`), and two behind it, where no lamp shines (`dark`). `adds` is how much brighter the
+  brightest hundredth of the picture gets (0 to 255). It fails when that is under 8 in the light of the lamps, when it is over a third of it in the dark, and for what fails `splash`. How it looks is judged by eye.
+- `presets` (M8 step 8) measures the frame rate and the sea's GPU time on Low, Medium, High and Ultra, in turns, on the open sea and beside a boat at 10 m/s, with a picture of each. It fails when Low or Medium simulate the ship's water, or High or Ultra do not. About
+  three minutes.
 - `shipfall` (M8 step 7e) floats the ship of `sinking`, holds it just over the waves for 4 s (or the mod makes puffs for a ship that leaves the sea), lifts it 12 m and lets go: level and bow first, filmed from outside (`level.mp4`, `bowfirst`), from near the water (`near`) and from 5 m under it (`below`), then once more without
   pictures for the frame rate. It fails when the plugin sees no fall or more than one, when the water around her is simulated later than 0.3 s after that (she touches then), when the mod's puffs show, or when hull water switches itself off. How it looks is judged by eye. It needs
   ffmpeg. Played three times on 2026-12-30, passed. Without the game: `python3 tools/fluid.py field` (`falls:`, when it starts and ends; `rings`, her wave beyond the box) and `python3 tools/fluid.py surface --waterline 5 --plunge 4` (`--drop M`, `--tilt DEG`; `--plunge 5` a ship of 200 m; `--rings 0` without her wave beyond the box, `--ripples 0.2 --swell 0` on a calm sea, where it is easy to see; `--sweep FROM:TO:N` for a film).

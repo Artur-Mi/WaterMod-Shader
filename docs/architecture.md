@@ -116,8 +116,8 @@ ClientPlugin/
     GlareDimming.cs          M7: light glare dimmed and tinted by the water between the camera and the light
     BeamTint.cs              M7: light beams tinted and dimmed under water
     HullFluid.cs             M8: the hull water simulation, a half step per frame, compute only, and the height
-                             patch the sea is drawn with (step 5). Runs with the setting HullWater while a ship moves, for
-                             the debug view HullWater, or with HullWaterProbe (a made-up boat, nothing drawn).
+                             patch the sea is drawn with (step 5). Runs with the setting HullWater while a ship moves, and for
+                             the debug view HullWater.
                              Its kernels compile on a thread of their own
     HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
     Splashes.cs              M8 step 7d: the splashes of small things, for the sea's shader, the spray and the bubbles. Fails alone

@@ -18,6 +18,7 @@ public sealed class WaterQualitySettings
     public float LocalLightCount;
     public bool LocalLightShadows;
     public bool DryRooms;
+    public bool HullWater = true, HullSpray = true;     // false: the cost sweep leaves them out; else the config says (HullFluid)
     public bool Budgeted = true;
 
     public static WaterQualitySettings FromConfig(Config c) => new WaterQualitySettings
@@ -109,6 +110,9 @@ public static class CostSweep
             high.With("High-NoLightShadows", s => s.LocalLightShadows = false),
             // M8: only means something with a watertight room near the camera
             high.With("High-NoDryRooms", s => s.DryRooms = false),
+            // M8: only beside a ship under way, with HullWater on. Last, as the ship's water starts anew after that
+            high.With("High-NoHullSpray", s => s.HullSpray = false),
+            high.With("High-NoHullWater", s => s.HullWater = false),
         };
     }
 

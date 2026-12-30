@@ -22,14 +22,13 @@ namespace ClientPlugin.Render;
 /// (docs/milestones/m8-hull-water.md).
 ///
 /// The hull is a volume of distances (<see cref="HullField"/>), the box goes with the ship: in it the hull stands almost
-/// still and the water moves back. Four ways to run it:
+/// still and the water moves back. Three ways to run it:
 /// - Setting HullWater (step 5): around the ship <see cref="HullShape"/> picked, while it moves; the sea takes the water's
 ///   height from a patch over the box (Shaders/HullPatch.hlsli).
 /// - Debug view HullWater (step 3): the ship <see cref="HullShape"/> picked, in its place in the world; the view shows on
 ///   the sea where the simulation has the hull.
 /// - Setting Flooding with HullWater (step 7b, D22): around the room of a holed ship the water bursts into
 ///   (<see cref="DryRooms.Burst"/>), before all ships that move; <see cref="BurstSurface"/> draws its surface.
-/// - Setting HullWaterProbe (step 1): a made-up 20 m boat at 10 m/s in a box that is nowhere, to measure the cost.
 ///
 /// Runs on the transparent stage's context, on a worker thread (<see cref="WaterRenderer"/>). It fails alone: an error
 /// switches only this off for the session.
@@ -494,7 +493,7 @@ public static class HullFluid
     /// <summary>After every step of a real ship: the bubbles in the water and the foam on it, a list of their own (step 6; drawn by HullBubbles).</summary>
     private static void ListBubbles(MyRenderContext rc)
     {
-        bubblesThere = EyeLow && Config.Current.HullSpray;
+        bubblesThere = EyeLow && SprayWanted;
         if (!bubblesThere)
             return;
         rc.ComputeShader.SetUav(1, null);
@@ -508,7 +507,7 @@ public static class HullFluid
         list = bubbleList;
         args = bubbleArgs;
         planetId = ship?.PlanetId ?? 0;
-        return (PatchShown || RoomShown) && bubblesThere && viewReady && Config.Current.HullSpray;
+        return (PatchShown || RoomShown) && bubblesThere && viewReady && SprayWanted;
     }
 
     private static void RunSpray(MyRenderContext rc, Kernel kernel, int elements, ISrvUavBuffer list, IIndirectResourcesBuffer args, ISrvBindable t0, ISrvBindable t1, ISrvBindable t2 = null)
@@ -527,7 +526,7 @@ public static class HullFluid
         list = sprayList;
         args = sprayArgs;
         planetId = ship?.PlanetId ?? 0;
-        return (PatchShown || RoomShown) && sprayThere && viewReady && Config.Current.HullSpray;
+        return (PatchShown || RoomShown) && sprayThere && viewReady && SprayWanted;
     }
 
     /// <summary>The trail goes on fading between two maps and after the ship has stopped. False: nothing left of it.</summary>
@@ -625,10 +624,9 @@ public static class HullFluid
         }
     }
 
-    private static void SecondHalf(MyRenderContext rc, bool real)
+    private static void SecondHalf(MyRenderContext rc)
     {
-        if (real)
-            box.PlaceFoam((float)foamSeconds);
+        box.PlaceFoam((float)foamSeconds);
         BeginHalf(rc);
         Solve(rc, Sweeps - SweepsInFirstHalf);
         Run(rc, Kernel.Gradient, Groups(k.NumFaces), vel, valid, null, p, flag, open);
@@ -644,8 +642,6 @@ public static class HullFluid
         if (inRoom)
             MakeSurface(rc);
         MakePatch(rc);          // around a room: the sea that runs to its hole
-        if (!real)
-            return;
         MakeFoam(rc);
         ListSpray(rc);
         ListBubbles(rc);
@@ -721,34 +717,6 @@ public static class HullFluid
         Vector4 m = box.H.BoxMove, a = k.AccMove;
         k.AccMove = new Vector4(m.X * a.X - m.Y * a.Y, m.Y * a.X + m.X * a.Y, m.X * a.Z - m.Y * a.W + m.Z, m.Y * a.Z + m.X * a.W + m.W);
         k.MovePending = 1;
-    }
-
-    // ---- the probe's hull: the prototype's boat, 2.5 m blocks with a sloped bow, driven along +x
-
-    private const float ProbeLength = 20, ProbeBeam = 7.5f, ProbeDraft = 1.5f, ProbeSpeed = 10;
-    private static HullField probeField;
-    private static double travelled;     // s since the start, for the run-up
-
-    private static void PrepareProbe()
-    {
-        probeField ??= HullBox.TestBoat();
-        box.LayOut(ProbeLength, ProbeBeam, ProbeDraft);
-        Ready(probeField);
-        // The hull's middle at the waterline, in the box and in the blocks' frame
-        var inBox = new Vector3(box.Nx * box.Dx / 2 - box.Shift, box.Rest, box.Nz * box.Dx / 2);
-        var inGrid = new Vector3(8.75f, ProbeDraft - 1.25f, 2.5f);
-        box.PlaceField(probeField, Vector3.Right, Vector3.Up, Vector3.Backward, inGrid - inBox);
-        box.H.SwellX = box.H.SwellZ = box.H.SwellFrac = Vector4.Zero;
-    }
-
-    private static void MoveProbe()
-    {
-        travelled += k.Dt;
-        float a = Math.Min((float)travelled / 1.5f, 1);
-        float speed = ProbeSpeed * a * a * (3 - 2 * a);
-        box.SetMotion(new Vector3(speed, 0, 0), Vector3.Zero);
-        box.H.BoxMove = new Vector4(1, 0, -speed * k.Dt / k.Dx, 0);
-        AddMove();
     }
 
     // ---- a real ship
@@ -1052,12 +1020,12 @@ public static class HullFluid
         starting = true;
         halves = 0;
         lastStamp = 0;
-        travelled = 0;
         box.DropMove();
         Log.Info($"Hull water: {k.Nx} x {k.Ny} x {k.Nz} cells of {k.Dx} m, {k.NumParticles} particle slots, {Megabytes()} MB");
     }
 
     private static bool starting;
+    private static bool SprayWanted => Config.Current.HullSpray && CostSweep.Override?.HullSpray != false;
 
     /// <summary>No sea in view in this frame: nothing ran (D12), so the last frame's waves are not where the ship is now.</summary>
     public static void Skip() => viewReady = patchShown = foamShown = roomShown = false;
@@ -1068,8 +1036,8 @@ public static class HullFluid
         viewReady = patchShown = foamShown = roomShown = false;
         if (Failed)
             return;
-        bool view = Config.Current.DebugView == WaterDebugView.HullWater, real = view || Config.Current.HullWater;
-        if (!real && !Config.Current.HullWaterProbe)
+        bool view = Config.Current.DebugView == WaterDebugView.HullWater;
+        if (!view && !(Config.Current.HullWater && CostSweep.Override?.HullWater != false))
         {
             ReleaseAll();
             laidOutFor = laidOutSink = 0;
@@ -1081,51 +1049,40 @@ public static class HullFluid
             if (!Compiled())
                 return;
             long now = Stopwatch.GetTimestamp();
-            if (real)
-            {
-                double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
-                double passed = Math.Min(since, 0.1) * pace;
-                inRoom = !view && PrepareRoom(waters);
-                if (!inRoom && burst == null)
-                    laidOutRoom = null;
-                sinking = !inRoom && !view && PrepareSinking(waters, passed);
-                bool there = inRoom || sinking || PrepareShip(waters, passed);
-                if (there)
-                    pace = shipWater.TicksPerSecond / 60;
-                lastFrame = now;
-                foamSeconds += since * pace;
-                if (!there || !inRoom && !sinking && !MakesWaves(passed) && !view)
-                {
-                    Rest(now);
-                    box.H.PatchParams = Vector4.Zero;
-                    viewReady = foamShown = FadeFoam();     // the trail outlives the waves
-                    return;
-                }
-                restingSince = 0;
-                Ready(ship.Field);
-                if (inRoom)
-                    box.SetRoom(burst, shipWater, shipWorld, shipWater.WaveTimerAt(now));
-            }
-            else
-            {
-                inRoom = sinking = false;
-                PrepareProbe();
-                laidOutFor = laidOutSink = 0;
+            double since = lastFrame == 0 ? 0 : (now - lastFrame) / (double)Stopwatch.Frequency;
+            double passed = Math.Min(since, 0.1) * pace;
+            inRoom = !view && PrepareRoom(waters);
+            if (!inRoom && burst == null)
                 laidOutRoom = null;
+            sinking = !inRoom && !view && PrepareSinking(waters, passed);
+            bool there = inRoom || sinking || PrepareShip(waters, passed);
+            if (there)
+                pace = shipWater.TicksPerSecond / 60;
+            lastFrame = now;
+            foamSeconds += since * pace;
+            if (!there || !inRoom && !sinking && !MakesWaves(passed) && !view)
+            {
+                Rest(now);
+                box.H.PatchParams = Vector4.Zero;
+                viewReady = foamShown = FadeFoam();     // the trail outlives the waves
+                return;
             }
+            restingSince = 0;
+            Ready(ship.Field);
+            if (inRoom)
+                box.SetRoom(burst, shipWater, shipWorld, shipWater.WaveTimerAt(now));
             double seconds = lastStamp == 0 ? 0 : (now - lastStamp) / (double)Stopwatch.Frequency;
             lastStamp = now;
             if (seconds > 0.5)
                 box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
-            if (real)
-                seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
-            stepTime.SetSpeed(inRoom ? BurstSpeed : sinking ? box.Falls ? Math.Max(SinkSpeed, Math.Abs(Vector3D.Dot(ship.Velocity, box.Y))) : SinkSpeed : real ? SpeedInBox() : ProbeSpeed, box.Dx, sinking && box.Falls);
+            seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
+            stepTime.SetSpeed(inRoom ? BurstSpeed : sinking ? box.Falls ? Math.Max(SinkSpeed, Math.Abs(Vector3D.Dot(ship.Velocity, box.Y))) : SinkSpeed : SpeedInBox(), box.Dx, sinking && box.Falls);
             stepTime.Add(seconds);
             if (starting)
             {
                 stepTime.Reset();
                 k.Dt = (float)stepTime.Now;
-                if (real) MoveShip(now); else MoveProbe();
+                MoveShip(now);
                 k.MovePending = 0;
                 k.AccMove = new Vector4(1, 0, 0, 0);
                 Start(rc);
@@ -1140,11 +1097,11 @@ public static class HullFluid
                 {
                     stepTime.Next();
                     k.Dt = (float)stepTime.Now;
-                    if (real) MoveShip(now); else MoveProbe();
+                    MoveShip(now);
                 }
                 GpuTimer.HullBegin(rc, second);
                 if (second)
-                    SecondHalf(rc, real);
+                    SecondHalf(rc);
                 else
                     FirstHalf(rc);
                 GpuTimer.HullEnd(rc, second);
@@ -1153,18 +1110,18 @@ public static class HullFluid
             // The debug view compares the plain sea with the simulation's swell
             // Once the room is gone, the sea shows all of its water
             roomShown = inRoom && roomSteps > 0 && burst.Number != 0;
-            patchShown = real && !view && (inRoom ? roomSteps > 0 : sinking || strength > 0);
+            patchShown = !view && (inRoom ? roomSteps > 0 : sinking || strength > 0);
             if (patchShown)
                 BlendPatch(rc);
             if (roomShown)
                 BlendSurface(rc);
             if (!patchShown)
                 box.H.PatchParams = Vector4.Zero;
-            foamShown = real && !view && FadeFoam();
+            foamShown = !view && FadeFoam();
             if (!foamShown)
                 box.H.FoamParams = Vector4.Zero;
             Unbind(rc);
-            viewReady = real;
+            viewReady = true;
         }
         catch (Exception e)
         {
@@ -1181,7 +1138,7 @@ public static class HullFluid
     private static readonly int[] counts = new int[16];
 
     /// <summary>
-    /// The probe only, render thread, every few seconds: how much water there is, so that a cost is never read off a box
+    /// With GpuTiming, render thread, every few seconds: how much water there is, so that a cost is never read off a box
     /// that has run dry. Copied now, read at the next call: seconds later, so nothing waits. "" without news.
     /// </summary>
     public static string TakeCounts()

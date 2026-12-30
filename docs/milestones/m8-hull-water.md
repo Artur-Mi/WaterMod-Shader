@@ -370,7 +370,6 @@ Files:
 
 | Setting | Control | Default | Low / Medium / High / Ultra | Description in the dialog |
 |---|---|---|---|---|
-| `HullWaterProbe` (step 1, removed in step 8) | checkbox, Debug | off | not driven | "Run the hull water simulation with a made-up boat and draw nothing, to measure its cost. Needs GpuTiming." |
 | `DryRooms` (step 4) | checkbox | on | on on all | "No water inside airtight rooms and open boats." |
 | `Flooding` (step 7b) | checkbox | on | on on all; simulated only with `HullWater`, else the level | "Rooms fill with water when their hull breaks, instead of at once. Only what you see: the ship's weight is up to the Water Mod." |
 | `HullWater` (step 5) | checkbox | on (the user, 2026-12-28; off until then) | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
@@ -378,7 +377,7 @@ Files:
 | `HullSpray` (step 7) | checkbox | on | on on all | "Drops and spray thrown up by the simulated water, and its bubbles seen from under water. Needs Hull water. Off is a little cheaper." |
 | `Splashes` (step 7d) | checkbox | on | on on all | "Rocks, wreckage and people that fall into the sea throw up water, drag bubbles down and leave foam and rings, in place of the Water Mod's small puff." |
 
-Since 2026-12-28 they stand in a section of their own in the dialog, "Dynamic water" (the user's wish), but for the probe.
+Since 2026-12-28 they stand in a section of their own in the dialog, "Dynamic water" (the user's wish).
 
 ### 7. Steps
 
@@ -449,7 +448,7 @@ from inside and through the window from outside; two rooms with a door between; 
 3. Her wave beyond the box (D29), offline: on a calm sea and on the usual one, with and without it (`--rings 0`), level and bow first. No seam at the box's edge. Cost.
 4. In the game (scene `shipfall`): a ship that floats is lifted 12 m and let go, level and bow first, seen from outside, from near and from under water; fps at rest and while she falls in.
 
-**Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the probe removed, a boat scene for the tests, the docs.
+**Step 8: presets, cost and clean-up.** The preset values, `CostSweep` entries, the probe removed, a boat scene for the tests, the docs. Check (scene `presets`): the frame rate on each preset, on the open sea and beside a ship under way.
 
 ### 8. Rules for the implementation
 
@@ -1124,3 +1123,9 @@ from inside and through the window from outside; two rooms with a door between; 
     In play this ship would have to leave the sea bow up at more than some 55 m/s (4 m in the 4 ticks between two looks of the mod) and fall back, so the plugin does nothing about it. The test holds her 2.5 m over the calm sea first now, then lifts her, and fails when it counts a puff.
   - *Cost:* 70 fps at rest, 68 down to 64 while she falls in (66, and 61 down to 55, the first time; nothing was changed for that). 86 fps without a small splash, 77 with 24 rocks.
 - 2026-12-30, **`shipfall` played a third time**, passed: nothing falls from her before she touches, in any of the four films; none of the mod's puffs. 73 fps at rest, 69 down to 65 while she falls in.
+- 2026-12-30, **step 8 built** (the user: "You can do them", to the milestone's last step and to splashes at night). Not played yet.
+  - *The presets* had their values since steps 5 to 7e: no ship's water on Low and Medium, simulated on High, finer on Ultra. Nothing changed.
+  - *The probe is gone:* the setting `HullWaterProbe`, its made-up boat (now the prototype's own, `tools/fluidbox/TestBoat.cs`) and the scene `hullcost`. The limit for a step's cost went to `bowwave`, whose boat is real: 6.5 ms.
+  - *The cost sweep* ends with High without the ship's spray and without her water.
+  - *New scenes:* `presets` (the frame rate on each preset in turns, on the open sea and beside a boat under way; it fails when a preset has or lacks the ship's water against its values) and `splashnight` (things fall into the sea in the light of a boat's lamps at night, and
+    where none shines).
