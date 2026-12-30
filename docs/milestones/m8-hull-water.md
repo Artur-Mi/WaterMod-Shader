@@ -29,7 +29,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
 climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, was fixed and played the same day.
 
-**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built and checked offline on 2026-12-29, not played yet.
+**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29. Two faults found there are fixed offline and not played again yet.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -1056,3 +1056,10 @@ from inside and through the window from outside; two rooms with a door between; 
     and nothing where no ship is near.
   - *Checks:* `python3 tools/fluid.py field` has seven more (when there is a splash and when not, more speed and size give more water, at most 24, on the swell and tide, the shaders count as the C# does).
   - *Not checked:* anything in the game: how it moves, whether the mod's puff is gone, meteors, bodies, other players; lamps on a splash; one beside a ship's water.
+- 2026-12-29, **the small splashes played in the game** (scene `splash`, GTX 1050 Ti, 1440 × 900, High; no error of the plugin in the log). The scene failed, on one thing: the mod's puff showed too in two of the three films.
+  - *From above* the rock, the person and the block of steel each throw up a crown with drops, then foam and a small jet. *From below* each has its foam on the surface and a column of bubbles.
+  - *The mod's puff* came in the films from below and through the eyes, once each. The mod looks at a thing only every few ticks and makes its puff where the thing, or the sea over it, is by then; the plugin left it out only within
+    3 m and the thing's width. That distance grows with the speed now, by half a second of the way.
+  - *Through the eyes* the cloud was gone after about a quarter of a second: a person sinks some 8 m in the first second, and the bubbles before the eye ended 2 m under the splash's own depth. They follow 11 m down now, thinning out over the last 6.
+  - *Cost:* 85 fps without a splash, 74 with 24 rocks at once.
+  - *Both fixes* are checked offline only (174 shaders, the six checks, no broken pixels in the pictures through the eyes). Not played again yet; still open as well: a meteor, a body, another player, lamps, a ship's water beside it.

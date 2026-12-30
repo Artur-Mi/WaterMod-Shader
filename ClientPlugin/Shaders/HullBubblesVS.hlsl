@@ -20,9 +20,10 @@ Drop SplashBubble(uint i, out float3 at)
     float3 up = -normalize(PlanetCenterRadius.xyz), across = cross(up, s.U);
     float4 r = SplashRandom(s, n + 5000), more = SplashRandom(s, n + 9000);
     // Whoever falls in has their eyes in this cloud. It is narrow, and they would look out between its bubbles: most of them are laid out in a box
-    // before the eye instead, each at its place in the world, so the eye goes through them as they rise
+    // before the eye instead, each at its place in the world, so the eye goes through them as they rise. In the game a person sinks some 8 m in the first
+    // second: air follows them that far
     float under = dot(s.Pos, up), reach = 0.5 + 1.2 * s.Size;
-    float within = saturate((1.6 * reach - length(s.Pos - up * under)) / (0.6 * reach)) * saturate(s.Depth + 2 - under) * saturate(1 + under / 0.3);
+    float within = saturate((1.6 * reach - length(s.Pos - up * under)) / (0.6 * reach)) * saturate((s.Depth + 11 - under) / 6) * saturate(1 + under / 0.3);
     float stays = 1;
     [branch] if ((n >> 1) % 4 != 0)
     {

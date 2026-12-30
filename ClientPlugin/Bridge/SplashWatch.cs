@@ -211,12 +211,13 @@ public static class SplashWatch
             x.Velocity = Vector3.Zero;      // met only now, or put somewhere else
             return;
         }
-        if (Math.Abs(over) < under + 2)
+        // The mod looks only every few ticks: by then what falls fast is far under the place where it makes its puff
+        double around = 3 + 2 * x.Size + 0.5 * x.Velocity.Length();
+        if (Math.Abs(over) < around)
         {
             near = near ?? new Places();
             if (near.Count < MostThings)
             {
-                double around = 3 + 2 * x.Size;
                 near.At[near.Count++] = new Vector4D(at, around * around);
             }
         }
