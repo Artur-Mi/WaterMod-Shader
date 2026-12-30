@@ -315,7 +315,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
 | t8, t9 (same) | step 3: the swell over the box, the hull's volume | hull water |
 | t0–t4, u0–u2 (compute) | the kernels' buffers, unbound after every half | hull water |
 | t0 (vertex), t8, t22 (pixel) | step 7: the list of drops; their pictures, then the half-size sum; the scene's depth | spray |
-| t5, t6 | step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both), volume (t5) |
+| t5, t6 | step 5: height and slope patch; from step 6: foam map | surface (vertex: t5, pixel: both), volume (both) |
 | b11, t7 (pixel) | step 4: up to 4 grids with dry rooms and their levels (496 bytes), and their cells | surface, volume |
 | t10 (compute); t8, t9 (pixel) | step 7b: the room of a burst; its water's surface and the room again | hull water; the sea's first step |
 | b11 (vertex) | step 7b: up to 16 rooms with water of their own (1024 bytes) | the sea's first step |
@@ -993,3 +993,11 @@ from inside and through the window from outside; two rooms with a door between; 
   - A torn white strip some way off after she is gone (73 s in the film) lies on a wave's crest and passes with it: by its look the sea's own crest foam, not the simulation's.
   - The small ship looks as before. The explosion does, too, as far as two runs can be compared: the wreck flies differently each time.
   - Not measured: the cost in the game. Dense foam before a hole did not come up again, so that edge stays checked offline only.
+  - The user, shown the film before and after: "lgtm".
+- 2026-12-29, **foam and bubbles from under water** (the user: "now see why foam isn't appearing underwater"). In `filmsinking` a white patch lies on the sea at 37 s; at 38.5 s, from just under it, nothing. Built and checked offline, **not played yet**.
+  - *Why:* the sea's shader read the foam map only for an eye over the water, and took the sea's own crest foam times 0 from below. The bubbles (the map's second channel) were drawn as paler water from above only; the pass for the water around the eye did not read the map.
+  - *The underside:* the same foam, lit through itself: half of the daylight over it (`FOAM_LETS`), less through heaps, and what the water under it scatters. Lamps over and under the water light it, too (`LocalLightsUnderside`). Its relief is on the other side and left out.
+  - *In the water:* `BubblesOnWay` goes along the view in 2 to 8 steps through the upper 5 m over the map; the bubbles thin out by 1/e every 1.7 m, in clouds from the noise the light on the seabed uses. In a room's water they get that room's light. The sun's mask moved from t6 to t12 in that pass, as the foam map needs t6 there.
+  - *Pictures* (`--plunge 1|2 --waterline 5`, views 12 to 15: a diver beside her, and looking up; with `--fog 0.5 --exposure 2.5` for the user's fog and the game's eye): lace on the underside and white clouds under it where the sea was a clean mirror. All views from above, at the waterline and out of a window are as before; the plain sea from 6 m down changed by 5 of 255 at most, its own crest foam.
+  - *Cost* at 1440 x 900 with foam over half of the picture: 2 to 3 ms for the foam on the underside, as much as it costs from above, and 0.9 ms for the bubbles: some 10 fps of 60. Without foam in view 0.1 ms.
+  - Not checked: a dark hold (the tool's is always lit), lamps on foam from below, and the bubbles that stream off a hull deeper than 5 m are not drawn.

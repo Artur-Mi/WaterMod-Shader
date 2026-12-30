@@ -206,8 +206,11 @@ namespace FluidBox
             View Low(float at) => Burst(at, "low beside her", new Vector3(33, 9.2f, -11), new Vector3(14, 4.6f, 6));
             View Over(float at) => Burst(at, "over her deck", new Vector3(27, 13, 5), new Vector3(9, 4.5f, 5));
             View Below(float at) => Burst(at, "from under water", new Vector3(20, 1, -16), new Vector3(12, 2.5f, 5));
-            return level ? new[] { Out(1), Out(2), Low(2), Over(2), Out(3), Over(3), Out(4), Low(4), Out(6), Out(9), Out(13), Below(3) }
-                : new[] { Out(1), Out(4), Low(4), Over(6), Out(8), Low(8), Out(11), Low(11), Out(14), Over(16), Out(19), Below(9) };
+            // As a diver sees it: beside her under the foam along her side, and from under the sea that closes
+            View Diver(float at) => Burst(at, "a diver beside her", new Vector3(17, BurstScene.Sea - 2.5f, -5), new Vector3(12, BurstScene.Sea, 4));
+            View Up(float at) => Burst(at, "a diver looking up", new Vector3(31, BurstScene.Sea - 4, 6), new Vector3(20, BurstScene.Sea, 6));
+            return level ? new[] { Out(1), Out(2), Low(2), Over(2), Out(3), Over(3), Out(4), Low(4), Out(6), Out(9), Out(13), Below(3), Diver(3), Up(3), Diver(6), Up(9) }
+                : new[] { Out(1), Out(4), Low(4), Over(6), Out(8), Low(8), Out(11), Low(11), Out(14), Over(16), Out(19), Below(9), Diver(6), Up(6), Diver(12), Up(16) };
         }
         // The ship of 200 m: her fore deck as the box begins, her houses, and her stern as the last of her goes
         static View[] GoingLong()
@@ -857,7 +860,7 @@ namespace FluidBox
                             r.Set(g + "GridParams", v.Cells, 1f / v.Cells, (float)v.Mesh, 0); r.Set(g + "SunDirAmbient", new Vector4(toSun, 0.04f)); r.Set(g + "SeaColor", new Vector4(blue, 1)); r.Set(g + "SunColor", 1.2f, 1.1f, 1);
                             r.Set(g + "WaveParams", view.Swell, (float)(Radius * noise), (float)noise, 1); r.Set(g + "DetailParams", 1, 1, Program.F(opt, "debug", 0), state); r.Set(g + "ShadingParams", 0.3f * 0.6f, 1.5e-3f, 0.75f, (float)t);
                             r.Set(g + "WaterParams", 0.5f, 0.6f, 0.45f, 1); r.Set(g + "Absorption", new Vector4(sigma, 0.06f)); r.Set(g + "ScatterColor", new Vector4(shade ? new Vector3(0.012f, 0.06f, 0.07f) * Program.F(opt, "scatter", 1) : blue * 0.3f, 0)); r.Set(g + "QualityParams", 0, 0, 1, 1);
-                            r.Set(g + "CameraCell", Bits(cell.X), Bits(cell.Y), Bits(cell.Z), (float)view.Height); r.Set(g + "CameraFrac", new Vector4(offset, Near)); r.Set(g + "UnderwaterParams", v.Side != 0 ? v.Side : boats ? view.Height > 0.7 ? 1 : 0 : waterline ? Math.Abs(view.Under) > 0.5 ? -Math.Sign(view.Under) : 0 : 1, v.Line ? 0 : (float)(WaveNoiseMirror.NoiseGrad(cell, offset).W * view.Swell - view.Height), waterline ? 1 : 0, 1); r.Set(g + "UnderwaterColor", new Vector4(blue * 0.9f, 0.02f));
+                            r.Set(g + "CameraCell", Bits(cell.X), Bits(cell.Y), Bits(cell.Z), (float)view.Height); r.Set(g + "CameraFrac", new Vector4(offset, Near)); r.Set(g + "UnderwaterParams", v.Side != 0 ? v.Side : boats ? view.Height > 0.7 ? 1 : 0 : waterline ? Math.Abs(view.Under) > 0.5 ? -Math.Sign(view.Under) : 0 : 1, v.Line ? 0 : (float)(WaveNoiseMirror.NoiseGrad(cell, offset).W * view.Swell - view.Height), waterline ? 1 : 0, Program.F(opt, "fog", 1)); r.Set(g + "UnderwaterColor", new Vector4(blue * 0.9f, 0.02f));
                             r.Set(g + "ChopK", chop); r.Set(g + "ChopSlope", 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root, 0.05f * root);
                             r.Set(g + "RippleCell", ripple); r.Set(g + "RippleFrac", rippleAt); r.Set(g + "CausticCell", caustic); r.Set(g + "CausticFrac", causticAt); r.Set(g + "ShoreCell", shore); r.Set(g + "ShoreFrac", shoreAt);
                             r.Set(g + "SeaRows", placement.Rows); r.Set(g + "SeaTile", (float)SeaSpectrum.Size[0], (float)SeaSpectrum.Size[1], (float)SeaSpectrum.Size[2], 1);

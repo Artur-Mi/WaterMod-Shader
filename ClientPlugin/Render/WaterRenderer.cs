@@ -635,7 +635,7 @@ public static class WaterRenderer
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         HullFluid.BindView(rc, volumeCamera);
         HullFluid.BindBurst(rc);
-        SeabedShade.Bind(rc, true);     // where that has the foam map, which this pass does not read
+        SeabedShade.Bind(rc, true);
         BindLighting(rc, shadowVariant);
         rc.PixelShader.SetSrv(SceneColorSlot, sceneColorCopy);
         rc.PixelShader.SetSrv(SceneDepthSlot, volumeOver ? MyGBuffer.Main.DepthStencil.SrvDepth : sceneDepthCopy.SrvDepth);     // where it draws there is no sea, so both are the same

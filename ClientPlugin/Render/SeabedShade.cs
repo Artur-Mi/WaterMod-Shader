@@ -31,7 +31,7 @@ public static class SeabedShade
     private const float SimpleWaves = 0.02f;
 
     private const int ConstantsSlot = 8, WavesSlot = 18, MaskSlot = 20, EdgesSlot = 21;      // SeabedShadePS.hlsl
-    private const int SeaSlot = 2, VolumeSlot = 6;                                            // WaterPS.hlsl
+    private const int SeaSlot = 2, VolumeSlot = 12;                                           // WaterPS.hlsl
 
     private static readonly ShaderMacro[] EdgesMacros = { new ShaderMacro("SEABED_EDGES", 1) };
     private static MyPixelShaders.Id edgesShader = MyPixelShaders.Id.NULL, shader = MyPixelShaders.Id.NULL;

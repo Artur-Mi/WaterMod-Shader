@@ -159,37 +159,40 @@ float SpotFactor(uint i, float3 x, float3 L, bool cone)
     return SpotMask((int)Lights[i].Factors.w, sm.xy) * SpotShadow((int)Lights[i].Factors.z, sm.xyz);
 }
 
-// The local lights on the water surface with the game's light model (as Lighting/LightPoint.hlsl and LightSpot.hlsl):
-// specular, plus diffuse when s.albedo is not 0. fromBelow: s is the underside (s.N points down, towards a camera under
-// water); only lights under the water count, and the game's Schlick Fresnel is replaced by the water-to-air one, so
-// lamps under water mirror in the surface beyond the critical angle.
-float3 LocalLightsSurface(SurfaceInterface s, float2 pixel, bool fromBelow)
+// The local lights on the underside of the sea with the game's light model (as Lighting/LightPoint.hlsl and LightSpot.hlsl):
+// specular, plus diffuse when s.albedo is not 0. s.N points down, towards a camera under water; only lights under the water
+// count, and the game's Schlick Fresnel is replaced by the water-to-air one, so lamps under water mirror in the surface beyond
+// the critical angle. foamThere: also into foam the irradiance / pi on foam seen from down there, from the lights under the
+// water, and from those over it FOAM_LETS of theirs. down: away from the air.
+static const float FOAM_LETS = 0.5;     // the part of the light that thin foam lets through
+float3 LocalLightsUnderside(SurfaceInterface s, float3 down, float2 pixel, bool foamThere, out float3 foam)
 {
-    if (fromBelow)
-        s.f0 = 1; // the game's fresnel() is then 1; FresnelWaterToAir is applied per light below
+    s.f0 = 1; // the game's fresnel() is then 1; FresnelWaterToAir is applied per light below
     float3 acc = 0;
+    foam = 0;
     uint count = LightCount();
     [loop] for (uint i = 0; i < count; i++)
     {
         if (!LightTouchesPixel(i, pixel))
             continue;
         float above = LightAboveWater(i);
-        float side = fromBelow ? 1 - above : above;
         float3 toLight = Lights[i].PosRange.xyz - s.position;
         float d = length(toLight);
         float range = Lights[i].PosRange.w;
-        if (side <= 0 || d >= range)
+        if (above >= 1 && !foamThere || d >= range)
             continue;
         float3 L = toLight / d;
         float2 att = GetAttenuation(d, range, Lights[i].ColorFalloff.w);
-        float k = att.x * side * SpotFactor(i, s.position, L, true);
+        float k = att.x * SpotFactor(i, s.position, L, true);
         if (k <= 1e-5)
             continue;
         float3 c = CalculateLight(s, L, Lights[i].ColorFalloff.rgb, 1, Lights[i].Factors.x, Lights[i].Factors.y * att.y);
-        if (fromBelow)
-            c *= FresnelWaterToAir(saturate(dot(s.V, normalize(s.V + L))));
-        acc += k * c;
+        c *= FresnelWaterToAir(saturate(dot(s.V, normalize(s.V + L))));
+        acc += k * (1 - above) * c;
+        float falls = dot(down, L);
+        foam += Lights[i].ColorFalloff.rgb * (k * att.y * Lights[i].Factors.y * ((1 - above) * saturate(falls) + above * FOAM_LETS * saturate(-falls)));
     }
+    foam /= M_PI;
     return acc;
 }
 

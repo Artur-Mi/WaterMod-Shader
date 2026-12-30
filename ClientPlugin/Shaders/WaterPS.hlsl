@@ -261,7 +261,7 @@ Texture3D<float> CausticNoise : register(t14);
 #ifndef NO_SHADOWS
 // The game's mask of the sun's shadows as SeabedShadePS.hlsl softened it, when SkyParams.y is 1
 #ifdef WATER_VOLUME
-Texture2D<float> SunMask : register(t6);
+Texture2D<float> SunMask : register(t12);
 #else
 Texture2D<float> SunMask : register(t2);
 #endif
@@ -592,7 +592,7 @@ float4 WaterSurfacePS(float4 position)
     // M8 step 6: the foam a ship leaves behind, and the churned water under it.
     float2 hullFoam = 0, foamAt = 0, foamRough = 0;     // foam, bubbles; metres in the world; slope
     float3 foamU = 0, foamV = 0;                        // of a room's water only: the two axes of foamAt
-    [branch] if (above && FoamParams.x > 0)
+    [branch] if (FoamParams.x > 0)
     {
         float2 texel = HullFoamTexel(P);
         [branch] if (all(texel > 0) && all(texel < FOAM_N))
@@ -793,8 +793,9 @@ float4 WaterSurfacePS(float4 position)
     surface.depth = depth;
 
     // M7: local light on foam, for both foams; filled with the highlights (one spot-shadow lookup per light for both).
-    // Stays 0 seen from below, where there is no foam.
     float3 localFoam = 0;
+    // Foam from below is lit through itself, and by the water under it
+    float3 upAir = above ? up : -up, waterOnFoam = 0;
     float3 shaded = 0;
     float3 debugOut = -1;
     float edgeWeight = 1;
@@ -1000,7 +1001,6 @@ float4 WaterSurfacePS(float4 position)
     else if (!above && debugView != DEBUG_LIGHTING)
     {
         // The surface seen from below (M6). n and up point down, into the water and towards the camera.
-        float3 upAir = -up;
         // Seen from below, refraction near the critical angle magnifies every tilt of the surface: the window's edge
         // breaks up and wobbles with the waves, and patches outside it let light through. Tilt the normal more than
         // from above so the window is alive, not a clean circle.
@@ -1033,6 +1033,7 @@ float4 WaterSurfacePS(float4 position)
         [branch] if (DryAt(V * -CameraFrac.w))
             waterBody *= OutOfWater;    // seen out of a room, as the water before it
 #endif
+        waterOnFoam = waterBody;
         float3 through = 0;
         float copyWeight = 0;
         [branch] if (F < 0.999)
@@ -1066,7 +1067,11 @@ float4 WaterSurfacePS(float4 position)
         underside.N = nb;
         underside.albedo = 0;
         underside.base_color = 0;
-        float3 lampsBelow = LocalLightsSurface(underside, pixelF, true);
+        bool foamThere = seaState > 0.3;
+#ifndef NO_SHIP
+        foamThere = foamThere || hullFoam.x > HULL_FOAM_LEAST;
+#endif
+        float3 lampsBelow = LocalLightsUnderside(underside, up, pixelF, foamThere, localFoam);
         shaded += lampsBelow;
         localDebug += lampsBelow;
         if (debugView == DEBUG_UNDERWATER)
@@ -1106,7 +1111,7 @@ float4 WaterSurfacePS(float4 position)
     float steep = length(fft ? refractGrad * calm : tangentGrad);
     float foam = smoothstep(0.35, 0.8, crestNorm) * saturate(0.4 + steep * 4);
     foam *= saturate(0.45 + 0.9 * rippleBreakup);
-    foam *= DetailParams.y * saturate(seaState - 0.3) * calm * (above ? 1 : 0);
+    foam *= DetailParams.y * saturate(seaState - 0.3) * calm;
     foam = Indoors ? 0 : saturate(foam);
 
     // Sub-surface glow (PLAN 5.9): sunlight passing through a backlit crest towards the eye. Strongest
@@ -1133,10 +1138,10 @@ float4 WaterSurfacePS(float4 position)
     if (foam > 0)
     {
         float3 foamAlbedo = ShadingParams.z;
-        float ln = saturate(dot(-frame_.Light.directionalLightVec, up));
-        float3 foamLit = foamAlbedo / M_PI * ln * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
-            + foamAlbedo * SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
-            + foamAlbedo * localFoam;
+        float ln = saturate(dot(-frame_.Light.directionalLightVec, upAir)), lets = above ? 1 : FOAM_LETS;
+        float3 foamLit = foamAlbedo * lets / M_PI * ln * frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow
+            + foamAlbedo * lets * SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor
+            + foamAlbedo * (localFoam + waterOnFoam);
         shaded = lerp(shaded, foamLit, foam);
     }
 
@@ -1144,19 +1149,27 @@ float4 WaterSurfacePS(float4 position)
     [branch] if (any(hullFoam > 0.002) && debugView != DEBUG_LIGHTING)
     {
         float3 sunE = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow / M_PI;
-        float3 skyE = SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
+        float3 skyE = SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor;
         // Bubbles under the surface scatter light back before the water can swallow it: paler water, in the sea's own tint
         float3 pale = lerp(SeaColor.rgb / max(max(SeaColor.r, SeaColor.g), max(SeaColor.b, 1e-3)), 1, 0.25) * 0.14;
-        shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
+        // (From below they are between the surface and the eye: BubblesOnWay.)
+        if (above)
+            shaded += pale * (hullFoam.y * saturate(DetailParams.y)) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, up)) + skyE + localFoam);
         // Thinner than this it covers nothing, and its pattern is most of what foam costs
         [branch] if (hullFoam.x > HULL_FOAM_LEAST)
         {
         float cover = HullFoamCover(foamAt, hullFoam.x, footprint) * saturate(DetailParams.y);
+        float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14), heap = saturate(hullFoam.x * 1.6 - 0.2);
+        float3 white;
+        // From below the light comes through it: a thread glows, a heap is grey. Its hollows and heaps are on the other side
+        [branch] if (!above)
+            white = ShadingParams.z * grain * (FOAM_LETS * lerp(1, 0.55, heap) * (sunE * saturate(dot(-frame_.Light.directionalLightVec, upAir)) + skyE) + localFoam + waterOnFoam);
+        else
+        {
         // Foam is a thick layer: it shades itself
         float2 here = HullFoamTexel(P);
         float2 rise = float2(HullFoamAt(here + float2(0.5, 0)).x - HullFoamAt(here - float2(0.5, 0)).x,
             HullFoamAt(here + float2(0, 0.5)).x - HullFoamAt(here - float2(0, 0.5)).x);
-        float heap = saturate(hullFoam.x * 1.6 - 0.2);
         float3 relief = HullFoamRelief(foamAt, footprint);
         rise = rise * 0.8 + 0.35 * foamRough + relief.yz * heap;
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
@@ -1168,10 +1181,10 @@ float4 WaterSurfacePS(float4 position)
         [branch] if (burst)
             relief.x = 0.6 + 0.4 * relief.x;
 #endif
-        float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14);
         // Closed foam is wet: less white than a thread on dark water, its hollows more so, with some of the water's blue
         float3 tone = lerp(1, lerp(float3(0.35, 0.40, 0.42), 0.88, relief.x), heap);
-        float3 white = ShadingParams.z * grain * tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
+        white = ShadingParams.z * grain * tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
+        }
         shaded = lerp(shaded, white, cover);
         foam = max(foam, cover);
         }
@@ -1179,10 +1192,10 @@ float4 WaterSurfacePS(float4 position)
 #endif
 
 #ifdef DRY_ROOMS
-    [branch] if (churned > 0.02 && above && debugView != DEBUG_LIGHTING)
+    [branch] if (churned > 0.02 && debugView != DEBUG_LIGHTING)
     {
         foam = HullFoamCover(churnedAt, churned * 0.5, footprint) * saturate(DetailParams.y);
-        shaded = lerp(shaded, ShadingParams.z * (SkyLight(up, ambientFarFactor) * frame_.Light.ambientDiffuseFactor + localFoam), foam);
+        shaded = lerp(shaded, ShadingParams.z * (SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor * (above ? 1 : FOAM_LETS) + localFoam + waterOnFoam), foam);
     }
 #endif
 
@@ -1220,6 +1233,56 @@ struct VolumeOut
     float4 InScatter : SV_Target0;
     float4 Transmit : SV_Target1;
 };
+
+// M8 step 6: the bubbles under a ship's foam, for an eye among them. The foam's map says how many there are under each point of the sea; most
+// are near the surface. From start along dir (m, mu: how fast it rises) for path metres, from a depth of z0. light: of the daylight at the
+// surface, as WaterInScatter takes it. Returns what they leave of the light behind them; glow: what they scatter to the eye; way: how far they are.
+static const float BUBBLES_DEEP = 5, BUBBLES_FADE = 1.7, BUBBLES_WHITE = 0.8;      // m; m; how white: they send much of the light on, down to an eye under them
+#define BUBBLE_STEPS 8
+float BubblesOnWay(float3 start, float3 dir, float z0, float mu, float path, float3 light, float3 extinction, float2 pixel, out float3 glow, out float way)
+{
+    glow = 0; way = 0;
+    // Where the view is in that layer
+    float t0 = 0, t1 = path;
+    if (mu > 1e-3) { t0 = max((z0 - BUBBLES_DEEP) / mu, 0); t1 = min(t1, z0 / mu); }
+    else if (z0 > BUBBLES_DEEP) return 1;
+    else if (mu < -1e-3) t1 = min(t1, (BUBBLES_DEEP - z0) / -mu);
+    // And over the map
+    float2 at = HullFoamTexel(start), along = float2(dot(FoamAxisU.xyz, dir), dot(FoamAxisV.xyz, dir));
+    along = abs(along) < 1e-5 ? 1e-5 : along;
+    float2 a = -at / along, b = (FOAM_N - at) / along, near = min(a, b), far = max(a, b);
+    t0 = max(t0, max(near.x, near.y)); t1 = min(t1, min(far.x, far.y));
+    // Beyond this nothing is seen of them
+    float clear = min(extinction.r, min(extinction.g, extinction.b));
+    t1 = min(t1, 2.3 / max(clear, 0.02));
+    [branch] if (t1 - t0 < 0.01) return 1;
+    float left = 1, seen = 0, turn = 0.2 + 0.6 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715)))), last = t0, zLast = max(z0 - mu * t0, 0), nearLast = exp(-zLast / BUBBLES_FADE);
+    int steps = clamp((int)ceil((t1 - t0) / 1.6), 2, BUBBLE_STEPS);
+    // Short steps near the eye, long ones far off. How they thin out with depth is summed up exactly over a step: that changes most in it
+    [loop] for (int i = 0; i < steps && left > 0.05; i++)
+    {
+        float f = (i + 1.0) / steps, next = t0 + (t1 - t0) * f * lerp(f, 1, 0.3), t = lerp(last, next, turn), z = max(z0 - mu * t, 0);
+        float zNext = max(z0 - mu * next, 0), nearNext = exp(-zNext / BUBBLES_FADE);
+        float near_ = abs(zNext - zLast) < 0.02 ? nearNext : BUBBLES_FADE * (nearLast - nearNext) / (zNext - zLast);
+        zLast = zNext; nearLast = nearNext;
+        float2 texel = at + along * t;
+        float many = HullFoamAt(texel).y;
+        [branch] if (many > 0.004)
+        {
+            // In clouds, longer than wide, as they rise; an even haze where a step is longer than those. Without that noise bound it reads 0: haze, too
+            float3 w = float3(texel * FOAM_TEXEL + FoamParams.yz, z).xzy * float3(0.9, 0.45, 0.9) / CAUSTIC_CELLS;
+            float cloud = saturate(0.6 + 1.4 * saturate(1.6 / (next - last) - 0.15) * CausticNoise.SampleLevel(SEA_SAMPLER, w, 0));
+            float stops = 1 - exp(-many * cloud * near_ * (next - last));
+            glow += left * stops * BUBBLES_WHITE * light * exp(-DaylightLoss() * z - extinction * t);
+            seen += left * stops; way += left * stops * t;
+            left *= 1 - stops;
+        }
+        last = next;
+    }
+    way = seen > 0 ? way / seen : 0;
+    glow *= saturate(DetailParams.y);
+    return 1 - (1 - left) * saturate(DetailParams.y);
+}
 
 VolumeOut UnderwaterVolumePS(float4 position)
 {
@@ -1393,7 +1456,7 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // Extinction along the view ray: absorption plus out-scattering (grey), so everything fades into the water colour.
     float3 extinction = (Absorption.rgb + Absorption.w) * UnderwaterParams.w;
     float3 transmit = exp(-extinction * path);
-    float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path);
+    float3 inScatter = WaterInScatter(bodyLight, zCam, dot(upC, ray) / rayLen, path), onBubbles = bodyLight;
 #ifdef DRY_ROOMS
     [branch] if (RoomSpan.y > RoomSpan.x)
     {
@@ -1404,6 +1467,9 @@ VolumeOut UnderwaterVolumePS(float4 position)
             + exp(-extinction * in_) * WaterInScatter(own, zCam - rising * in_, rising, out_ - in_)
             + exp(-extinction * out_) * WaterInScatter(bodyLight, zCam - rising * out_, rising, path - out_);
     }
+    // Bubbles around an eye in such a room, too
+    [branch] if (BurstSide > 0 || RoomSpan.y > RoomSpan.x && RoomSpan.x - tStart < 0.05)
+        onBubbles = sunLight * (RoomSun * sunUp / M_PI) + AmbientDiffuse(1, upC, 0) * frame_.Light.ambientDiffuseFactor;
     if (lead > 0)
         inScatter *= OutOfWater;
 #endif
@@ -1469,6 +1535,18 @@ VolumeOut UnderwaterVolumePS(float4 position)
     // LBuffer x transmit + InScatter = daylight x transmit + local x localTransmit + emissive x viewTransmit.
     o.InScatter = float4(inScatter + localFix, 0);
     o.Transmit = float4(transmit, 1);
+    [branch] if (FoamParams.x > 0 && path > 0.01)
+    {
+        float3 glow;
+        float way, left = BubblesOnWay(waterStart, ray / rayLen, zCam, rising, path, onBubbles, extinction, position.xy, glow, way);
+        [branch] if (left < 0.999)
+        {
+            // The water before them glows as it did, what is behind them shows through what they leave
+            float3 before = WaterInScatter(onBubbles, zCam, rising, way);
+            o.InScatter.rgb = before + (o.InScatter.rgb - before) * left + glow;
+            o.Transmit.rgb *= left;
+        }
+    }
     if (debugView == DEBUG_UNDERWATER)
     {
         // red: under water at the near plane; green: light left after the view path; blue: ray ends at the surface;
