@@ -414,6 +414,17 @@ The user saw doubled shadows on the sea, on High. Built and measured offline (`p
 - **Cost in the game** (GTX 1050 Ti, 1440 × 900), against no such map at all, taking turns every second: 55.1 → 54.5 fps over 5 m of water, 73.6 → 72.4 over the deep sea, 58.1 → 57.6 beside a hull, 65.6 → 63.7 at the test boat with its lamps on; +0.17 to +0.38 ms of the sea's GPU time. The five looks it replaces cost
   about as much offline, and more in a hill's shade; that was not measured in the game.
 
+### The same on Low (2026-12-30)
+
+Scene `presets` showed a ship's shadow on the sea of Low as a dark blue patch, cut out sharp. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --of "low||NO_DEBUG+OPAQUE"`; `OPAQUE`, new, draws the sea as Low does), **not yet played in the game**.
+
+- **Why:** the sea is opaque there, and what the water itself sends back took the shadow of the surface. From Medium up it has been taken from the map above since the day before.
+- **Now Low has that map, too.** Its mirror and glitter keep the surface's shadow, as on the other presets, and so does foam.
+- **How deep the water is has to be known.** Low has no copy of the scene's depth. Without it the looks went on below the seabed, into the seabed's own shade, and all shallow water got darker: 1.8 of 255 on average in the view over 2 m of water, 1.3 at the shallows from 60 m up.
+  So one texel of that depth is kept for each 8 × 8 pixels before the sea is drawn over it (`SEA_BEHIND` in `SeaShadePS.hlsl`), the farthest of five. With it these are 0.3 and 0.03: the ship's shadow, and nothing else.
+- **Cost** (GTX 1050 Ti, 1440 × 900, offline): four usual views +0.2 ms each, four with a ship's shadow +0.23 to +0.34, which would be 2 to 4 fps of 104.
+- Medium, High and Ultra: 14 views are the same to the pixel.
+
 ### A soft shadow on the seabed (2026-12-29)
 
 The user found the ship's shadow in clear shallows unrealistic: on the seabed its edge was cut out sharp and stood still. **Built and measured offline** (`python3 tools/fluid.py surface --shade 1 --scatter 4`) and **played in the game** (`shipshadow`, 2026-12-29); the user finds it good (2026-12-29).

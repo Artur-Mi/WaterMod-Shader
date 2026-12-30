@@ -20,7 +20,7 @@ cbuffer WaterGlobals : register(b8)
     float4 TideDirHeight;      // xyz tide direction (planet-local = world axes), w tide height
     float4 GridParams;         // x cells per patch side, y 1/x, z the quadtree's RangeFactor (MeshDetail), w unused
     float4 SunDirAmbient;      // xyz direction towards the sun, w ambient factor
-    float4 SeaColor;           // rgb sea colour (linear), w 1 = the shade in the water is worked out (SeaShade)
+    float4 SeaColor;           // rgb sea colour (linear), w > 0 = the shade in the water is worked out (SeaShade), 2 = from a small map of the scene's depth
     float4 SunColor;           // rgb sun radiance used for N.L shading
     float4 WaveParams;         // x wave amplitude (WaveHeight * weather), y noise units per unit of direction (Radius * WaveScale * 0.01),
                                // z noise units per metre (WaveScale * 0.01), w 1 = waves on

@@ -788,7 +788,7 @@ public static class WaterRenderer
             paneDepth = GlassMap.Draw(rc, true);
 
         surfaceVariant = variant;
-        shadeInWater = refraction && shadowVariant != 0 && sea != null && SeaShade.Ready();
+        shadeInWater = shadowVariant != 0 && sea != null && SeaShade.Ready() && (refraction || SeaShade.TakeDepth(rc));
         ShaderSet.Prepare(variant, dryFrame);
         rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
         rc.SetBlendState(null);
@@ -1005,7 +1005,7 @@ public static class WaterRenderer
             CameraFrac = new Vector4(st.Frac, NearClip()),
             UnderwaterParams = new Vector4(st.Side, (float)-st.Height, volumePending ? 1f : 0f, MathHelper.Clamp(Config.Current.UnderwaterFog, 0.05f, 10f)),
             SunDirAmbient = new Vector4(toSun, 0.04f),
-            SeaColor = new Vector4(fog, shadeInWater ? 1f : 0f),
+            SeaColor = new Vector4(fog, !shadeInWater ? 0f : SeaShade.SmallDepth ? 2f : 1f),
             SunColor = new Vector4(sun, 0f),
             WaveParams = new Vector4((float)amplitude, (float)(water.Radius * noisePerMetre), (float)noisePerMetre, waves ? 1f : 0f),
         };

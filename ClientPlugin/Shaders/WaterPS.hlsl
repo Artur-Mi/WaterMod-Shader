@@ -57,14 +57,24 @@ float4 Whole(float4 c, float least) { return min(max(c, least), 6e4); }
 #define DEBUG_LOCAL_LIGHTS 11
 #define DEBUG_HULL_WATER 12
 
+#ifndef WATER_VOLUME
+// How much of the sun's light gets into the water that is seen at a place, times y; y: how much sea there is (SeaShadePS.hlsl)
+Texture2D<float2> SeaShade : register(t3);
+
+// The same as a share. shadow: the one on the surface there, for where the map has no sea
+float SunInWater(float2 pixel, float shadow)
+{
+    float2 wide;
+    SeaShade.GetDimensions(wide.x, wide.y);
+    float2 shade = SeaShade.SampleLevel(LinearSampler, pixel / (SHADE_CELL * wide), 0);
+    return shade.y > 0 ? shade.x / shade.y : shadow;
+}
+#endif
+
 #ifdef WATER_REFRACTION
 // Copies of the lit opaque scene and its depth, taken just before the sea is drawn (PLAN 5.5, 5.7).
 Texture2D<float4> SceneColor : register(t20);
 Texture2D<float> SceneDepth : register(t21);
-#ifndef WATER_VOLUME
-// How much of the sun's light gets into the water that is seen at a place, times y; y: how much sea there is (SeaShadePS.hlsl)
-Texture2D<float2> SeaShade : register(t3);
-#endif
 #ifdef WATER_VOLUME
 // The main depth after the sea was drawn (M6 volume pass): the first thing each view ray meets, sea surface included.
 Texture2D<float> MainDepth : register(t22);
@@ -943,10 +953,7 @@ float4 WaterSurfacePS(float4 position)
         [branch] if (!Indoors && SeaColor.w > 0 && sunUp > 0)
         {
             // One place in the water after another, not the surface's own shadow: that is one more outline, beside the one on the seabed
-            float2 wide;
-            SeaShade.GetDimensions(wide.x, wide.y);
-            float2 shade = SeaShade.SampleLevel(LinearSampler, position.xy / (SHADE_CELL * wide), 0);
-            float lit = shade.y > 0 ? shade.x / shade.y : shadow;
+            float lit = SunInWater(position.xy, shadow);
             waterLight += frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * ((lit - shadow) * 0.95 * sunUp / M_PI);
             inShade = 1 - lit;
         }
@@ -1158,13 +1165,19 @@ float4 WaterSurfacePS(float4 position)
             shaded += MainDirectionalLight(surface) * shadow;
         else
         {
-            // The same light as above, without what shows through
+            // The same light as above, without what shows through. What the water sends back comes from metres below here, too: with the surface's
+            // own shadow a ship's was a dark blue patch, cut out sharp
             float3 toSun = -frame_.Light.directionalLightVec;
             float3 sunLight = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * shadow;
+            float3 sunBelow = sunLight;
+#ifndef NO_SHADOWS
+            [branch] if (!Indoors && SeaColor.w > 0 && dot(toSun, up) > 0)
+                sunBelow = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * lerp(shadow, SunInWater(position.xy, shadow), 0.95);
+#endif
             float F = SeaMirrors(dot(n, V), variance);
             float3 R = reflect(-V, SeaFacing(n, V, variance));
             R = normalize(R + up * max(0.02 - dot(R, up), 0));
-            shaded = (shaded + albedo * sunLight * saturate(dot(toSun, n)) / M_PI) * (1 - F)
+            shaded = (shaded + albedo * sunBelow * saturate(dot(toSun, n)) / M_PI) * (1 - F)
                 + MirroredSky(R, gloss, ambientFarFactor) * F + sunLight * SeaGlitter(n, V, toSun, variance);
         }
         // M7: highlights of the local lights on the opaque sea.

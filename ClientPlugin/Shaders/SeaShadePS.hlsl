@@ -8,12 +8,25 @@
 #include "SunBeside.hlsli"
 
 Texture2D<float> SeaDepth : register(t4);           // SeaPlacePS.hlsl
-Texture2D<float> SceneDepth : register(t21);        // before the sea
+Texture2D<float> SceneDepth : register(t21);        // before the sea; when SeaColor.w is 2, what SEA_BEHIND made of it
 Texture2D<float4> SeaSwell : register(t22);
 
 static const uint Looks = 12;
 static const int2 Spots[5] = { int2(3, 3), int2(6, 5), int2(1, 6), int2(7, 0), int2(0, 1) };
 
+#ifdef SEA_BEHIND
+// The opaque sea of the Low preset has no copy of the scene's depth. This keeps one texel of it for each square, before the sea is drawn over it: without
+// any the looks went on below the seabed, and shallow water lay in the seabed's own shade. The farthest, as the nearest may be a hull's.
+float __pixel_shader(float4 position : SV_Position) : SV_Target0
+{
+    int2 size;
+    SceneDepth.GetDimensions(size.x, size.y);
+    float behind = 1;
+    [unroll] for (uint i = 0; i < 5; i++)
+        behind = min(behind, SceneDepth.Load(int3(min((int2)position.xy * SHADE_CELL + Spots[i], size - 1), 0)));
+    return behind;
+}
+#else
 float2 __pixel_shader(float4 position : SV_Position) : SV_Target0
 {
     int2 pixel = 0;
@@ -30,7 +43,7 @@ float2 __pixel_shader(float4 position : SV_Position) : SV_Target0
     float3 V = -P / dist, up = normalize(P - PlanetCenterRadius.xyz), toSun = -frame_.Light.directionalLightVec;
     if (dot(toSun, up) <= 0)
         return 1;
-    float hw = SceneDepth.Load(int3(pixel, 0));
+    float hw = SceneDepth.Load(int3(SeaColor.w > 1 ? (int2)position.xy : pixel, 0));
     float path = hw <= 0 ? 1e4 : max(compute_depth(hw) - depth, 0) * dist / depth;
     float seen = 3 / (Absorption.r + Absorption.g + Absorption.b);          // m, the mean way of the light in this water
 
@@ -55,3 +68,4 @@ float2 __pixel_shader(float4 position : SV_Position) : SV_Target0
     }
     return float2(1 - (1 - along / looks) * (1 - 0.6 * around / looks), 1);
 }
+#endif

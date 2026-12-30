@@ -9,7 +9,7 @@ milestone logs.
 
 | Preset | GPU at 1440p (RTX 3060 class) | Contents |
 |---|---|---|
-| Low | ≤ 0.5 ms | Swell, lighting, shadows, IBL; no scene copies, no SSR |
+| Low | ≤ 0.5 ms | Swell, lighting, shadows, IBL; no scene copies (only an eighth of its depth a side), no SSR |
 | High | ≤ 1.2 ms | Plus refraction, absorption, shore foam, caustics |
 | Ultra | ≤ 2.0 ms | Plus screen-space reflections, more detail |
 
@@ -90,6 +90,7 @@ least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 
 | Beside that boat at 10 m/s, no lamp, the simulation on High and Ultra | 100 (1.3) | 79 (3.4) | 60 (5.5) | 40 (8.0) |
 
 From Medium up lamps cost 11 to 14 fps even by day, the ship's water about 19 on High and nearly 40 on Ultra. The middle one of three turns each. The whole game was slower in a run an hour before (Low 95 in the second view, High 62, and 51 beside the boat with her lamps on): compare within a run.
+Since then Low has the soft shade in the water, too: 0.2 to 0.35 ms offline, which would be 2 to 4 fps of 104. Not measured in the game.
 
 ## Where the time goes, and what could cut it
 
