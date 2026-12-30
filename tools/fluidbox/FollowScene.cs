@@ -129,7 +129,7 @@ namespace FluidBox
             }
             // --light 1: waves and foam without the simulation (LightWater.cs), to hold against it; --lightfoam: how much foam (1)
             bool lighter = Program.F(o, "light", 0) > 0;
-            if (lighter) s.WhitePool = 1 << 16;
+            if (lighter) s.WhitePool = 1 << (int)Program.F(o, "lightpool", 17);
             var fluid = new Fluid(gpu, s, parts, hull);
             var light = lighter ? new LightWater(gpu, fluid, Program.F(o, "lightfoam", 1)) : null;
             string name = $"p4-{boat}{(bow ? "" : "-box")}{(prow > 0 ? $"-prow{prow:0.#}" : "")}-{speed:0.#}" + (turn != 0 ? $"-turn{turn:0.##}" : "") +
@@ -264,6 +264,7 @@ namespace FluidBox
                         look.AddUp();
                         if (frame == frames) look.Dump(Path.Combine(outDir, name + ".dump"), hull, speed);
                     }
+                    if (o.ContainsKey("series") && frame > frames - 6 * rate) look.Series(Path.Combine(outDir, name + ".series"));
                     if (film && frame > filmFrom)
                     {
                         if (filmView.Contains(","))
@@ -310,6 +311,9 @@ namespace FluidBox
                 Console.WriteLine($"GPU time per step:\n{timer.Report()}\nper simulated frame:\n{look.Prepare.Report()}\nper picture ({look.Draw.Frames}):\n{look.Draw.Report()}");
                 var (all, half) = look.Foam();
                 Console.WriteLine($"foam on the sea: {all:0} m2 in all, {half:0} m2 at least half white");
+                var pool = fluid.Diffuse.Read<float>(); int alive = 0, flying = 0;
+                for (int i = 0; i < pool.Length; i += 8) if (pool[i + 3] > 0) { alive++; if (pool[i + 7] == 0) flying++; }
+                Console.WriteLine($"drops: {alive} alive of {fluid.S.WhitePool}, {flying} in the air, {fluid.WCounter.Read<int>()[0]} made");
                 if (light != null) { var (low, high) = look.Heights(); Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "heights drawn: {0:0.00} to {1:0.00} m", low, high)); }
                 if (look2 != null) { Console.WriteLine($"the game's way, per simulated frame:\n{look2.Prepare.Report()}\nper picture:\n{look2.Draw.Report()}"); look2.Dispose(); }
                 if (rows.Count > 0) { Views.Grid(rows).Save(Path.Combine(outDir, name + "-look.png")); Console.WriteLine("Wrote out/" + name + "-look.png"); }

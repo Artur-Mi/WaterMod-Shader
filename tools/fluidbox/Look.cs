@@ -214,6 +214,24 @@ namespace FluidBox
             }
         }
 
+        BinaryWriter series;
+        /// <summary>--series 1: the drops drawn and the raw heights of every step, for how thick and how lively the water is.</summary>
+        public void Series(string path)
+        {
+            if (series == null)
+            {
+                series = new BinaryWriter(File.Create(path));
+                series.Write(2 * k.Nx); series.Write(2 * k.Nz); series.Write(k.Dx / 2); series.Write(FoamSize); series.Write(Texel);
+            }
+            var drops = quads.ReadDrops(); var patch = quads.ReadPatch(); var foam = foamA.Read<float>();
+            series.Write(drops.Length / 9);
+            foreach (var x in new[] { k.Time, k.HullX, k.HullZ, k.BoxCos, k.BoxSin, k.CornerX, k.CornerZ, k.FoamX, k.FoamZ }) series.Write(x);
+            foreach (var x in drops) series.Write(x);
+            for (int i = 0; i < patch.Length; i += 4) series.Write(patch[i]);
+            for (int i = 0; i < foam.Length; i += 2) series.Write((byte)(255 * Math.Min(foam[i], 1)));
+            series.Flush();
+        }
+
         static int G(int n, int size) => (n + size - 1) / size;
 
         /// <summary>After every simulation frame, drawn or not: the foam map has a memory.</summary>
@@ -377,7 +395,7 @@ namespace FluidBox
 
         public void Dispose()
         {
-            Prepare.Dispose(); Draw.Dispose(); linear.Dispose(); quads?.Dispose();
+            series?.Dispose(); Prepare.Dispose(); Draw.Dispose(); linear.Dispose(); quads?.Dispose();
             for (int i = 0; i < 2; i++) { srv[i].Dispose(); uav[i].Dispose(); tex[i].Dispose(); }
         }
     }

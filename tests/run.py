@@ -79,17 +79,18 @@ def hulls():
 
 
 def light():
-    """A ship's waves and foam without the simulation (tools/fluidbox/LightWater.cs): the boat at 10 m/s has a bow wave, a trough and foam of about the simulation's size, at rest nothing."""
+    """A ship's waves and foam without the simulation (tools/fluidbox/LightWater.cs): the boat at 10 m/s has a bow wave, a trough, foam and drops in the air of about the simulation's size, at rest nothing."""
     wrong = []
-    for speed, least, most, high, low in (("10", 330, 650, (0.3, 0.6), (-1.0, -0.5)), ("0", 0, 1, (0, 0.01), (-0.01, 0))):
+    for speed, least, most, high, low, fly in (("10", 330, 650, (0.3, 0.6), (-1.0, -0.5), (2500, 9000)), ("0", 0, 1, (0, 0.01), (-0.01, 0), (0, 0))):
         command, env = fluid.windows_command(fluid.FLUIDBOX, "follow", "--boat", "boat", "--speed", speed, "--seconds", "6", "--light", "1", "--look", "top", "--draw", "game", "--width", "160", "--height", "90", "--tag", "test")
         text = subprocess.run(command, env=env, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
         foam, heights = re.search(r"foam on the sea: (\d+) m2", text), re.search(r"heights drawn: (-?[0-9.]+) to (-?[0-9.]+) m", text)
-        if not foam or not heights:
+        drops = re.search(r"drops: (\d+) alive of (\d+), (\d+) in the air", text)
+        if not foam or not heights or not drops:
             return ["the light water did not run to its end: " + text.strip()[-400:]]
         area, down, up = int(foam[1]), float(heights[1]), float(heights[2])
-        if not (least <= area <= most and high[0] <= up <= high[1] and low[0] <= down <= low[1]):
-            wrong.append(f"light water at {speed} m/s: {area} m2 of foam, heights {down} to {up} m")
+        if not (least <= area <= most and high[0] <= up <= high[1] and low[0] <= down <= low[1] and fly[0] <= int(drops[3]) <= fly[1]):
+            wrong.append(f"light water at {speed} m/s: {area} m2 of foam, heights {down} to {up} m, {drops[3]} drops in the air")
     return wrong
 
 

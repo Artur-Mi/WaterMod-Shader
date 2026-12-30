@@ -83,7 +83,8 @@ M8 (`follow`): `--field 4` gives the boat as the volume of distances the game us
 moves it off the cells' borders, where a real ship always is.
 
 Without the simulation (`follow --light 1`): the ship's waves and foam as weaker graphics cards get them (`LightWater.cs`, [contact.md](../../docs/milestones/contact.md#ships-without-the-simulation)),
-with `--look` and `--draw game`; `--lightfoam` (how much foam, 1). `--dump 1` writes the drawn heights (their mean over the last 4 s) and the foam map as floats into
+with `--look` and `--draw game`; `--lightfoam` (how much foam, 1), `--lightpool` (the drops it can hold, as a power of two, 17). `--series 1` writes the drops, heights and foam of the last 6 s into `out/<name>.series`,
+to see how lively the water is (works with the simulation, too). `--dump 1` writes the drawn heights (their mean over the last 4 s) and the foam map as floats into
 `out/<name>.dump`, to compare the two.
 
 P7 look (`follow`): `--look VIEWS` draws with the GPU renderer in place of the panels: views (commas) `chase`, `bow`,

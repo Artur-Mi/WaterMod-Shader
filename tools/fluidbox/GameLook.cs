@@ -116,6 +116,21 @@ namespace FluidBox
             return all;
         }
 
+        /// <summary>The drops drawn: nine numbers each (place, strength, way, size, mist).</summary>
+        public float[] ReadDrops()
+        {
+            var d = args.Description; d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read; d.OptionFlags = ResourceOptionFlags.None;
+            int many;
+            using (var copy = new Buffer(gpu.Device, d))
+            {
+                gpu.Ctx.CopyResource(args, copy);
+                many = System.Runtime.InteropServices.Marshal.ReadInt32(gpu.Ctx.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None).DataPointer + 4);
+                gpu.Ctx.UnmapSubresource(copy, 0);
+            }
+            var all = List.Read<float>(); Array.Resize(ref all, 9 * Math.Min(many, MaxQuads));
+            return all;
+        }
+
         static float Half(int u)
         {
             int e = u >> 10 & 31, m = u & 1023;

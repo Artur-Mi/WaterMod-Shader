@@ -10,6 +10,7 @@ namespace FluidBox
     public sealed class LightWater : IDisposable
     {
         const int N = 256;
+        const double SurgeTime = 2.7;
 
         [StructLayout(LayoutKind.Sequential)]
         struct Constants
@@ -19,16 +20,19 @@ namespace FluidBox
             public float Speed, Draft, Strength, Cell;
             public float GroundX, GroundZ, HalfBeam, Time;
             public float ShipX, ShipZ, White, Foam;
+            public float Surge, Bow, Unused2, Unused3;
         }
 
         readonly Gpu gpu;
         readonly Fluid fluid;
         readonly Buffer cb;
         readonly GpuBuffer draft, push, lines, heights, waves;
+        readonly GpuBuffer bow;
+        GpuBuffer churn, churnBefore;
         readonly ComputeShader csDraft, csPush, csSource, csRows, csColumns, csBack, csPatch, csThrow, csDrops;
         readonly float white;
         Constants k;
-        double originX, originZ, time;
+        double originX, originZ, time, surge;
         bool started;
 
         public LightWater(Gpu gpu, Fluid fluid, float white)
@@ -40,7 +44,8 @@ namespace FluidBox
             csThrow = gpu.Compile(f, "K_LTHROW"); csDrops = gpu.Compile(f, "K_LDROPS");
             draft = gpu.Structured<float>(N * N); push = gpu.StructuredStride(16, N * N, null); lines = gpu.StructuredStride(8, N * N, null);
             heights = gpu.Structured<float>(N * N); waves = gpu.StructuredStride(16, N * N, null);
-            foreach (var b in new[] { heights, waves, fluid.Diffuse, fluid.WCounter }) b.Clear();
+            churn = gpu.Structured<int>(N * N); churnBefore = gpu.Structured<int>(N * N); bow = gpu.Structured<int>(2);
+            foreach (var b in new[] { heights, waves, churn, churnBefore, fluid.Diffuse, fluid.WCounter }) b.Clear();
             cb = gpu.Constants<Constants>();
         }
 
@@ -71,24 +76,28 @@ namespace FluidBox
             originX = x; originZ = z; started = true; time += s.Dt;
             k.AtX = (float)((cornerX - x) / s.Dx); k.AtZ = (float)((cornerZ - z) / s.Dx);
             k.ShipX = (float)((shipX - x) / s.Dx); k.ShipZ = (float)((shipZ - z) / s.Dx);
-            k.Speed = speed; k.Draft = hull.Draft; k.HalfBeam = hull.Beam / 2; k.White = white;
+            k.Speed = speed; k.Draft = hull.Draft; k.HalfBeam = hull.Beam / 2; k.Bow = hull.Length / 2; k.White = white;
             // By how high the water could run up at this speed, against her draft
             k.Strength = Smooth(speed * speed / (2 * 9.81f * hull.Draft), 0.23f, 2.7f);
             k.Foam = Smooth(speed * speed / (2 * 9.81f * hull.Draft), 0, 1.7f);
             k.GroundX = (float)(cornerX - 256 * Math.Floor(cornerX / 256)); k.GroundZ = (float)(cornerZ - 256 * Math.Floor(cornerZ / 256)); k.Time = (float)time;
+            // How long the water a wall throws up takes to come down again, and the next to gather; no two alike
+            surge += s.Dt / Math.Max(SurgeTime * speed / 9.81, 0.7) * (1 + 0.2 * Math.Sin(0.7 * time) + 0.15 * Math.Sin(1.9 * time)); k.Surge = (float)(surge % 1024);
             timer?.Begin();
             fluid.CountStep();
             gpu.SetConstants(cb, ref k);
             int g = N / 8;
             Run(csDraft, g, g, new ShaderResourceView[0], draft.Uav);
-            Run(csPush, g, g, new[] { draft.Srv }, push.Uav);
-            Run(csSource, g, g, new[] { push.Srv, heights.Srv }, lines.Uav);
+            bow.Clear();
+            Run(csPush, g, g, new[] { draft.Srv }, push.Uav, bow.Uav);
+            Run(csSource, g, g, new[] { push.Srv, heights.Srv, churn.Srv, bow.Srv }, lines.Uav);
             timer?.Mark("hull");
             Run(csRows, N, 1, new ShaderResourceView[0], lines.Uav);
             Run(csColumns, N, 1, new ShaderResourceView[0], lines.Uav, waves.Uav);
             Run(csBack, N, 1, new[] { lines.Srv }, heights.Uav);
             timer?.Mark("waves");
-            Run(csDrops, s.WhitePool / 256, 1, new ShaderResourceView[0], fluid.Diffuse.Uav);
+            (churn, churnBefore) = (churnBefore, churn); churn.Clear();
+            Run(csDrops, s.WhitePool / 256, 1, new[] { heights.Srv, churnBefore.Srv, bow.Srv }, fluid.Diffuse.Uav, churn.Uav);
             Run(csThrow, g, g, new[] { heights.Srv, push.Srv }, fluid.Diffuse.Uav, fluid.WCounter.Uav);
             timer?.Mark("drops");
             timer?.End();
