@@ -341,6 +341,6 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   - *Low and Medium* have waves and foam at the ship now. They cost 6 fps on Low (96 to 90) and 11 on Medium (74 to 63).
   - *The spray that vanishes* some 80 m off is a few pixels at the bow there.
   - *11 fps on Medium were too many*, and the reason holds for all presets: the unused code for water in a flooding room, at each boat with a hold. It is left out now while nothing floods ([performance.md](../performance.md)). Offline a ship's water adds 0.8 ms on Medium, 2.4 before, with the same picture.
-    **Not played yet**, neither the gain nor a room that begins to flood, for which the shader changes.
+    Played the same day (`presets`, `flooding`: both passed): beside the moving boat 78 fps on Medium, 63 before, 57 on High (55), 48 on Ultra (42), 91 on Low (90). A room that begins to flood, for which the shader changes, drains and fills again looks as the day before.
 
 ![In the game at 15 m/s: the mod's own wake, light, simple, simulated; from above, near, astern](img/contact-fast-game.jpg)

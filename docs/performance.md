@@ -97,14 +97,14 @@ Since then the foam and waves at a ship cost 59 % less to draw offline ([contact
 
 **More ships** (`OtherShips`, 2026-12-30): offline, drawing eight ships' light water costs 0.94 ms more than one ship's at most, and a step of each about 0.7 ms in the game, 30 a second near the camera and 15 beyond 60 m. In the game (`fleet`, four boats seen from above): 61 fps without ships' water, 54 with one light ship, 49 with four, 48 with one simulated, 44 with one simulated and three light ([contact.md](milestones/contact.md#all-ships)).
 Made cheaper the same day and played again: 59 without, 56 with one light ship, 53 with four, 49 with one simulated, 48 with one simulated and three light. So four ships cost 6 fps, 12 before. Single turns wander by 3 to 5 fps.
-**Low and Medium** have ships' water since then, too (`HullDetail` Simple, at most 2 and 3 more ships). In the game (`presets`, 2026-12-30, the middle one of three turns, fps; before the shader below):
+**Low and Medium** have ships' water since then, too (`HullDetail` Simple, at most 2 and 3 more ships). In the game (`presets`, twice on 2026-12-30, the middle one of three turns, fps; before the shader below / with it):
 
 | | Low | Medium | High | Ultra |
 |---|---|---|---|---|
-| open sea | 102 | 86 | 78 | 74 |
-| by day beside the boat's lamps | 92 | 64 | 62 | 60 |
-| beside the boat at 10 m/s | 90 | 63 | 55 | 42 |
-| the same without ships' water | 96 | 74 | | |
+| open sea | 102 / 104 | 86 / 83 | 78 / 79 | 74 / 76 |
+| by day beside the boat's lamps | 92 / 101 | 64 / 86 | 62 / 72 | 60 / 68 |
+| beside the boat at 10 m/s | 90 / 91 | 63 / 78 | 55 / 57 | 42 / 48 |
+| the same without ships' water | 96 / 98 | 74 / 82 | | |
 
 **What Medium showed: the code for a flooding room.** One ship's water cost 11 fps there, 2.3 ms of the sea's drawing, more than twice what it costs offline. The test boat has holds, so the sea was drawn with the dry rooms' code, and in it is how the water *in* a room is lit: unused,
 as nothing floods, but beside a ship's code it made the shader so much dearer that it cost as much again as her waves and foam. Since then that code is left out while no water stands in a room (`NO_FLOOD`, `SeaParts.Flood`). Offline, 1440 x 900, all of the sea with a ship's code, ms:
@@ -114,7 +114,7 @@ as nothing floods, but beside a ship's code it made the shader so much dearer th
 | the sea near a dry room, before / now | 1.68 / 1.59 | 2.94 / 2.70 | 3.27 / 2.70 |
 | with a ship's water, before / now | 2.40 / 2.11 | 5.31 / 3.76 | 5.61 / 3.95 |
 
-The same picture to the pixel, through a window, over open holds and in a flooding room. Worked out from the game's numbers, **not measured there yet**: beside the boat 63 fps become about 70 on Medium, 55 about 60 on High, 42 about 45 on Ultra, 90 about 92 on Low. It holds for every boat with a room or a hold;
+The same picture to the pixel, through a window, over open holds and in a flooding room. In the game a ship's water costs 4 fps on Medium since then, 11 before, and 6 on Low as before. High gained least beside the moving boat, 2 fps, where 5 were worked out; why is not known, and single turns wander by 3 to 10 fps. The open sea, where no room is near, shows how much two runs differ by themselves: up to 3 fps. It holds for every boat with a room or a hold;
 while a room floods nothing is won.
 
 ## Where the time goes, and what could cut it
