@@ -5,7 +5,7 @@ foam does not cut anymore." No milestone of its own number: like [the sea's surf
 [M8](m8-hull-water.md), before the release (M9).
 
 **Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin,
-first for one ship at a time (`HullDetail` Light), now for up to eight (C10; four boats at once played in the game the same day, `fleet`). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. The user accepts the look ("Lgtm", 2026-12-30). Since the same day a cheap variant is on with the presets Low and Medium, and four light ships cost 6 fps instead of 12; those presets themselves have not been played yet. The other steps are not begun.
+first for one ship at a time (`HullDetail` Light), now for up to eight (C10; four boats at once played in the game the same day, `fleet`). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. The user accepts the look ("Lgtm", 2026-12-30). Since the same day a cheap variant is on with the presets Low and Medium, and four light ships cost 6 fps instead of 12; played on those presets the same day (`presets`). The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -335,3 +335,12 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
     for a ship that slides, and those pictures say nothing about the look. Mended, with a check that both agree; **not played since**. Offline at 15 m/s she makes 786 m2 of foam, 488 at 10 m/s, and waves as high.
 
 ![In the game: four light ships, and the same with the cheap variant](img/contact-cheap-game.jpg)
+
+- **2026-12-30, the fast ship again, and all presets, in the game** (`fastship`, `presets`: both passed).
+  - *At 15 m/s*, now going the way her physics say (0.5 m/s apart at most): foam round the bow and a wide trail, alike in light, simple and simulated. Of the mod's own wake (2 to 9 sprites at a time) none shows with any of the three; without ours 6 do.
+  - *Low and Medium* have waves and foam at the ship now. They cost 6 fps on Low (96 to 90) and 11 on Medium (74 to 63).
+  - *The spray that vanishes* some 80 m off is a few pixels at the bow there.
+  - *11 fps on Medium were too many*, and the reason holds for all presets: the unused code for water in a flooding room, at each boat with a hold. It is left out now while nothing floods ([performance.md](../performance.md)). Offline a ship's water adds 0.8 ms on Medium, 2.4 before, with the same picture.
+    **Not played yet**, neither the gain nor a room that begins to flood, for which the shader changes.
+
+![In the game at 15 m/s: the mod's own wake, light, simple, simulated; from above, near, astern](img/contact-fast-game.jpg)

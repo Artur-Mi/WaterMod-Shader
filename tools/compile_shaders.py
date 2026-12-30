@@ -157,7 +157,9 @@ def permutations():
             for parts in SEA_PARTS if shader_set < 2 else [[]]:
                 named = macros + [(p, None) for p in parts]
                 yield "WaterPS.hlsl", "ps_5_0", named
-                yield "WaterPS.hlsl", "ps_5_0", named + [("DRY_ROOMS", None)]  # the second half of ShaderSet.pixelShaders (M8 step 4)
+                yield "WaterPS.hlsl", "ps_5_0", named + [("DRY_ROOMS", None)]  # the second half of ShaderSet.pixelShaders (M8 step 4); SeaParts.Flood
+                if parts:
+                    yield "WaterPS.hlsl", "ps_5_0", named + [("DRY_ROOMS", None), ("NO_FLOOD", None)]
     for rooms in ([], [("DRY_ROOMS", None)]):                                              # ShaderSet.BeforeGlass
         yield "WaterPS.hlsl", "ps_5_0", list(SHADOW_VARIANTS[0]) + [("WATER_REFRACTION", None), ("WATER_VOLUME", None), ("WATER_GLASS", None)] + rooms
     for kernel in ("K_ROWS", "K_COLUMNS"):          # SeaWaves.Macros

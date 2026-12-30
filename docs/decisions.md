@@ -83,6 +83,7 @@ The plan listed five open decisions with recommended defaults (old PLAN.md secti
 | 2026-12-30 | Every ship near the camera gets light water, each with a grid, foam map and drops of her own that the sea adds up; not one grid round the camera for all | What one ship had could stay as it was, look included, and a ship 100 m off keeps her wake. The price is a step for each ship; ships beyond 60 m take half as many, and at most two step in a frame | [Contact, C10](milestones/contact.md#all-ships) |
 | 2026-12-30 | **Tried and dropped:** a small pass between the sea's two steps that gathers slope and foam of all ships, so that the sea's shader reads them once instead of asking each ship's maps | The same picture, but only 0.02 to 0.2 ms less for four light ships and up to 0.16 more for a simulated one: writing and reading 12 bytes a pixel costs what the looks into the maps did | [contact](milestones/contact.md) |
 | 2026-12-30 | The cheap variant of the ships' water is the light water with fewer steps and no spray, not a coarser one | Its waves and foam came out the same at 30, 20 and 10 steps a second, and a ship that changes between the two shows no seam | [contact](milestones/contact.md#all-ships) |
+| 2026-12-30 | The sea near dry rooms has two sets of shaders, with and without the water in a flooding room (48 more shaders) | That code, unused, made a ship's water cost 2.4 ms instead of 0.8 at every boat with a hold | [performance](performance.md) |
 
 ## Still to decide
 

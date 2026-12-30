@@ -794,7 +794,7 @@ public static class WaterRenderer
 
         surfaceVariant = variant;
         shadeInWater = shadowVariant != 0 && sea != null && SeaShade.Ready() && (refraction || SeaShade.TakeDepth(rc));
-        ShaderSet.Prepare(variant, dryFrame);
+        ShaderSet.Prepare(variant, dryFrame, dryFrame && DryWater.Flooding);
         rc.SetRasterizerState(MyRasterizerStateManager.NocullRasterizerState);
         rc.SetBlendState(null);
         rc.SetInputLayout(null);
@@ -884,7 +884,7 @@ public static class WaterRenderer
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         Splashes.Bind(rc);
         FoamPatternMap.Bind(rc);
-        int falls = Splashes.Any || HullFluid.Rings ? SeaParts.Falls : 0;
+        int falls = Splashes.Any || HullFluid.Rings ? SeaParts.Falls : 0, flood = dryFrame && DryWater.Flooding ? SeaParts.Flood : 0;
         // One shader after the other, not back and forth
         for (int kind = 0; kind < SeaParts.Kinds; kind++)
         {
@@ -895,7 +895,7 @@ public static class WaterRenderer
                 if (piece.Parts != kind)
                     continue;
                 if (!set)
-                    rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, (kind & SeaParts.Ship) != 0 ? kind | falls : kind));
+                    rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, kind == SeaParts.Debug ? kind : kind | flood | ((kind & SeaParts.Ship) != 0 ? falls : 0)));
                 set = true;
                 rc.SetViewport(piece.X, piece.Y, piece.Width, piece.Height);
                 rc.Draw(3, 0);

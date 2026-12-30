@@ -479,6 +479,7 @@ static const float OutOfWater = 1 / (WATER_IOR * WATER_IOR);
 // The sea leaves out the code of what a part of the screen has none of (SeaParts in Render/ShaderSet.cs): the card runs a shader the slower
 // the more it could do, also what it skips. NO_SHIP: a ship's waves and foam. NO_FALLS: the rings and foam of what
 // falls into the sea. NO_LAMPS: WaterLights.hlsli. NO_DEBUG: the debug views.
+// NO_FLOOD: with DRY_ROOMS, the water in a flooding room.
 
 // The first step of the sea (SeaPlacePS.hlsl): how far ahead it is, 0: not here, less than 0: seen from below; the swell there
 #ifdef WATER_VOLUME
@@ -508,6 +509,7 @@ float4 WaterSurfacePS(float4 position)
     float churned = 0, roomRise = 0;        // m over the room's level
     float2 churnedAt = 0;       // metres along two axes of the grid, for the foam to lie still in it
     bool burst = false;         // the simulation's water in it (BurstPS.hlsl), with its own shape and foam
+#ifndef NO_FLOOD
     [branch] if (swell.w > 0.5 * ROOM_WATER)
     {
         Indoors = RoomWater = true;
@@ -539,6 +541,7 @@ float4 WaterSurfacePS(float4 position)
         swell = 0;
         seaState = 1;
     }
+#endif
 #endif
 
 #ifdef NO_DEBUG

@@ -124,6 +124,8 @@ public static class ShaderSet
         }
         if (dry)
             macros.Add(new ShaderMacro("DRY_ROOMS", null));
+        if (dry && set < VolumeSet && (parts & (SeaParts.Flood | SeaParts.Debug)) == 0)
+            macros.Add(new ShaderMacro("NO_FLOOD", null));
         return macros.ToArray();
     }
 
@@ -140,27 +142,39 @@ public static class ShaderSet
     {
         if (parts != 0 && !Ready(variant, dry, parts))
         {
-            bool falls = (parts & SeaParts.Falls) != 0;
-            if (!falls && There(variant, dry, SeaParts.Both))
-                parts = SeaParts.Both;
-            else if (There(variant, dry, SeaParts.Both | SeaParts.Falls))
-                parts = SeaParts.Both | SeaParts.Falls;
-            else if (There(variant, dry, SeaParts.Debug))
-                parts = SeaParts.Debug;
-            else
-                parts = falls && There(variant, dry, SeaParts.Both) ? SeaParts.Both : 0;
+            int flood = parts & SeaParts.Flood, other = StandIn(variant, dry, parts & ~flood, flood);
+            if (other < 0 && flood != 0)
+                other = There(variant, dry, parts & ~flood) ? parts & ~flood : StandIn(variant, dry, parts & ~flood, 0);
+            parts = Math.Max(other, 0);
         }
         return pixelShaders[Index(variant, dry, parts)];
+    }
+
+    private static int StandIn(int variant, bool dry, int parts, int flood)
+    {
+        bool falls = (parts & SeaParts.Falls) != 0;
+        if (!falls && There(variant, dry, SeaParts.Both | flood))
+            return SeaParts.Both | flood;
+        if (There(variant, dry, SeaParts.Both | SeaParts.Falls | flood))
+            return SeaParts.Both | SeaParts.Falls | flood;
+        if (There(variant, dry, SeaParts.Debug))
+            return SeaParts.Debug;
+        return falls && There(variant, dry, SeaParts.Both | flood) ? SeaParts.Both | flood : -1;
     }
 
     private static bool There(int variant, bool dry, int parts) => Volatile.Read(ref state[Index(variant, dry, parts)]) == 2;
 
     /// <summary>Has the shaders of all parts made, so that the first lamp, ship or splash finds them there. Every frame.</summary>
-    public static void Prepare(int variant, bool dry)
+    /// <param name="flooding">water stands in a room</param>
+    public static void Prepare(int variant, bool dry, bool flooding)
     {
         for (int parts = 1; parts <= SeaParts.Both; parts++)
             Ready(variant, dry, parts);
         Ready(variant, dry, SeaParts.Both | SeaParts.Falls);        // the first splash is over before a shader is made
+        if (dry)
+            Ready(variant, true, SeaParts.Both | SeaParts.Falls | SeaParts.Flood);      // stands in for the others when a room is holed
+        for (int parts = 0; flooding && parts <= SeaParts.Both; parts++)
+            Ready(variant, true, parts | SeaParts.Flood);
     }
 
     /// <summary>

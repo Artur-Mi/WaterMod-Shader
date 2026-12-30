@@ -15,8 +15,10 @@ public sealed class SeaParts
     public const int Ship = 1, Lamps = 2, Both = Ship | Lamps;
     /// <summary>With <see cref="Ship"/>, on the few frames where something small or a ship falls into the sea: its rings and foam.</summary>
     public const int Falls = 4;
+    /// <summary>Only near dry rooms, on the frames where water stands in one: how that is lit. Beside a ship this code cost as much as her waves and foam, unused.</summary>
+    public const int Flood = 8;
     /// <summary>All of it and the debug views, for the whole screen.</summary>
-    public const int Debug = 8, Kinds = 9;
+    public const int Debug = 16, Kinds = 17;
 
     public struct Piece
     {

@@ -664,7 +664,8 @@ Console.Write("made=" + N(made / 300f) + "|show=" + N(show / 300f) + "|speed=" +
 def _fast_ship(mcp, scene, folder):
     """(faults, numbers): a ship so fast that the mod makes a wake by itself: its sprites show only where the sea has no foam of ours at her. Pictures of each way."""
     faults, now = [], {}
-    views = (("over", (-30, 45, 50), (-22, 0, 0)), ("near", scene.eye, scene.target), ("astern", (-45, 6, 6), (0, 0, 0)))
+    views = (("over", (-30, 45, 50), (-22, 0, 0)), ("near", scene.eye, scene.target), ("astern", (-45, 6, 6), (0, 0, 0)),
+             ("border", (-40, 12, 68), (0, 0, 0)))            # just before the distance at which a light ship loses her spray: against "simple" it shows what vanishes there
     mcp.run(FAST, timeout=40, place=scene.place, eye=views[0][1], target=views[0][2])
     for way, pairs, wanted in (("light", "HullWater=true;HullDetail=Light", "light"), ("simple", "HullWater=true;HullDetail=Simple", "light"),
                                ("simulated", "HullWater=true;HullDetail=Normal", "simulated"), ("off", "HullWater=false", "none")):
@@ -982,7 +983,8 @@ Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown
 LAMPS = """
 foreach (var b in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyLightingBlock>()) b.Enabled = $on$; yield return null;
 """
-PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure("Quality=" + how); for (int i = 0; i < $warm$;').replace("i < 60;", "i < 150;")
+# "Low-dry": the preset without the ships' water
+PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure("Quality=" + how.Split(\'-\')[0] + (how.Contains("-") ? ";HullWater=false" : "")); for (int i = 0; i < $warm$;').replace("i < 60;", "i < 150;")
 SHIP_WATER = """
 Console.Write(string.Join("|", "shown=" + (WaterOf(Boat) != "none"), "light=" + (WaterOf(Boat) == "light"), "failed=" + ShipWaterFailed));
 """
@@ -1744,12 +1746,12 @@ def _shallow_low(mcp, scene, folder):
 def _presets(mcp, scene, folder):
     """(faults, numbers): the frame rate and the sea's GPU time on each preset, on the open sea, there in the light of the boat's lamps, and beside her under way
     without them. The frame rate is free, and as it wanders by itself the presets take turns; the middle one counts, as the first use of a preset stands still for
-    up to two seconds. Only High and Ultra simulate the ship's water."""
+    up to two seconds. High and Ultra simulate the ship's water, Low and Medium have the light one; what that costs them is measured, too."""
     orders, names = ("Low,Medium,High,Ultra", "Ultra,High,Medium,Low", "Medium,Ultra,Low,High", "High,Low,Ultra,Medium"), ("Low", "Medium", "High", "Ultra")
     from statistics import median
     faults, now = [], {}
 
-    def turns(what, warm, rounds):
+    def turns(what, warm, rounds, orders=orders, names=names):
         rows = [x.split() for order in orders[:rounds] for x in mcp.run(PRESETS, timeout=120, order=order, warm=warm).strip("|").split("|")]
         for how in names:
             its = [r for r in rows if r[0] == how]
@@ -1766,11 +1768,12 @@ def _presets(mcp, scene, folder):
         for how in names:
             mcp.run(SET, timeout=20, pairs="Quality=" + how)
             mcp.run(WAIT, timeout=60, ticks=480)
-            state = _told(mcp, WAVES)
+            state = _told(mcp, SHIP_WATER)
             (folder / f"{how.lower()}.jpg").write_bytes(mcp.picture())
-            if state["hull_failed"] == "True": faults.append(f"{how}: the ship's water switched itself off")
-            elif (state["shown"] == "True") != (how in ("High", "Ultra")): faults.append(f"{how}: the ship's water is {'there' if state['shown'] == 'True' else 'not there'}")
-        turns("ship", 300, 3)
+            if state["failed"] == "True": faults.append(f"{how}: the ship's water switched itself off")
+            elif state["shown"] != "True": faults.append(f"{how}: the ship has no water of ours")
+            elif (state["light"] == "True") != (how in ("Low", "Medium")): faults.append(f"{how}: the ship's water is {'light' if state['light'] == 'True' else 'simulated'}")
+        turns("ship", 300, 3, ("Low,Low-dry,Medium,Medium-dry,High,Ultra", "Ultra,High,Medium-dry,Medium,Low-dry,Low", "Medium,Low-dry,Ultra,Low,High,Medium-dry"), names + ("Low-dry", "Medium-dry"))
         now["over the calm sea"] = over = _over_sea(mcp, scene)
         if abs(over) > 0.1: faults.append(f"the boat does not stay at her waterline: {over} m over it")
         mcp.run(SET, timeout=20, pairs="Quality=High")
