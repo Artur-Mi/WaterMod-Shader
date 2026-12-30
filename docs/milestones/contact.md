@@ -5,7 +5,7 @@ foam does not cut anymore." No milestone of its own number: like [the sea's surf
 [M8](m8-hull-water.md), before the release (M9).
 
 **Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin
-for one ship at a time (`HullDetail` Light), built and tested offline, **not played in the game yet**. The other steps are not begun.
+for one ship at a time (`HullDetail` Light). Played once in the game: it runs and nothing switched itself off, but its cost and the pictures beside the simulation have to be taken again (progress log). The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -147,7 +147,7 @@ How lively it is, the boat at 10 m/s over 6 s (simulated and light): 6900 and 54
 moves by 0.115 and 0.100 m, before the bow by 0.094 and 0.053 m. Before the bow surged it moved by 0.001 m and the drops stood at 0.40 m.
 
 GPU time on the GTX 1050 Ti, the boat at 10 m/s, all measured offline the same day: a step 3.43 ms simulated and 0.40 ms light, 30 a second; for each picture 0.68 and 0.21 ms. Worked out from that, not
-measured in the game: at 73 fps the light water takes about 2 fps where the simulation takes about 10. Drawing the waves, foam and spray comes on top. The spray is not the same for both: the light water had
+measured in the game: at 73 fps the light water's own work takes about 2 fps where the simulation's takes about 10. Drawing the waves, foam and spray comes on top. The spray is not the same for both: the light water had
 7000 drops in the air at the end where the simulation had 4500, and the tool took 3.7 ms to draw them instead of 2.6 (at 4 samples a pixel; the game draws it differently).
 
 What it cannot do, against the simulation: the water of the bow wave never curls over, only its drops do; at 5 m/s the drops stay low (0.05 m against 0.74); the pointed bow lacks the thick white lip the
@@ -199,3 +199,9 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   prototype: a ship that goes sideways is as long as she is wide, the grid comes round softly when she turns back, and nothing shows of a ship whose deck is well under. Checked offline: all 187 shaders compile; with the shared code the six
   boats agree with the simulation as before (the boat at 5 m/s 0.76 instead of 0.77); with the hull stored as the game stores it the waves are the same (`--field 4`; the tool had not given the light kernels that volume at first and showed
   other waves); `field` checks where the ship lies in her box and that the waves stay with the still water (5 mm in 20 s of turning). The scene `lightwave` is written and has not run.
+- **2026-12-30, played once (`lightwave`, passed, but it proved less than it should).** The light water runs in the game: nothing at rest, waves and foam under way, a step 0.61 ms where the simulation takes 3.78, the water's time right,
+  11 MB instead of 61, no error in the log. At the same place of the course the pictures look close to those of `bowwave` from the same day; the simulation's foam is wider beside the bow. **The test itself was wrong:** it sailed the boat
+  round a flat circle of 300 m while the planet curves away, so she hung up to 1.5 m too high on its far side, out of the water. The pictures taken in turns show the light water with the boat nearly in the air and the simulation with her deep,
+  and the frame rates in turns (light 73.2, simulated 63.2, none 74.8) mean nothing. A single reading, with her still 0.3 to 0.4 m deep: 69 fps with the light water, 81 a moment after it was switched off. The sea took 5.3 ms a frame instead of
+  3.0 then: drawing the foam and spray costs far more than the light water's step, and that part is the same for both kinds. The 2 fps worked out above leave it out. Since then the test boat follows the planet, `lightwave` and `presets`
+  fail when she leaves her waterline, and `lightwave` also measures the light water without its spray.

@@ -94,10 +94,13 @@ class Driver : MySessionComponentBase
     {
         if (Grid == null || Grid.MarkedForClose) { Grid = null; return; }
         t += 1 / 60.0; way += Speed / 60 * Math.Min(1, t / 2); double a = way / Radius, wild = Wild * Math.Min(1, t / 4);
-        Grid.PositionComp.SetWorldMatrix(MatrixD.CreateTranslation(-Middle) * MatrixD.CreateRotationX(0.10 * wild * Math.Sin(1.1 * t)) * MatrixD.CreateRotationZ(0.05 * wild * Math.Sin(0.8 * t))
-            * MatrixD.CreateRotationY(-a) * MatrixD.CreateTranslation(Radius * Math.Sin(a), 0.4 * wild * Math.Sin(0.9 * t), Radius * (1 - Math.Cos(a))) * Place);
-        if (Eye == null || Target == null) return;
+        // Round with the planet: on a flat circle of 300 m the boat hung 1.5 m too high at its far side, out of the water
         var level = MatrixD.CreateRotationY(-a) * MatrixD.CreateTranslation(Radius * Math.Sin(a), 0, Radius * (1 - Math.Cos(a))) * Place;
+        var middle = Arena.PositionComp.GetPosition(); var up = Vector3D.Normalize(level.Translation - middle);
+        level = MatrixD.CreateWorld(middle + up * (Place.Translation - middle).Length(), Vector3D.Normalize(Vector3D.Reject(level.Forward, up)), up);
+        Grid.PositionComp.SetWorldMatrix(MatrixD.CreateTranslation(-Middle) * MatrixD.CreateRotationX(0.10 * wild * Math.Sin(1.1 * t)) * MatrixD.CreateRotationZ(0.05 * wild * Math.Sin(0.8 * t))
+            * MatrixD.CreateTranslation(0, 0.4 * wild * Math.Sin(0.9 * t), 0) * level);
+        if (Eye == null || Target == null) return;
         MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, Vector3D.Transform(Eye.Value, level));
         MySpectatorCameraController.Static.SetTarget(Vector3D.Transform(Target.Value, level), Place.Up);
     }

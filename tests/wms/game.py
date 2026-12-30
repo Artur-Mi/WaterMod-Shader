@@ -602,15 +602,20 @@ def _bow_wave(mcp, scene, folder):
     if now["differs"] < 1.5 * now["by_itself"]:
         faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
     if scene.light_water:
-        wrong, numbers = _beside_simulation(mcp, folder, views)
+        wrong, numbers = _beside_simulation(mcp, scene, folder, views)
         faults += wrong
         now.update(numbers)
     return faults, now
 
 
-def _beside_simulation(mcp, folder, views):
+def _over_sea(mcp, scene):
+    return float(mcp.run(LIES, timeout=20, place=scene.place).split("=")[1])
+
+
+def _beside_simulation(mcp, scene, folder, views):
     """(faults, numbers): the boat under way with the light water and with the simulated one, from the same places, and the frame rates of both and of neither. They
-    take turns, as the frame rate wanders by itself; each gets five seconds to gather its foam first. Which looks right is judged by eye."""
+    take turns, as the frame rate wanders by itself; each gets nine seconds to gather its foam first, which costs more than the waves do. Also the light water without
+    its spray. Which looks right is judged by eye."""
     from statistics import median
     faults, now = [], {}
     for how, name in (("Light", "light"), ("Normal", "simulated")):
@@ -624,12 +629,19 @@ def _beside_simulation(mcp, folder, views):
             (folder / f"{view}_{name}.jpg").write_bytes(mcp.picture())      # the last view is from the side: there the frame rates are taken
     mcp.run(FPS, fps=1000)
     try:
-        rows = [x.split() for order in ("Light,Normal,off", "off,Normal,Light", "Normal,off,Light") for x in mcp.run(SHIP_WATER_COST, timeout=120, order=order).strip("|").split("|")]
+        rows, over = [], []
+        for order in ("Light,Normal,off,Light-dry", "Light-dry,off,Normal,Light", "Normal,Light,Light-dry,off", "off,Light-dry,Light,Normal"):
+            rows += [x.split() for x in mcp.run(SHIP_WATER_COST, timeout=180, order=order).strip("|").split("|")]
+            over.append(_over_sea(mcp, scene))
     finally:
+        mcp.run(SET, timeout=20, pairs="HullSpray=true")
         mcp.run(FPS, fps=60)
-    for how, name in (("Light", "light"), ("Normal", "simulated"), ("off", "none")):
-        each = [int(r[1]) / float(r[2]) for r in rows if r[0] == how]
-        now["fps " + name] = {"fps": round(median(each), 1), "each": [round(x, 1) for x in each]}
+    for how, name in (("Light", "light"), ("Light-dry", "light without spray"), ("Normal", "simulated"), ("off", "none")):
+        its = [r for r in rows if r[0] == how]
+        each = [int(r[1]) / float(r[2]) for r in its]
+        now["fps " + name] = {"fps": round(median(each), 1), "each": [round(x, 1) for x in each], "sea_ms": round(median(float(r[3]) / max(int(r[4]), 1) for r in its), 2)}
+    now["over the calm sea"] = over
+    if max(map(abs, over)) > 0.1: faults.append(f"the boat does not stay at her waterline: {over} m over it, so nothing here can be compared")
     if now["fps light"]["fps"] <= now["fps simulated"]["fps"]: faults.append(f"the light water costs no less than the simulation: {now['fps light']['fps']} and {now['fps simulated']['fps']} fps")
     return faults, now
 
@@ -838,7 +850,11 @@ PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 1
 SHIP_WATER = """
 Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "light=" + Static("Render.HullFluid", "madeLight"), "failed=" + Static("Render.HullFluid", "Failed")));
 """
-SHIP_WATER_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure(how == "off" ? "HullWater=false" : "HullWater=true;HullDetail=" + how); for (int i = 0; i < 300;').replace("i < 60;", "i < 150;")
+SHIP_WATER_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure(how == "off" ? "HullWater=false" : "HullWater=true;HullDetail=" + how.Split(\'-\')[0] + ";HullSpray=" + (how.Contains("-") ? "false" : "true")); for (int i = 0; i < 540;').replace("i < 60;", "i < 150;")
+# How far the middle of the boat that is driven lies over the calm sea (m); 0 as she is driven
+LIES = """
+var middle = Arena.PositionComp.GetPosition(); Console.Write("over=" + N((Vector3D.Transform(new Vector3D(8.75, 0.25, 2.5), Boat.WorldMatrix) - middle).Length() - (Place($place$).Translation - middle).Length()));
+"""
 WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
 
 
@@ -1618,6 +1634,8 @@ def _presets(mcp, scene, folder):
             if state["hull_failed"] == "True": faults.append(f"{how}: the ship's water switched itself off")
             elif (state["shown"] == "True") != (how in ("High", "Ultra")): faults.append(f"{how}: the ship's water is {'there' if state['shown'] == 'True' else 'not there'}")
         turns("ship", 300, 3)
+        now["over the calm sea"] = over = _over_sea(mcp, scene)
+        if abs(over) > 0.1: faults.append(f"the boat does not stay at her waterline: {over} m over it")
         mcp.run(SET, timeout=20, pairs="Quality=High")
         mcp.run(WAIT, timeout=60, ticks=300)
         try:
