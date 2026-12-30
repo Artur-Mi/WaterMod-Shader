@@ -243,3 +243,17 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   scene had never told the shader how large a texel of the foam map is, so its foam had no pattern at all; the smaller cost it had shown until now was not that of real foam.
 
 ![Offline, left before, right now: beside her, astern, low in her wake](img/contact-foam-baked.jpg)
+
+- **2026-12-30, the cheaper foam played once (`lightwave`, passed): it works in the game, the gain in fps is not proven.** Same boat, place and turns as the run before it:
+
+  | Water at the ship | fps before | fps now | each now | the sea's GPU time before | now |
+  |---|---|---|---|---|---|
+  | none | 74.4 | 70.6 | 68.0 to 74.0 | 3.98 ms | 4.68 ms |
+  | light | 64.2 | 63.8 | 58.8 to 66.4 | 5.50 ms | 5.60 ms |
+  | light, without spray | 63.4 | 64.6 | 63.6 to 67.6 | 5.77 ms | 5.39 ms |
+  | simulated (Normal) | 55.2 | 56.2 | 55.6 to 58.0 | 5.63 ms | 5.37 ms |
+
+  Beside the boat the frame rate is the same as before within what it wanders by. What the ship costs against no ship fell from 10 to 7 fps (light) and from 19 to 14 (simulated), but this time the sea *without* a ship was 0.7 ms slower, and that is
+  most of it. Why is not known: offline that sea costs the same in the old and the new shaders, also with the dry rooms' code, and the run before also had one stretch of 4.55 ms between others of 3.8 to 4.0. Two runs cannot tell a gain of 3 to 4 fps
+  from that; old and new would have to take turns within one run, and the plugin has no switch for it. No error in the log; the pattern of foam was ready after 0.9 s, on its own thread. The check for a black strip at the hull, mended after
+  the last run, passed (0.007 %). How the foam looks is for the user to say.

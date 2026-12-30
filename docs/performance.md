@@ -93,7 +93,7 @@ From Medium up lamps cost 11 to 14 fps even by day, the ship's water about 19 on
 Since then Low has the soft shade in the water, too: 0.2 to 0.35 ms offline. In the game (the same scene again, the same day) the sea took 1.61 ms on the open sea and 1.44 beside the boat, 0.15 to 0.18 more: about 2 fps. That run gave 99, 76, 76, 72 fps on the open sea,
 95, 65, 62, 66 near the lamps and 100, 73, 56, 40 beside the boat, Low to Ultra: it was slower on the unchanged presets, too.
 **Beside the boat all of these are probably too good for High and Ultra:** the test boat hung up to 1.5 m too high for part of each round ([testing.md](testing.md)), where she makes little foam. With her in the water all the way (`lightwave`, 2026-12-30, High): 74 fps without the ship's water, 55 with the simulation, 64 with the light water.
-Since then the foam and waves at a ship cost 59 % less to draw offline ([contact.md](milestones/contact.md#progress-log)); worked out, not measured in the game: 3 to 4 fps more beside the boat, on every preset with ship water.
+Since then the foam and waves at a ship cost 59 % less to draw offline ([contact.md](milestones/contact.md#progress-log)); worked out: 3 to 4 fps more beside the boat, on every preset with ship water. Played once since (`lightwave`): 71 fps without the ship's water, 56 with the simulation, 64 with the light water. The sea without a ship was slower in that run too, so the gain is not proven in the game.
 
 ## Where the time goes, and what could cut it
 
