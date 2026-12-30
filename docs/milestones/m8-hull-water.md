@@ -1146,3 +1146,6 @@ from inside and through the window from outside; two rooms with a door between; 
   the lamps (over the horizon; 17 before), 61 from below, 11 in the dark. No puff of the mod's, no error of the plugin in the log.
   - `presets` stopped at its first new step, by a mistake in the test: it handed the script that switches the lamps off a text for a yes or no. So the open sea without lamps, and the ship newly found in a swell, are still not measured. The offline check of the scripts looks at
     what the tests hand to them now, too; it finds this mistake.
+- 2026-12-30, **`presets` played to its end**, passed, no error of the plugin in the log. In fps, from Low to Ultra: open sea 104, 82, 78, 76; the same view in the range of the boat's lamps 103, 71, 67, 62; beside her at 10 m/s without lamps 100, 79, 60, 40.
+  The whole game ran faster than in the run before (Low 103 against 95 in the same view), so compare within a run. What it says: four lamps near take 11 fps of 78 on High by day, the ship's water about 19 of 79 there and nearly 40 on Ultra. The boat was newly found 11 times and
+  never taken for one that falls. No standstill this time when a preset was used for the first time: the shaders had not changed since the last run. Seen in the pictures: on Low the boat's shadow on the sea is dark blue with a hard edge.

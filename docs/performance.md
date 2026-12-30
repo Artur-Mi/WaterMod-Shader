@@ -85,10 +85,11 @@ least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 
 
 | View | Low | Medium | High | Ultra |
 |---|---|---|---|---|
-| Open sea in the range of a boat's four lamps | 95 (1.9 ms) | 64 (6.5) | 62 (7.0) | 60 (7.5) |
-| Beside that boat at 10 m/s, the simulation on High and Ultra | 95 (1.5) | 60 (6.1) | 51 (7.8) | 38 (8.9) |
+| Open sea, no lamp near | 104 (1.4 ms) | 82 (4.0) | 78 (4.3) | 76 (4.7) |
+| The same view in the range of a boat's four lamps | 103 (1.5) | 71 (5.5) | 67 (5.6) | 62 (7.0) |
+| Beside that boat at 10 m/s, no lamp, the simulation on High and Ultra | 100 (1.3) | 79 (3.4) | 60 (5.5) | 40 (8.0) |
 
-Lamps make the most of it from Medium up, even by day: on 2026-12-28 the open sea without a lamp near took 2.9 ms on High (84 fps). The scene measures that, too, since then; not played yet.
+From Medium up lamps cost 11 to 14 fps even by day, the ship's water about 19 on High and nearly 40 on Ultra. The middle one of three turns each. The whole game was slower in a run an hour before (Low 95 in the second view, High 62, and 51 beside the boat with her lamps on): compare within a run.
 
 ## Where the time goes, and what could cut it
 
