@@ -31,7 +31,7 @@ climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2
 
 **Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30.
 
-**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found there, are fixed offline and not played again yet.
+**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game twice on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found the first time, are gone in the second.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -1116,3 +1116,9 @@ from inside and through the window from outside; two rooms with a door between; 
     quarter of the light comes from 8 m beside it: a cloud hands light on. Not in a room that runs full.
   - *Blue clouds hung over the sea and on her side* for an eye close to the waterline: the bubbles under water, drawn over the whole picture. They show only where the view begins under water now, as the water around the eye does.
   - *Both* were seen offline too with new views (`surface --waterline 5 --plunge 4`, views 27 to 34), and are gone there. From under water the picture is the same pixel for pixel; small splashes in the sun too. No cost that can be measured. Not played again yet.
+- 2026-12-30, **both played once more** (scenes `shipfall` and `splash`, the same settings; no error of the plugin in the log). Both passed. The user has not judged the films yet.
+  - *Spray in the shade* is evenly lit, without black pieces, from outside and from near the water. *No blue clouds* over the sea or on her side for an eye at the waterline.
+  - *Small splashes:* no puff of the mod's beside them in any of the three films; the cloud before the person's eyes lasts 0.8 s, as before.
+  - *Under the falling ship* the mod's puffs and white specks still come, in mid-air: holding her 12 m up did not help. The mod looks at her blocks only while her middle is no further from the sea than her corners are from her middle (16 m here). Lifted beyond that in no
+    time, they count as wet until she falls back into reach at more than 5 m/s. So it is still the test's doing: a ship that flies out of the sea by herself passes through that reach. The test holds her 2.5 m over the calm sea first now, then lifts her, and fails when it counts a puff. Not played yet.
+  - *Cost:* 70 fps at rest, 68 down to 64 while she falls in (66, and 61 down to 55, the first time; nothing was changed for that). 86 fps without a small splash, 77 with 24 rocks.

@@ -343,11 +343,12 @@ Console.Write(string.Join("|", "height=" + N(p.Length() - (double)Get(Sea, "Radi
   "fore=" + N(wet[0]), "aft=" + N(wet[1]), "top=" + N(top), "sealed=" + string.Join(",", holds.Select(h => Boat.IsRoomAtPositionAirtight(h[h.Length / 2]))), "lift=" + N((double)Get(f, "Lift")), "tons=" + N(Boat.Physics.Mass / 1000)));
 """
 
-# Lifts it so far that its lowest point is this high over the calm sea, its bow up by so many degrees, holds it there for so many ticks and lets go
+# Lifts it so far that its lowest point is this high over the calm sea, its bow up by so many degrees, and lets go; for so many ticks before that it is held
+# just over the waves (HELD)
 DROP_SHIP = """
 double a = $bow$ * Math.PI / 180; var m = MatrixD.CreateTranslation(-Mid) * MatrixD.CreateRotationZ(a); var box = (BoundingBoxD)Boat.PositionComp.LocalAABB;
-double low = box.GetCorners().Min(c => Vector3D.Transform(c, m).Y); m *= MatrixD.CreateTranslation(0, $height$ - low, 0) * Place($place$);
-for (int i = 0; i < $hold$; i++) { Boat.PositionComp.SetWorldMatrix(m); Boat.Physics.LinearVelocity = Vector3.Zero; Boat.Physics.AngularVelocity = Vector3.Zero; yield return null; }
+double low = box.GetCorners().Min(c => Vector3D.Transform(c, m).Y); MatrixD over = m * MatrixD.CreateTranslation(0, 2.5 - low, 0) * Place($place$); m *= MatrixD.CreateTranslation(0, $height$ - low, 0) * Place($place$);
+for (int i = 0; i < $hold$ + 2; i++) { Boat.PositionComp.SetWorldMatrix(i < $hold$ ? over : m); Boat.Physics.LinearVelocity = Vector3.Zero; Boat.Physics.AngularVelocity = Vector3.Zero; yield return null; }
 """
 
 # A camera that goes with it: level, x its way ahead, or fixed to its blocks (from the middle of the first block)
@@ -1341,7 +1342,8 @@ def _under_in_time(text):
 
 
 # What the test takes out of the sea in no time the Water Mod takes for something that leaves it, and it makes its puffs there: at each block of a ship that
-# falls at more than 5 m/s when it next looks. So it is held up in the air for so long first
+# falls at more than 5 m/s when it next looks. So it is held up in the air for so long first; a ship close over the waves, as the mod looks at her blocks
+# only while her middle is no further from the sea than her corners are from her middle
 HELD = 240                # ticks
 FALL_AFTER = 0.3          # s: from when the plugin sees her fall until she touches (Fall.Lead)
 
@@ -1375,7 +1377,7 @@ def _ship_fall(mcp, scene, folder, log):
         mcp.run(WAIT, timeout=60, ticks=240)
         mcp.run(DROP_SHIP, timeout=30, place=scene.place, height=height, bow=bow, hold=HELD)
         mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=False)
-        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=height, bow=bow, hold=2)
+        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=height, bow=bow, hold=0)
         lies = []
         for _ in range(16):
             mcp.run(WAIT, timeout=60, ticks=45)
@@ -1383,9 +1385,10 @@ def _ship_fall(mcp, scene, folder, log):
         seen, state = _told(mcp, SHOT), _told(mcp, FLOOD)
         _video(frames, folder / f"{name}.mp4")
         wrong, waits = _falls_in_time(log.read_bytes()[start:].decode("utf-8", "replace"))
-        now[name] = {"pictures": seen["taken"], "simulated after": waits, "her middle": ", ".join(lies)}
+        now[name] = {"pictures": seen["taken"], "puffs": seen["puffs"], "simulated after": waits, "her middle": ", ".join(lies)}
         faults += [f"{name}: {x}" for x in wrong]
         if len(waits) != 1: faults.append(f"{name}: she fell once, the plugin saw {len(waits)} falls")
+        if seen["puffs"] != "0": faults.append(f"{name}: the mod's puffs show too, as if she left the sea")
         if state["flood_failed"] == "True": faults.append(f"{name}: hull water switched itself off"); break
         mcp.run(WAIT, timeout=60, ticks=600)
     # What it costs, with no pictures taken: at rest, then from just before she touches

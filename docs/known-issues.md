@@ -53,10 +53,10 @@ line here.
 
 - **The sea drawn in two steps** (2026-12-28, [sea-surface](milestones/sea-surface.md#the-sea-itself-cheaper-2026-12-28)): played on open sea, beach, a boat, a dry room, with lamps at
   night and from below. Still to see: a second planet's sea in view.
-- **Splashes of small things** (2026-12-29, [M8, D27](milestones/m8-hull-water.md#progress-log)): played in the game the same day and on 2026-12-30 (scene `splash`); the user has the films and has not judged them yet. The
-  mod's puff in them came of the test itself; to be seen by playing it again. By hand: a meteor, a body, another player, a splash at night beside lamps and beside a ship's bow wave.
-- **A ship that falls into the sea** (2026-12-29, [M8, D28](milestones/m8-hull-water.md#progress-log)): played in the game on 2026-12-30 (scene `shipfall`, passed); the user has the films and has not judged them yet. Fixed
-  since and to be seen by playing it again: spray in her shade almost black with torn edges, and blue clouds of bubbles over the sea for an eye at the waterline. Her wave beyond the box (D29) cannot be told from the sea's own there.
+- **Splashes of small things** (2026-12-29, [M8, D27](milestones/m8-hull-water.md#progress-log)): played in the game the same day and on 2026-12-30 (scene `splash`); passed the second time, without the mod's puff. The user has not
+  judged the films yet. By hand: a meteor, a body, another player, a splash at night beside lamps and beside a ship's bow wave.
+- **A ship that falls into the sea** (2026-12-29, [M8, D28](milestones/m8-hull-water.md#progress-log)): played in the game twice on 2026-12-30 (scene `shipfall`, passed); the user has not judged the films yet. The mod's
+  puffs under her in mid-air come of the test's lifting; changed since, to be seen the next time it is played. Her wave beyond the box (D29) cannot be told from the sea's own there.
 - **Water bursting into a room** (2026-12-28, [M8, D22](milestones/m8-hull-water.md#progress-log)): played in the game, `flooding` passes; the dark shapes over the sky at the top of a
   window that water splashes up were gone in the last runs, with the window's clear
   side in and with its dark side in. The user has not judged it yet.
