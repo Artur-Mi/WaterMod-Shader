@@ -79,6 +79,9 @@ public static class Splashes
     /// <summary>How many there are on this sea in this frame.</summary>
     public static int On(long planetId) => failed || planetId != planet ? 0 : count;
 
+    /// <summary>There are some in this frame.</summary>
+    public static bool Any => count > 0 && !failed;
+
     /// <summary>Widens rect by the pixels their foam and rings can be on (<see cref="SeaParts"/>).</summary>
     public static void Cover(ref Vector4 rect, Vector3 up, ref Matrix viewProj, Vector2 screen)
     {

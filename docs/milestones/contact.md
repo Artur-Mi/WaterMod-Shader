@@ -220,3 +220,26 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   pictures have up to 0.008 and a strip painted in, 2 px high along half the hull, has 0.032. Not played with that yet; the pictures of all three runs of today pass it.
 
 ![In the game, left the simulation, right the light water: from ahead, from behind, from above](img/contact-light-game.jpg)
+
+- **2026-12-30, foam and waves cheaper to draw, offline, not played.** The user: "make it cheaper first, but keep the look". `fluid.py surface --ship` draws the game's own sea shader with a boat's water that `follow --dump 1` wrote down, light
+  or simulated: both go through the same code, so both gain. Over six views at 1440 x 900 on the GTX 1050 Ti the ship's share of the sea was 0.98 to 3.0 ms a frame, most where one looks along the wake.
+
+  | The sea's drawing, ms | no ship | before | now |
+  |---|---|---|---|
+  | beside her, 5 m up | 2.50 | 4.83 | 3.41 |
+  | astern, 4 m up | 2.50 | 5.51 | 3.59 |
+  | near her side, 2.5 m up | 2.32 | 4.89 | 3.14 |
+  | over her, 26 m up | 3.74 | 6.84 | 5.31 |
+  | 60 m off, 8 m up | 2.31 | 3.29 | 2.95 |
+  | in her wake, 1.8 m up | 2.18 | 5.03 | 3.24 |
+
+  Of what the ship adds, 59 % is gone (14.8 to 6.1 ms over all six). What did it, by size:
+  - *The pattern of foam is made once* (`Render/FoamPattern.cs`): cells, threads, heaps, grain and ripples were about 70 random numbers for each pixel, now four looks into a texture of 20 m that repeats. Every scale of the old pattern goes into 20 m a
+    whole number of times, so it is the same foam with other random numbers. Read as finely as a pixel is wide and long on average: by its length alone the threads went soft at a flat angle.
+  - *What falls into the sea* has its own shaders (`NO_FALLS`, `SeaParts.Falls`): the code for rings of splashes and falling ships cost 0.1 to 0.3 ms on every frame without any. The pictures are the same to the pixel.
+  - The wave heights are read by the card's own filter, not blended by hand (0.09 ms).
+
+  Without a ship the sea costs the same as before and its seven pictures are the same to the pixel; a splash and a room the sea bursts into, which draw the same foam, look as before. Worked out from the game's numbers above, not measured there: 64 fps beside the boat should become about 68 with the light water, 55 about 58 with the simulation. On the way: the test
+  scene had never told the shader how large a texel of the foam map is, so its foam had no pattern at all; the smaller cost it had shown until now was not that of real foam.
+
+![Offline, left before, right now: beside her, astern, low in her wake](img/contact-foam-baked.jpg)

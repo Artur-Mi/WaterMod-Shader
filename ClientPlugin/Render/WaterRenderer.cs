@@ -877,14 +877,17 @@ public static class WaterRenderer
         else
             rc.VertexShader.Set(ShaderSet.VolumeVertexShader);
         Splashes.Bind(rc);
+        FoamPatternMap.Bind(rc);
+        int falls = Splashes.Any || HullFluid.Rings ? SeaParts.Falls : 0;
         for (int i = 0; i < parts.Count; i++)
         {
             ref var piece = ref parts.Pieces[i];
             rc.SetViewport(piece.X, piece.Y, piece.Width, piece.Height);
-            rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, piece.Parts));
+            rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, (piece.Parts & SeaParts.Ship) != 0 ? piece.Parts | falls : piece.Parts));
             rc.Draw(3, 0);
         }
         Splashes.Unbind(rc);
+        FoamPatternMap.Unbind(rc);
         rc.PixelShader.SetSrv(SeaDepthSlot, null);
         rc.PixelShader.SetSrv(SeaSwellSlot, null);
         SeaShade.Unbind(rc);
@@ -971,6 +974,7 @@ public static class WaterRenderer
         CausticMap.Unbind(rc);
         SeaMirrorMap.Unbind(rc);
         SeaShade.Unbind(rc);
+        FoamPatternMap.Unbind(rc);
         rc.PixelShader.SetSrv(SeaDepthSlot, null);      // DrawSea took them off already, unless it failed
         rc.PixelShader.SetSrv(SeaSwellSlot, null);
         rc.PixelShader.SetSrv(SceneColorSlot, null);

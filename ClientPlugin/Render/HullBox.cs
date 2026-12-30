@@ -155,7 +155,7 @@ public sealed class HullBox
     private const float RingIn = 6, RingFar = 70, RingRate = 20;    // m inside the box's sides; m that it runs on beyond that line; rows a second
     private float ringRound, ringSlow, ringClock;
     /// <summary>How far beyond the box's sides the wave of a ship that fell can be seen (m).</summary>
-    private float RingReach => Sinks && Falls ? Math.Min(RingFar, (RingRows - 8) / ringSlow) - RingIn : 0;
+    public float RingReach => Sinks && Falls ? Math.Min(RingFar, (RingRows - 8) / ringSlow) - RingIn : 0;
     /// <summary>How deep a box that takes water over has particles (m): deeper than the hole in the sea is drawn.</summary>
     public const float TakenDeep = 4;
 

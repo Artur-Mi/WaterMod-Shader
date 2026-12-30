@@ -999,6 +999,9 @@ public static partial class HullFluid
             rc.PixelShader.SetSrv(BurstSlot, surfaces[4]);
     }
 
+    /// <summary>A ship that fell into the sea makes waves beyond the box in this frame (HullRing.hlsli), after <see cref="BindView"/>.</summary>
+    public static bool Rings => viewBound && patchShown && box.RingReach > 0;
+
     /// <summary>Where on the screen a ship's waves and foam are in this frame (pixels), after <see cref="BindView"/>.</summary>
     public static Vector4 OnScreen(Vector3D camera, ref Matrix viewProj, Vector2 screen)
     {

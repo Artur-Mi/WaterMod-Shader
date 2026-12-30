@@ -93,6 +93,7 @@ From Medium up lamps cost 11 to 14 fps even by day, the ship's water about 19 on
 Since then Low has the soft shade in the water, too: 0.2 to 0.35 ms offline. In the game (the same scene again, the same day) the sea took 1.61 ms on the open sea and 1.44 beside the boat, 0.15 to 0.18 more: about 2 fps. That run gave 99, 76, 76, 72 fps on the open sea,
 95, 65, 62, 66 near the lamps and 100, 73, 56, 40 beside the boat, Low to Ultra: it was slower on the unchanged presets, too.
 **Beside the boat all of these are probably too good for High and Ultra:** the test boat hung up to 1.5 m too high for part of each round ([testing.md](testing.md)), where she makes little foam. With her in the water all the way (`lightwave`, 2026-12-30, High): 74 fps without the ship's water, 55 with the simulation, 64 with the light water.
+Since then the foam and waves at a ship cost 59 % less to draw offline ([contact.md](milestones/contact.md#progress-log)); worked out, not measured in the game: 3 to 4 fps more beside the boat, on every preset with ship water.
 
 ## Where the time goes, and what could cut it
 
@@ -102,7 +103,9 @@ refraction-set pixel shader on every water pixel; SSR and caustics ~0.4 ms each.
 - copy only the sea's screen rectangle when SSR is off;
 - ~~SSR at half resolution in its own pass~~: built 2026-12-28 as a small copy to look into, not a pass of its own; in the game
   1.0 to 1.6 ms at the High preset, 2.4 to 4 before ([sea-surface.md](milestones/sea-surface.md#the-mirror-in-a-small-copy-2026-12-28));
-- ~~a depth-only water pre-pass~~, ~~a cheaper caustic pattern~~: built 2026-12-28.
+- ~~a depth-only water pre-pass~~, ~~a cheaper caustic pattern~~: built 2026-12-28;
+- ~~a cheaper pattern of foam at ships~~: built 2026-12-30. What a ship still adds is spread thin (0.4 ms the waves, 0.3 the foam's light, astern of the boat). The rectangle drawn with a ship's code covers the
+  whole foam map, 128 m a side: one that covers only where foam can lie would spare a part of the screen it.
 
 From M7: the glow in the water is the expensive part (~0.9–1.6 ms above, ~2.6 ms under water). Fewer pieces and
 shadow taps per ray would cut it at the price of coarser shadow shafts. The half-resolution glow was tried and rejected

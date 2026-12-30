@@ -32,6 +32,7 @@ namespace FluidBox
             public double Height, Pitch, Heading, Sun = 50, SunHeading = 140;
             public float Swell = 1, Shore = 1e6f, Steep = 0.12f, Hill = 0;
             public bool Boat, Wake;
+            public float East = 3.5f, North = 15;   // the boat's middle, from the camera (m). She heads north
             public bool Wreck;                      // on the seabed: a wreck, and a pillar from there up over the sea
             public float Ship = float.NaN;          // a ship hovers this far ahead (m), 3 m over the sea, and casts its shadow on that and on the seabed
             public double Level = double.NaN;       // a flooding room around the eye: its water stands this far over the eye (m)
@@ -104,6 +105,19 @@ namespace FluidBox
             new View { Name = "beside a boat, 5 m up", Height = 5, Pitch = -14, Heading = 20, Boat = true, SunHeading = 40 },
             new View { Name = "a boat under way, 7 m up", Height = 7, Pitch = -18, Heading = 20, Boat = true, Wake = true, SunHeading = 40 },
         };
+
+        // --ship FILE: a boat of 20 x 7.5 m under way, with the water that `follow --dump 1` wrote down
+        static readonly View[] Sailing =
+        {
+            Sails("beside her, 5 m up", 5, -12, 90, 20, 0),
+            Sails("astern, 4 m up", 4, -11, 0, 1, 26),
+            Sails("near her side, 2.5 m up", 2.5, -14, 55, 9, 0),
+            Sails("over her, 26 m up", 26, -52, 90, 20, 5),
+            Sails("60 m off, 8 m up", 8, -7, 90, 60, 8),
+            Sails("in her wake, 1.8 m up", 1.8, -7, 10, 3, 38),
+        };
+        static View Sails(string name, double height, double pitch, double heading, float east, float north) =>
+            new View { Name = name, Height = height, Pitch = pitch, Heading = heading, East = east, North = north, Boat = true, Wake = true, Swell = 0.4f, SunHeading = 40 };
 
         // --shade 1: what shadows a ship casts on clear water and on the seabed under it
         static readonly View[] Shades =
@@ -321,6 +335,38 @@ namespace FluidBox
             new View { Name = "eye 1.7 m up, a beach 20 m off", Under = -1.7, Pitch = -8, Heading = 50, Shore = 20, Hill = 25 },
         };
 
+        /// <summary>What <see cref="Look.Dump"/> wrote of a boat's water.</summary>
+        sealed class Sailed
+        {
+            public readonly int Width, Depth;
+            public readonly float[] Patch, Foam;
+            readonly float cell, texel, cornerX, cornerZ, cos, sin, foamX, foamZ, hullX, hullZ;
+
+            public Sailed(string path)
+            {
+                byte[] all = File.ReadAllBytes(path);
+                var head = System.Text.Encoding.ASCII.GetString(all, 0, 1023).Trim().Split(' ').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                Width = (int)head[0]; Depth = (int)head[1];
+                cell = head[4]; texel = head[5]; cornerX = head[6]; cornerZ = head[7]; cos = head[8]; sin = head[9]; foamX = head[10]; foamZ = head[11]; hullX = head[12]; hullZ = head[13];
+                Patch = new float[4 * Width * Depth]; Foam = new float[2 * 512 * 512];
+                System.Buffer.BlockCopy(all, 1024 + 4 * Patch.Length, Patch, 0, 4 * Patch.Length);        // the last frame, not the mean
+                System.Buffer.BlockCopy(all, 1024 + 8 * Patch.Length, Foam, 0, 4 * Foam.Length);
+            }
+
+            /// <summary>Her box so that she is where the view has the boat. Ahead is north, to starboard east.</summary>
+            public void Bind(Reflected r, View view, Vector3 east, Vector3 up, Vector3 north)
+            {
+                Vector3 low = east * (view.East - hullZ) + north * (view.North - hullX) - up * (float)view.Height;
+                float x0 = -Vector3.Dot(north, low), z0 = -Vector3.Dot(east, low);
+                r.Set("HullField.PatchParams", 1, 1, 0.05f, 0); r.Set("HullField.BoxSize", Width / 2, 2 * cell, Depth / 2, 0);
+                r.Set("HullField.BoxAxisX", new Vector4(north, x0)); r.Set("HullField.BoxAxisY", new Vector4(up, (float)view.Height)); r.Set("HullField.BoxAxisZ", new Vector4(east, z0));
+                r.Set("HullField.FoamAxisU", new Vector4((north * cos - east * sin) / texel, (cos * x0 - sin * z0 + cornerX - foamX) / texel));
+                r.Set("HullField.FoamAxisV", new Vector4((north * sin + east * cos) / texel, (sin * x0 + cos * z0 + cornerZ - foamZ) / texel));
+                r.Set("HullField.FoamParams", 1, 0, 0, 0);
+                r.Set("HullField.SwellCell", 0, 0, 0, Bits(1 | 1 << 8));      // a texel of the foam map is 0.25 m
+            }
+        }
+
         // Label, folder of its shaders, defines, mesh
         sealed class Version
         {
@@ -515,7 +561,8 @@ namespace FluidBox
             float indoor = Program.F(opt, "indoor", 0);     // a closed room, no lamp on: the share of the open sky's light that its walls and the game's near sky map have. 0: as bright as outside
             bool shade = Program.F(opt, "shade", 0) > 0, splash = Program.F(opt, "splash", 0) > 0;
             int lamp = splash ? (int)Program.F(opt, "lamp", 0) : 0;     // night, and one spotlight on the splash: 1 from the left, 2 against the eye, 3 from the eye's side, 4 as 1 but in the water
-            var views = splash ? waterline ? SplashingBelow : Splashing : boats ? Holds : holed ? Holed : bursting ? Program.F(opt, "high", 0) > 0 ? HighBurst : Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : Views;
+            var sailing = opt.TryGetValue("ship", out string sailed) ? new Sailed(sailed) : null;
+            var views = splash ? waterline ? SplashingBelow : Splashing : boats ? Holds : holed ? Holed : bursting ? Program.F(opt, "high", 0) > 0 ? HighBurst : Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : sailing != null ? Sailing : Views;
             int face = (int)Program.F(opt, "place", 0);
             var ctx = gpu.Ctx;
             Texture2D glass = null; ShaderResourceView glassIn = null;      // of --lamp
@@ -698,9 +745,11 @@ namespace FluidBox
             using (var nearProbe = Cube(gpu, 256, r => new Vector4(new Vector3(0.4f, 0.5f, 0.7f) * (indoor > 0 ? indoor : 1), 1)))
             using (var brdf = Target(gpu, 64, 64, Format.R16G16_Float, BindFlags.ShaderResource)) using (var brdfIn = new ShaderResourceView(gpu.Device, brdf))
             using (var foamMap = Target(gpu, 512, 512, Format.R16G16_Float, BindFlags.ShaderResource)) using (var foamIn = new ShaderResourceView(gpu.Device, foamMap))
-            using (var patchMap = Target(gpu, 192, 128, Format.R16G16B16A16_Float, BindFlags.ShaderResource)) using (var patchIn = new ShaderResourceView(gpu.Device, patchMap))
+            using (var patchMap = Target(gpu, sailing?.Width ?? 192, sailing?.Depth ?? 128, Format.R16G16B16A16_Float, BindFlags.ShaderResource)) using (var patchIn = new ShaderResourceView(gpu.Device, patchMap))
             using (var noiseMap = new Texture3D(gpu.Device, new Texture3DDescription { Width = CausticNoise.Size, Height = CausticNoise.Size, Depth = CausticNoise.Size, MipLevels = 1, Format = Format.R16_SNorm, BindFlags = BindFlags.ShaderResource }))
             using (var noiseIn = new ShaderResourceView(gpu.Device, noiseMap))
+            using (var patternMap = new Texture2D(gpu.Device, new Texture2DDescription { Width = FoamPattern.Size, Height = FoamPattern.Size, ArraySize = FoamPattern.Slices, MipLevels = FoamPattern.Levels, Format = Format.R8G8B8A8_SNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource }))
+            using (var patternIn = new ShaderResourceView(gpu.Device, patternMap))
             using (var write = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Greater }))
             using (var always = new DepthStencilState(gpu.Device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Always }))
             using (var bothSides = new RasterizerState(gpu.Device, new RasterizerStateDescription { FillMode = FillMode.Solid, CullMode = CullMode.None }))
@@ -801,6 +850,10 @@ namespace FluidBox
                 ctx.UpdateSubresource(lut, brdf, 0, 64 * 4);
                 sea.Update(100 + Program.F(opt, "later", 0));
                 ctx.UpdateSubresource(CausticNoise.Build(), noiseMap, 0, CausticNoise.Size * 2, CausticNoise.Size * CausticNoise.Size * 2);
+                var baking = System.Diagnostics.Stopwatch.StartNew();
+                sbyte[][] pattern = FoamPattern.Build();
+                Console.WriteLine($"  the pattern of foam made in {baking.ElapsedMilliseconds} ms, {pattern.Sum(l => (long)l.Length) / 1e6:0.0} MB");
+                for (int l = 0; l < pattern.Length; l++) ctx.UpdateSubresource(pattern[l], patternMap, l, 4 * (FoamPattern.Size >> l % FoamPattern.Levels));
 
                 // A ship's water: waves off both sides and foam behind it, in the same places as the plugin's maps
                 var foam = new ushort[512 * 512 * 2];
@@ -810,6 +863,7 @@ namespace FluidBox
                     float side = Math.Abs(x - 256) * 0.25f, along = (y - 256) * 0.25f + 10, a = along > 0 ? Math.Max(0, 1 - Math.Abs(side - 1 - along * 0.18f) / 2.5f) * (float)Math.Exp(-along / 60) : 0;
                     foam[2 * (y * 512 + x)] = Half(a); foam[2 * (y * 512 + x) + 1] = Half(a * 0.7f);
                 }
+                if (sailing != null) for (int i = 0; i < foam.Length; i++) foam[i] = Half(sailing.Foam[i]);
                 ctx.UpdateSubresource(foam, foamMap, 0, 512 * 4);
                 var wake = new ushort[192 * 128 * 4];
                 for (int y = 0; y < 128; y++)
@@ -819,7 +873,8 @@ namespace FluidBox
                     wake[4 * (y * 192 + x)] = Half((float)(0.3 * fade * Math.Sin(r * 2))); wake[4 * (y * 192 + x) + 1] = Half((float)(0.4 * fade * Math.Cos(r * 2) * (x - 96) * 0.25 / Math.Max(r, 0.3)));
                     wake[4 * (y * 192 + x) + 2] = Half((float)(0.4 * fade * Math.Cos(r * 2) * (y - 64) * 0.25 / Math.Max(r, 0.3)));
                 }
-                ctx.UpdateSubresource(wake, patchMap, 0, 192 * 8);
+                if (sailing != null) wake = sailing.Patch.Select(Half).ToArray();
+                ctx.UpdateSubresource(wake, patchMap, 0, (sailing?.Width ?? 192) * 8);
 
                 var indexBuffers = new Dictionary<int, Buffer>();
                 foreach (var v in versions)
@@ -922,6 +977,11 @@ namespace FluidBox
                         boxes.AddRange(new[] { (new Vector3(-2, 3, view.Ship), new Vector3(2, 5, view.Ship + 12)), (new Vector3(-7, 3.5f, view.Ship + 5), new Vector3(7, 4, view.Ship + 7)), (new Vector3(-0.5f, 5, view.Ship + 9), new Vector3(0.5f, 8, view.Ship + 10)) });
                     else if (view.Wreck)
                         boxes.AddRange(new[] { (new Vector3(-5, -8, 14), new Vector3(1, -3, 20)), (new Vector3(4, -8, 13), new Vector3(5, 3, 14)), (new Vector3(-6, -8, 10), new Vector3(-5, -4.2f, 11)) });
+                    else if (sailing != null)
+                    {
+                        float se = view.East, sn = view.North;
+                        boxes.AddRange(new[] { (new Vector3(se - 3.75f, -1, sn - 10), new Vector3(se + 3.75f, 1.6f, sn + 10)), (new Vector3(se - 2, 1.6f, sn - 6), new Vector3(se + 2, 4.2f, sn)) });
+                    }
                     else if (view.Boat)
                         boxes.AddRange(new[] { (new Vector3(1, -1, 4), new Vector3(6, 1.6f, 26)), (new Vector3(1.6f, 1.6f, 9), new Vector3(5.4f, 4.2f, 14)), (new Vector3(3.3f, 1.6f, 15), new Vector3(3.6f, 9, 15.3f)) });
                     else
@@ -1084,8 +1144,9 @@ namespace FluidBox
                             Vector3 low = east * (3.5f - 16) + north * (15 - 24f) - up * (float)view.Height;
                             r.Set("HullField.PatchParams", 1, view.Wake ? 1 : 0, 0.05f, 0); r.Set("HullField.BoxSize", 96, 0.5f, 64, 0);
                             r.Set("HullField.BoxAxisX", new Vector4(north, -Vector3.Dot(north, low))); r.Set("HullField.BoxAxisY", new Vector4(up, (float)view.Height)); r.Set("HullField.BoxAxisZ", new Vector4(east, -Vector3.Dot(east, low)));
+                            if (sailing != null) { sailing.Bind(r, view, east, up, north); continue; }
                             if (splash) { if (r.Data.TryGetValue("HullField", out var none)) Array.Clear(none, 0, none.Length); continue; }      // no ship: nothing is bound there
-                            r.Set("HullField.FoamAxisU", new Vector4(east * 4, 256 - 3.5f * 4)); r.Set("HullField.FoamAxisV", new Vector4(-north * 4, 256 + 10 * 4)); r.Set("HullField.FoamParams", view.Wake ? 1 : 0, 0, 0, 0);
+                            r.Set("HullField.FoamAxisU", new Vector4(east * 4, 256 - 3.5f * 4)); r.Set("HullField.FoamAxisV", new Vector4(-north * 4, 256 + 10 * 4)); r.Set("HullField.FoamParams", view.Wake ? 1 : 0, 0, 0, 0); r.Set("HullField.SwellCell", 0, 0, 0, Bits(1 | 1 << 8));
                         }
                         if (bursting)
                             foreach (var (_, r) in Stages(v))
@@ -1107,7 +1168,7 @@ namespace FluidBox
                     var inputs = new Dictionary<string, ShaderResourceView>
                     {
                         ["AmbientBRDFTex"] = brdfIn, ["SkyboxTex"] = box, ["SkyboxIBLFarTex"] = probe, ["SkyboxIBLCloseTex"] = nearProbe, ["CSM"] = mapsIn, ["SeaSlopes"] = sea.Srv, ["SeaAirMap"] = airIn,
-                        ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["DryCells"] = roomCells,
+                        ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["FoamPattern"] = patternIn, ["DryCells"] = roomCells,
                         ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["SunMask"] = null, ["PaneDepth"] = paneIn,      // as many and as large as the game's
                     };
                     if (lamp > 0) inputs["SpotMask0"] = glassIn;

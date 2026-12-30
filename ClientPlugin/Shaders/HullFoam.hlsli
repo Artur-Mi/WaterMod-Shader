@@ -7,6 +7,10 @@
 #include "HullField.hlsli"
 
 Texture2D<float2> HullFoamMap : register(t6);       // foam on the water, bubbles in it: 0..1
+// The pattern of foam, made once (Render/FoamPattern.cs). It repeats every FOAM_TILE metres: needs SEA_SAMPLER, one that repeats
+Texture2DArray<float4> FoamPattern : register(t1);
+#define FOAM_TILE 20.0
+#define FOAM_PATTERN_TEXELS 1024.0
 
 uint FoamHash(uint x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
 float FoamRnd(uint s) { return (FoamHash(s) & 0xffffff) / 16777216.0; }
@@ -20,17 +24,6 @@ float3 FoamNoise(float2 p)
     float k1 = b - a, k2 = d - a, k3 = a - b - d + e;
     return float3(2 * (a + k1 * u.x + k2 * u.y + k3 * u.x * u.y) - 1, 2 * du * float2(k1 + k3 * u.y, k2 + k3 * u.x));
 }
-// Cells of foam: 0 at the walls between bubbles' cells, up to 1 in their middle
-float FoamCells(float2 p)
-{
-    int2 c = (int2)floor(p); float2 f = p - c; float d1 = 9, d2 = 9;
-    [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++)
-    {
-        int2 o = int2(x, y); float2 q = o + float2(FoamH21(c + o), FoamH21(c + o + 911)) - f; float d = dot(q, q);
-        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
-    }
-    return saturate(sqrt(d2) - sqrt(d1));
-}
 
 // A point from the camera (m, world axes) in the map's texels
 float2 HullFoamTexel(float3 P) { float4 q = float4(P, 1); return float2(dot(FoamAxisU, q), dot(FoamAxisV, q)); }
@@ -40,26 +33,39 @@ float2 HullFoamAt(float2 texel)
     float edge = min(min(texel.x, texel.y), min(FOAM_N - texel.x, FOAM_N - texel.y));
     return edge <= 0 ? 0 : HullFoamMap.SampleLevel(HULL_SAMPLER, texel / FOAM_N, 0) * (saturate(edge / 8) * FoamParams.x);
 }
-// Thick foam lies in heaps and hollows: without them a bow full of it is one flat white. x: 0 in a hollow, 1 on a heap; yz: slope
-// along the map's axes
-float3 HullFoamRelief(float2 w, float footprint)
+// How much thicker the foam gets within a texel, along the map's axes
+float2 HullFoamRise(float2 texel)
 {
-    float3 a = FoamNoise(w * 0.9 + 7), b = FoamNoise(w * 2.7 + 17), c = FoamNoise(w * 7.1 + 5) * saturate(1.2 - footprint * 8);
-    return float3(saturate(0.5 + 0.45 * a.x + 0.3 * b.x + 0.2 * c.x), a.yz * 0.09 + b.yz * 0.095 + c.yz * 0.057);
+    float2 at = texel / FOAM_N; const float h = 0.5 / FOAM_N;
+    float edge = min(min(texel.x, texel.y), min(FOAM_N - texel.x, FOAM_N - texel.y));
+    return float2(HullFoamMap.SampleLevel(HULL_SAMPLER, at + float2(h, 0), 0).x - HullFoamMap.SampleLevel(HULL_SAMPLER, at - float2(h, 0), 0).x,
+        HullFoamMap.SampleLevel(HULL_SAMPLER, at + float2(0, h), 0).x - HullFoamMap.SampleLevel(HULL_SAMPLER, at - float2(0, h), 0).x) * (saturate(edge / 8) * FoamParams.x);
 }
-// How much of a point foam covers: thick foam is closed, thinning foam opens into cells and then threads. w: metres, fixed in
-// the world; footprint: a pixel's size there (m)
+#ifdef SEA_SAMPLER
+// w: metres, fixed in the world; footprint: a pixel's size there (m)
+float FoamLevel(float footprint) { return log2(max(footprint * (FOAM_PATTERN_TEXELS / FOAM_TILE), 1e-3)); }
+// The pattern there: threads between cells (0..1.15), fine noise (0..1), and of thick foam, which lies in heaps and hollows (without them a bow full
+// of it is one flat white), 0 in a hollow to 1 on a heap; grain (-1..1)
+float4 FoamPatternAt(float2 w, float footprint)
+{
+    return FoamPattern.SampleLevel(SEA_SAMPLER, float3(w / FOAM_TILE, 0), FoamLevel(footprint)) * float4(0.575, 0.5, 0.5, 1) + float4(0.575, 0.5, 0.5, 0);
+}
+// The slope of those heaps, along the map's axes
+float2 FoamHeapSlope(float2 w, float footprint) { return FoamPattern.SampleLevel(SEA_SAMPLER, float3(w / FOAM_TILE, 1), FoamLevel(footprint)).xy * 0.7; }
+// Ripples of churned water: the slope of a noise. p: as for FoamNoise; perMetre: how many of its cells go into a metre
+float2 FoamRipple(float2 p, float perMetre, float footprint)
+{
+    return FoamPattern.SampleLevel(SEA_SAMPLER, float3(p / (4 * FOAM_TILE), 1), FoamLevel(footprint * perMetre / 4)).zw * 3;
+}
+// How much of a point foam covers: thick foam is closed, thinning foam opens into cells and then threads
 static const float HULL_FOAM_LEAST = 0.10 / 1.45;       // up to here it covers nothing
-float HullFoamCover(float2 w, float amount, float footprint)
+float HullFoamCover(float4 pattern, float amount, float footprint)
 {
     amount = saturate(amount * 1.45 - 0.10);  // the map spreads a fleck over half a metre: draw its edge in again
-    float2 warp = FoamNoise(w * 0.9).yz * 0.10;
-    float big = FoamCells((w + warp) * 1.5), small = FoamCells((w + warp) * 4.3 + 31), fine = FoamNoise(w * 9).x * 0.5 + 0.5;
-    float lace = (1 - smoothstep(0.0, 0.55, big)) * 0.55 + (1 - smoothstep(0.0, 0.5, small)) * 0.35 + fine * 0.10;
-    float soft = 0.30 + saturate(footprint * 3) * 0.4;
-    lace *= 0.80 + 0.35 * fine;
+    float lace = pattern.x, fine = pattern.y, soft = 0.30 + saturate(footprint * 3) * 0.4;
     float thick = smoothstep(1 - amount * 1.35 - soft, 1 - amount * 1.35 + soft, lace), film = 0.30 * amount * (0.4 + 0.6 * fine);
     return saturate(amount * 1.25) * saturate(thick + film * (1 - thick));
 }
+#endif
 
 #endif

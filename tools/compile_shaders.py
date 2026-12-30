@@ -105,8 +105,10 @@ HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "
 LIGHT_KERNELS = ["K_LDRAFT", "K_LPUSH", "K_LSOURCE", "K_LROWS", "K_LCOLUMNS", "K_LROWS BACK", "K_LPATCH", "K_LTHROW", "K_LDROPS"]
 
 
-# SeaParts (Render/SeaParts.cs), in the order of ShaderSet.MacrosOf: plain, a ship's water, lamps, both, all with the debug views
-SEA_PARTS = [["NO_DEBUG", "NO_SHIP", "NO_LAMPS"], ["NO_DEBUG", "NO_LAMPS"], ["NO_DEBUG", "NO_SHIP"], ["NO_DEBUG"], []]
+# SeaParts (Render/SeaParts.cs), in the order of ShaderSet.MacrosOf: plain, a ship's water, lamps, both, the second and fourth with what falls into
+# the sea, all with the debug views
+SEA_PARTS = [["NO_DEBUG", "NO_SHIP", "NO_LAMPS"], ["NO_DEBUG", "NO_FALLS", "NO_LAMPS"], ["NO_DEBUG", "NO_SHIP"], ["NO_DEBUG", "NO_FALLS"],
+             ["NO_DEBUG", "NO_LAMPS"], ["NO_DEBUG"], []]
 
 
 def entry_of(profile):

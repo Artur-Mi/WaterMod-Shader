@@ -138,8 +138,9 @@ ClientPlugin/
     SeaShade.cs              the shade in the water, a small map drawn between the sea's two steps. Fails alone
     SeabedShade.cs           softens the sun's shadows on the seabed, in the game's mask of them, before the game lights the scene. Fails alone
     FloodLay.cs              M8 step 7b: how the square for it lies in a room, and its holes. Arithmetic only
-    SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water, lamps, neither. Arithmetic only
+    SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water (and whether anything falls into the sea), lamps, neither. Arithmetic only
     CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
+    FoamPattern.cs           the pattern of a ship's foam, worked out; FoamPatternMap.cs puts it on the card. Without it foam is smooth
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
                              Arithmetic only: the prototype checks it
     GpuTimer.cs              D3D11 timestamp queries, the GpuTiming log, the CostSweep
@@ -205,7 +206,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   recompile after device resets.
 - **The sea is drawn in two steps** (`WaterRenderer.DrawSea`). The mesh with `SeaPlacePS` writes the main depth and two maps (depth; the swell's
   slope and height). The sign of the depth says which side of the sea is seen; the volume pass reads it too, so that both agree at the waterline. Then a triangle over the screen lights each of those pixels once with `WaterPS`, in up to 25 rectangles
-  (`SeaParts`): each with the shader that has only the code it needs, by the macros `NO_SHIP`, `NO_LAMPS` and `NO_DEBUG`. The rectangles lie on
+  (`SeaParts`): each with the shader that has only the code it needs, by the macros `NO_SHIP`, `NO_FALLS` (nothing small and no ship is falling into the sea: most frames), `NO_LAMPS` and `NO_DEBUG`. The rectangles lie on
   even pixels, and the pictures of all those shaders are the same to the bit where the code they lack has nothing to do. **Whatever adds something to a
   part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
 - **The shade in the water** (`SeaShade`, with shadows on) is drawn between those two steps, from the first one's depth, into a map of one texel for 8 × 8 pixels. The sea takes the
@@ -259,6 +260,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | b8, b4, t0, t16, t18, t20, t21, s0–s5, s15 (pixel stage, in the game's light pass) | the sea, its tide and waves (176 bytes); the game's cascades, G-buffer depth and shadow maps; the last frame's FFT waves; the game's mask of the sun's shadows; where edges are near (R8, an eighth of the screen a side). Ours unbound at once; the blend state is set back to what that pass expects | `SeabedShade.Draw` | the game's light pass |
 | t2 (surface), t12 (volume) (pixel stage) | that mask as we made it (R8, as large as the screen), for the light patterns on the seabed; only on frames that have one | `SeabedShade.Bind`, `Unbind` | surface, volume |
 | t18 (pixel stage) | the first of those two maps again, of the sea the camera is at: which side of it is seen, and where | `DrawVolume` | volume |
+| t1 (pixel stage) | the pattern of foam, 2 layers of 1024 × 1024 with mip levels (RGBA8_SNORM, 11 MB), 20 m, repeating; read with s3 | `FoamPatternMap.Bind`, `Unbind` around the sea's second step | surface |
 | t14 (pixel stage) | the noise of the light on the seabed, 128³ (R16_SNORM), repeating; with `Caustics` | `BindLighting`, `UnbindCommon` | surface, volume |
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |

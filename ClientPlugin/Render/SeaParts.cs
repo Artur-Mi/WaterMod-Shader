@@ -13,8 +13,10 @@ namespace ClientPlugin.Render;
 public sealed class SeaParts
 {
     public const int Ship = 1, Lamps = 2, Both = Ship | Lamps;
+    /// <summary>With <see cref="Ship"/>, on the few frames where something small or a ship falls into the sea: its rings and foam.</summary>
+    public const int Falls = 4;
     /// <summary>All of it and the debug views, for the whole screen.</summary>
-    public const int Debug = 4, Kinds = 5;
+    public const int Debug = 8, Kinds = 9;
 
     public struct Piece
     {

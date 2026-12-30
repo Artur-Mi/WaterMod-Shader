@@ -10,6 +10,7 @@
 #include <Shadows/Csm.hlsli>
 #endif
 #define HULL_SAMPLER LinearSampler
+#define HULL_PATCH_SAMPLER LinearSampler
 #include "WaterCommon.hlsli"
 #define SEA_SAMPLER TextureSampler
 #include "SeaWaves.hlsli"
@@ -476,7 +477,8 @@ static const float OutOfWater = 1 / (WATER_IOR * WATER_IOR);
 #endif
 
 // The sea leaves out the code of what a part of the screen has none of (SeaParts in Render/ShaderSet.cs): the card runs a shader the slower
-// the more it could do, also what it skips. NO_SHIP: a ship's waves and foam. NO_LAMPS: WaterLights.hlsli. NO_DEBUG: the debug views.
+// the more it could do, also what it skips. NO_SHIP: a ship's waves and foam. NO_FALLS: the rings and foam of what
+// falls into the sea. NO_LAMPS: WaterLights.hlsli. NO_DEBUG: the debug views.
 
 // The first step of the sea (SeaPlacePS.hlsl): how far ahead it is, 0: not here, less than 0: seen from below; the swell there
 #ifdef WATER_VOLUME
@@ -596,6 +598,9 @@ float4 WaterSurfacePS(float4 position)
     toPlane = toPlane < 0 ? min(toPlane, -flat) : max(toPlane, flat);
     float3 dPdx = (rayX - ray * (dot(rayX, plane) / toPlane)) * depth, dPdy = (rayY - ray * (dot(rayY, plane) / toPlane)) * depth;
     float footprint = max(length(dPdx), length(dPdy));
+#ifndef NO_SHIP
+    float foamPrint = sqrt(length(dPdx) * length(dPdy));     // at a flat angle the pattern of foam, read as coarse as a pixel is long, loses its threads
+#endif
     float3 offX = ddx(P) - dPdx, offY = ddy(P) - dPdy;
     bool sameX = dot(offX, offX) < 4 * dot(dPdx, dPdx), sameY = dot(offY, offY) < 4 * dot(dPdy, dPdy);
     float crest = swell.w * WaveParams.x;
@@ -644,7 +649,7 @@ float4 WaterSurfacePS(float4 position)
     }
 #endif
 
-#ifndef NO_SHIP
+#if !defined(NO_SHIP) && !defined(NO_FALLS)
     SplashWater splash = (SplashWater)0;
     [branch] if (SplashHead.x > 0 && !Indoors)
     {
@@ -710,8 +715,8 @@ float4 WaterSurfacePS(float4 position)
             {
                 // Churned water is rough: short steep ripples where foam and bubbles are
                 float churn = saturate(hullFoam.x * 0.9 + hullFoam.y * 0.8), clock = ShadingParams.w;
-                foamRough = (FoamNoise(foamAt * 2.3 + clock * float2(0.7, -0.5)).yz * 0.10
-                    + FoamNoise(foamAt * 5.9 - clock * float2(0.6, 0.9)).yz * 0.06 * saturate(1 - footprint * 4));
+                foamRough = FoamRipple(foamAt * 2.3 + clock * float2(0.7, -0.5), 2.3, foamPrint) * 0.10
+                    + FoamRipple(foamAt * 5.9 - clock * float2(0.6, 0.9), 5.9, foamPrint) * 0.06;
 #ifdef DRY_ROOMS
                 [branch] if (burst)
                     grad += (foamU * foamRough.x + foamV * foamRough.y) * churn;
@@ -722,17 +727,19 @@ float4 WaterSurfacePS(float4 position)
             }
         }
     }
+#ifndef NO_FALLS
     bool splashed = splash.Foam.x > hullFoam.x || splash.Foam.y > hullFoam.y;
     [branch] if (splashed)
     {
         hullFoam = max(hullFoam, splash.Foam);
         [flatten] if (splash.Foam.x > 0) { foamAt = splash.At; foamU = splash.U; foamV = splash.V; }
         float churn = saturate(hullFoam.x * 0.9 + hullFoam.y * 0.8), clock = ShadingParams.w;
-        foamRough = (FoamNoise(foamAt * 2.3 + clock * float2(0.7, -0.5)).yz * 0.10
-            + FoamNoise(foamAt * 5.9 - clock * float2(0.6, 0.9)).yz * 0.06 * saturate(1 - footprint * 4));
+        foamRough = FoamRipple(foamAt * 2.3 + clock * float2(0.7, -0.5), 2.3, footprint) * 0.10
+            + FoamRipple(foamAt * 5.9 - clock * float2(0.6, 0.9), 5.9, footprint) * 0.06;
         grad += (foamU * foamRough.x + foamV * foamRough.y) * churn;
         lostVariance += 0.01 * churn;
     }
+#endif
 #endif
 
 #ifdef DRY_ROOMS
@@ -1244,8 +1251,9 @@ float4 WaterSurfacePS(float4 position)
         // Thinner than this it covers nothing, and its pattern is most of what foam costs
         [branch] if (hullFoam.x > HULL_FOAM_LEAST)
         {
-        float cover = HullFoamCover(foamAt, hullFoam.x, footprint) * saturate(DetailParams.y);
-        float grain = 0.86 + 0.14 * FoamNoise(foamAt * 13).x * saturate(1.3 - footprint * 14), heap = saturate(hullFoam.x * 1.6 - 0.2);
+        float4 pattern = FoamPatternAt(foamAt, foamPrint);
+        float cover = HullFoamCover(pattern, hullFoam.x, footprint) * saturate(DetailParams.y);
+        float grain = 0.86 + 0.14 * pattern.w, heap = saturate(hullFoam.x * 1.6 - 0.2);
         float3 white;
         // From below the light comes through it: a thread glows brighter than the sky through the waves, a heap is grey. Its hollows and heaps are on the other side
         [branch] if (!above)
@@ -1254,23 +1262,23 @@ float4 WaterSurfacePS(float4 position)
         {
         // Foam is a thick layer: it shades itself
         float2 here = HullFoamTexel(P);
-        float2 rise = float2(HullFoamAt(here + float2(0.5, 0)).x - HullFoamAt(here - float2(0.5, 0)).x,
-            HullFoamAt(here + float2(0, 0.5)).x - HullFoamAt(here - float2(0, 0.5)).x);
-        float3 relief = HullFoamRelief(foamAt, footprint);
-        rise = rise * 0.8 + 0.35 * foamRough + relief.yz * heap;
+        float2 rise = HullFoamRise(here);
+        rise = rise * 0.8 + 0.35 * foamRough + FoamHeapSlope(foamAt, foamPrint) * heap;
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
+#ifndef NO_FALLS
         [flatten] if (splashed)
             fn = normalize(n - foamU * rise.x - foamV * rise.y);
+#endif
 #ifdef DRY_ROOMS
         [branch] if (burst)
             fn = normalize(burstShape - foamU * rise.x - foamV * rise.y);
 #endif
 #ifdef DRY_ROOMS
         [branch] if (burst)
-            relief.x = 0.6 + 0.4 * relief.x;
+            pattern.z = 0.6 + 0.4 * pattern.z;
 #endif
         // Closed foam is wet: less white than a thread on dark water, its hollows more so, with some of the water's blue
-        float3 tone = lerp(1, lerp(float3(0.35, 0.40, 0.42), 0.88, relief.x), heap);
+        float3 tone = lerp(1, lerp(float3(0.35, 0.40, 0.42), 0.88, pattern.z), heap);
         // Lamps' light in the water comes up through it: against a lamp it lay on the glowing sea like dirt
         white = ShadingParams.z * grain * (tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam) + lampGlow);
         }
@@ -1283,7 +1291,7 @@ float4 WaterSurfacePS(float4 position)
 #ifdef DRY_ROOMS
     [branch] if (churned > 0.02 && debugView != DEBUG_LIGHTING)
     {
-        foam = HullFoamCover(churnedAt, churned * 0.5, footprint) * saturate(DetailParams.y);
+        foam = HullFoamCover(FoamPatternAt(churnedAt, footprint), churned * 0.5, footprint) * saturate(DetailParams.y);
         shaded = lerp(shaded, ShadingParams.z * (SkyLight(upAir, ambientFarFactor) * frame_.Light.ambientDiffuseFactor * (above ? 1 : FOAM_LETS) + localFoam + waterOnFoam), foam);
     }
 #endif

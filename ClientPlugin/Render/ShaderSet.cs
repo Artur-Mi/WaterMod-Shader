@@ -117,6 +117,8 @@ public static class ShaderSet
             macros.Add(new ShaderMacro("NO_DEBUG", null));
             if ((parts & SeaParts.Ship) == 0)
                 macros.Add(new ShaderMacro("NO_SHIP", null));
+            else if ((parts & SeaParts.Falls) == 0)
+                macros.Add(new ShaderMacro("NO_FALLS", null));
             if ((parts & SeaParts.Lamps) == 0)
                 macros.Add(new ShaderMacro("NO_LAMPS", null));
         }
@@ -138,19 +140,27 @@ public static class ShaderSet
     {
         if (parts != 0 && !Ready(variant, dry, parts))
         {
-            if (Volatile.Read(ref state[Index(variant, dry, SeaParts.Both)]) == 2)
+            bool falls = (parts & SeaParts.Falls) != 0;
+            if (!falls && There(variant, dry, SeaParts.Both))
                 parts = SeaParts.Both;
+            else if (There(variant, dry, SeaParts.Both | SeaParts.Falls))
+                parts = SeaParts.Both | SeaParts.Falls;
+            else if (There(variant, dry, SeaParts.Debug))
+                parts = SeaParts.Debug;
             else
-                parts = Volatile.Read(ref state[Index(variant, dry, SeaParts.Debug)]) == 2 ? SeaParts.Debug : 0;
+                parts = falls && There(variant, dry, SeaParts.Both) ? SeaParts.Both : 0;
         }
         return pixelShaders[Index(variant, dry, parts)];
     }
 
-    /// <summary>Has the shaders of all parts made, so that the first lamp or ship finds them there. Every frame.</summary>
+    private static bool There(int variant, bool dry, int parts) => Volatile.Read(ref state[Index(variant, dry, parts)]) == 2;
+
+    /// <summary>Has the shaders of all parts made, so that the first lamp, ship or splash finds them there. Every frame.</summary>
     public static void Prepare(int variant, bool dry)
     {
         for (int parts = 1; parts <= SeaParts.Both; parts++)
             Ready(variant, dry, parts);
+        Ready(variant, dry, SeaParts.Both | SeaParts.Falls);        // the first splash is over before a shader is made
     }
 
     /// <summary>
