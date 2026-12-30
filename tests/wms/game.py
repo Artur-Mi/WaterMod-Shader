@@ -794,6 +794,15 @@ foreach (var how in $order$.Split(','))
 
 
 # As LEVELS: with everything, without the tint of glass under the sea, and without dry rooms (the sea stands in the hold)
+# As the cost sweep does it: High without one part of the ship's water, or no longer
+LEAVE_OUT = """
+var high = Of("Render.WaterQualitySettings").GetMethod("ForPreset", BF).Invoke(null, new[] { Enum.Parse(Settings.GetType().GetProperty("Quality").PropertyType, "High") }); string part = $name$;
+if (part != "") high.GetType().GetField(part).SetValue(high, false); Of("Render.CostSweep").GetField("Override", BF).SetValue(null, part == "" ? null : high); for (int i = 0; i < 60; i++) yield return null;
+Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "spray=" + ((bool)Static("Render.HullFluid", "sprayThere") && (bool)Static("Render.HullFluid", "SprayWanted"))));
+"""
+LAMPS = """
+foreach (var b in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyLightingBlock>()) b.Enabled = $on$; yield return null;
+"""
 PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure("Quality=" + how); for (int i = 0; i < $warm$;').replace("i < 60;", "i < 150;")
 WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
 
@@ -1446,19 +1455,23 @@ def _splash_night(mcp, scene, folder):
     faults, now = [], {}
     if (state := _splashes_ready(mcp))["state"] != "2": return [f"the shaders for splashes are not there ({state})"], state
     ahead, behind = [("person", (23, 0, 2), 8), ("rock", (26, 0, -2), 12), ("block", (31, 0, 1), 16)], [("person", (-32, 0, -4), 8), ("rock", (-30, 0, -6), 12)]
+    # Where to look for it: against the lamps only over the horizon, where their glitter on the waves is not
+    where = {"beside": (0.35, 0.25, 0.8, 0.6), "against": (0.3, 0.1, 0.85, 0.455), "below": (0.3, 0.3, 0.75, 0.75), "dark": (0.3, 0.25, 0.62, 0.6)}
     for name, eye, target, drops in (("beside", scene.eye, scene.target, ahead), ("against", (42, 2.5, 6), (24, 1, 0), ahead), ("below", (25, -3, 11), (26, -1, 0), ahead), ("dark", (-44, 3, 8), (-31, 1, -5), behind)):
         _film_drops(mcp, scene, folder, faults, now, name, eye, target, drops)
-        now[name]["adds"] = _adds(folder / "frames" / name)
+        now[name]["adds"] = _adds(folder / "frames" / name, where[name])
     mcp.run(SWEEP, timeout=20)
     if now["beside"]["adds"] < 8: faults.append(f"a splash in the light of lamps does not show ({now['beside']['adds']} of 255)")
+    if now["against"]["adds"] < 40: faults.append(f"a splash against the lamps does not glow ({now['against']['adds']} of 255)")
     if now["dark"]["adds"] > now["beside"]["adds"] / 3: faults.append(f"a splash in the dark glows ({now['dark']['adds']} of 255, {now['beside']['adds']} in the light of lamps)")
     return faults, now
 
 
-def _adds(frames):
-    """How much brighter the brightest hundredth of the picture gets than it was at first, at most (0..255)."""
+def _adds(frames, box):
+    """How much brighter the brightest 360 of 36000 points of the picture get than they were at first, at most (0..255). box: the part to look at, in shares."""
     from PIL import Image, ImageChops
-    shots = [Image.open(f).convert("L").resize((240, 150), Image.BOX) for f in sorted(frames.glob("*.jpg"), key=lambda f: int(f.stem))[::3]]
+    box = [int(b * (240, 150)[i % 2]) for i, b in enumerate(box)]
+    shots = [Image.open(f).convert("L").resize((240, 150), Image.BOX).crop(box) for f in sorted(frames.glob("*.jpg"), key=lambda f: int(f.stem))[::3]]
     most = 0
     for shot in shots[1:]:
         more = sorted(ImageChops.subtract(shot, shots[0]).getdata())[-360:]
@@ -1467,22 +1480,26 @@ def _adds(frames):
 
 
 def _presets(mcp, scene, folder):
-    """(faults, numbers): the frame rate and the sea's GPU time on each preset, on the open sea and beside a ship under way. The frame rate is free, and as it wanders
-    by itself the presets take turns. Only High and Ultra simulate the ship's water."""
+    """(faults, numbers): the frame rate and the sea's GPU time on each preset, on the open sea, there in the light of the boat's lamps, and beside her under way
+    without them. The frame rate is free, and as it wanders by itself the presets take turns; the middle one counts, as the first use of a preset stands still for
+    up to two seconds. Only High and Ultra simulate the ship's water."""
     orders, names = ("Low,Medium,High,Ultra", "Ultra,High,Medium,Low", "Medium,Ultra,Low,High", "High,Low,Ultra,Medium"), ("Low", "Medium", "High", "Ultra")
+    from statistics import median
     faults, now = [], {}
 
     def turns(what, warm, rounds):
         rows = [x.split() for order in orders[:rounds] for x in mcp.run(PRESETS, timeout=120, order=order, warm=warm).strip("|").split("|")]
         for how in names:
             its = [r for r in rows if r[0] == how]
-            now[f"{what} {how}"] = {"fps": round(sum(int(r[1]) for r in its) / sum(float(r[2]) for r in its), 1), "each": [round(int(r[1]) / float(r[2]), 1) for r in its],
-                                    "sea_ms": round(sum(float(r[3]) for r in its) / max(sum(int(r[4]) for r in its), 1), 2)}
+            each = [int(r[1]) / float(r[2]) for r in its]
+            now[f"{what} {how}"] = {"fps": round(median(each), 1), "each": [round(x, 1) for x in each], "sea_ms": round(median(float(r[3]) / max(int(r[4]), 1) for r in its), 2)}
 
     mcp.run(AIM, timeout=20, place=scene.place, eye=(0, 12, 30), target=(0, 0, 90))          # the boat lies behind the camera
     mcp.run(FPS, fps=1000)
     try:
-        turns("sea", 45, 4)
+        turns("lamps", 45, 3)
+        mcp.run(LAMPS, timeout=20, on="false")
+        turns("sea", 45, 3)
         mcp.run(CRUISE, timeout=20, place=scene.place, eye=scene.eye, target=scene.target)
         for how in names:
             mcp.run(SET, timeout=20, pairs="Quality=" + how)
@@ -1492,6 +1509,15 @@ def _presets(mcp, scene, folder):
             if state["hull_failed"] == "True": faults.append(f"{how}: the ship's water switched itself off")
             elif (state["shown"] == "True") != (how in ("High", "Ultra")): faults.append(f"{how}: the ship's water is {'there' if state['shown'] == 'True' else 'not there'}")
         turns("ship", 300, 3)
+        mcp.run(SET, timeout=20, pairs="Quality=High")
+        mcp.run(WAIT, timeout=60, ticks=300)
+        try:
+            for part, wanted in (("", ("True", "True")), ("HullSpray", ("True", "False")), ("HullWater", ("False", "False"))):
+                state = _told(mcp, LEAVE_OUT.replace("$name$", f'"{part}"'))
+                now["sweep without " + (part or "nothing")] = state
+                if (state["shown"], state["spray"]) != wanted: faults.append(f"the cost sweep without {part or 'nothing'}: water {state['shown']}, spray {state['spray']}")
+        finally:
+            mcp.run(LEAVE_OUT.replace("$name$", '""'), timeout=30)
     finally:
         mcp.run(FPS, fps=60)
     return faults, now
@@ -1712,6 +1738,7 @@ def run(mcp, scene, log):
                 faults.append("the parity probe wrote nothing into the log")
             elif max(errors) > 10:
                 faults.append(f"the drawn waves are {max(errors)} mm off the mod's, 10 are allowed")
+        if scene.presets and (n := text.count("falls into the sea at")): faults.append(f"the boat sails, but {n} times she was taken for one that falls into the sea")
         faults += ["log: " + x.split("[WaterModShader]")[1].strip()[:200] for x in text.splitlines() if "[WaterModShader] ERROR" in x or "[WaterModShader] WARNING" in x][:5]
         faults += [f"a black patch in {p.name}" for p in sorted(folder.glob("*.jpg")) if _black_patch(p) > 0.7]
         (folder / "result.json").write_text(json.dumps(dict(now, faults=faults), indent=1))

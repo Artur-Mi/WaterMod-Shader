@@ -143,6 +143,20 @@ float SpotMask(int slot, float2 uv)
     }
 }
 
+// The mask as a cloud shows it: its picture of 16 x 16, without the bars of the lamp's glass.
+float SpotMaskSoft(int slot, float2 uv)
+{
+    float w = 0, h = 0, levels = 0;
+    [branch] switch (slot)
+    {
+        case 0: SpotMask0.GetDimensions(0, w, h, levels); return SpotMask0.SampleLevel(TextureSampler, uv, max(levels - 5, 0)).r;
+        case 1: SpotMask1.GetDimensions(0, w, h, levels); return SpotMask1.SampleLevel(TextureSampler, uv, max(levels - 5, 0)).r;
+        case 2: SpotMask2.GetDimensions(0, w, h, levels); return SpotMask2.SampleLevel(TextureSampler, uv, max(levels - 5, 0)).r;
+        case 3: SpotMask3.GetDimensions(0, w, h, levels); return SpotMask3.SampleLevel(TextureSampler, uv, max(levels - 5, 0)).r;
+        default: return 1;
+    }
+}
+
 // Cone, reflector mask and shadow of light i at x (camera-relative world); 1 for a point light. L: unit vector from x to
 // the light. cone = false skips the cone test (the caller already clipped to the cone).
 float SpotFactor(uint i, float3 x, float3 L, bool cone)
@@ -226,6 +240,48 @@ float3 LocalLightsSurfaceAndFoam(SurfaceInterface s, float variance, float3 foam
     }
     foam /= M_PI;
     return acc;
+}
+
+// M8 step 7d: the irradiance / pi of the lamps in a cloud at x (camera-relative world): spray, or bubbles in the water. A cloud faces nowhere.
+// Drops send most of the light on, so spray glows against a lamp as it does against the sun; a cloud of bubbles is brightest from the lamp's side.
+// In both the light goes to and fro: of a lamp's glass only the shape is left, not the bars. A lamp in the water lights spray through the water,
+// and the other way round: from the air the light goes down steeply, however low the lamp stands.
+float3 LocalLightsInCloud(float3 x, float3 V, bool bubbles, float2 pixel)
+{
+    float3 acc = 0;
+    uint count = LightCount();
+    [loop] for (uint i = 0; i < count; i++)
+    {
+        if (!LightTouchesPixel(i, pixel))
+            continue;
+        float3 toLight = Lights[i].PosRange.xyz - x;
+        float d = length(toLight), range = Lights[i].PosRange.w;
+        if (d >= range)
+            continue;
+        float3 L = toLight / d;
+        float cosA = Lights[i].SpotDirCos.w;
+        float2 att = GetAttenuation(d, range, Lights[i].ColorFalloff.w);
+        float k = att.x * att.y * Lights[i].Factors.y;
+        [branch] if (cosA > -1.5)
+        {
+            if (dot(-L, Lights[i].SpotDirCos.xyz) <= cosA)
+                continue;
+            float4 sm = mul(float4(x, 1), Lights[i].Shadow);
+            [branch] if (sm.w > 1e-4)
+            {
+                sm.xyz /= sm.w;
+                k *= SpotMaskSoft((int)Lights[i].Factors.w, sm.xy) * SpotShadow((int)Lights[i].Factors.z, sm.xyz);
+            }
+        }
+        if (k <= 1e-5)
+            continue;
+        float path = WaterPathFromLight(i, x), high = LightHeight(i);
+        [flatten] if (high > 0)
+            path = min(path, 1.5 * max(dot(Lights[i].UpHeight.xyz, toLight) - high, 0));
+        k *= bubbles ? 0.5 + 0.5 * dot(V, L) : 0.6 + 0.6 * pow(saturate(-dot(V, L)), 4);
+        acc += Lights[i].ColorFalloff.rgb * k * exp(-WaterExtinction() * path);
+    }
+    return acc / M_PI;
 }
 
 // Lamps above the water seen from below, through Snell's window (M7, added after the step 4 in-game check; the sun gets

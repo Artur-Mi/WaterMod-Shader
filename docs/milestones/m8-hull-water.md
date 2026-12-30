@@ -1,8 +1,7 @@
 # M8: Hull water
 
-Status (2026-12-28): steps 1 to 4 tested in game by the scenes `hullcost`, `hullshape` and `dryroom`; step 5 (the bow wave in
-the sea) played in game by the scene `bowwave`, dearer than its budget. The user has not confirmed any of them in game yet. Step 7b (flooding): the levels were
-played in game by the scene `flooding`; the simulated burst passes the same scene since that day.
+Status (2026-12-30): all eight steps are built and were played in the game by the scenes of `tests/run.py game`. The user judged the films of the sinking ships (7c) and of the splashes (7d and 7e, by day) and found them good; the rest is not
+confirmed by the user. Splashes at night in the light of lamps showed three faults; they are fixed offline, not played since. Dearer than its budget: section 2 and the log.
 
 **Deliverable:** A ship moving through the sea pushes real water: a bow wave, side wash, stern water, foam and spray from
 a small 3D fluid simulation that follows the hull, drawn as part of the plugin's own sea. Watertight rooms are dry: no
@@ -29,7 +28,7 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
 climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, was fixed and played the same day.
 
-**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30.
+**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30. At night by lamps (scene `splashnight`) played on 2026-12-30: faults in the light, fixed offline the same day.
 
 **Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game three times on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found the first time, are gone; the user found nothing else strange in the films.
 
@@ -1129,3 +1128,17 @@ from inside and through the window from outside; two rooms with a door between; 
   - *The cost sweep* ends with High without the ship's spray and without her water.
   - *New scenes:* `presets` (the frame rate on each preset in turns, on the open sea and beside a boat under way; it fails when a preset has or lacks the ship's water against its values) and `splashnight` (things fall into the sea in the light of a boat's lamps at night, and
     where none shines).
+- 2026-12-30, **step 8 and the splashes at night played in the game** (scenes `bowwave`, `presets`, `splashnight`; GTX 1050 Ti, 1440 × 900; all passed, no error of the plugin in the log).
+  - *Cost of a step* with a real boat: 3.8 ms (limit 6.5). 61 fps with the ship's water, 76 without.
+  - *Presets, by day beside the boat's lamps, the boat out of sight:* Low 95 fps, Medium 64, High 62, Ultra 60. *Beside her at 10 m/s:* Low 95, Medium 60, High 51, Ultra 38. The "open sea" of that scene was no such thing: its view lay in the range of the boat's lamps, and
+    the sea took 7 ms for it on High, against 2.9 on 2026-12-28 without lamps. The scene switches the lamps off now and measures both. Low and Medium had no ship's water, High and Ultra had it; the cost sweep's two last rows leave out what they should.
+  - *The first use of a preset* stands still for one to two seconds. Its shaders load in 8 to 200 ms each; the rest is most likely the graphics driver's. The scene takes the middle one of the turns now, not the mean.
+  - *A ship taken for a falling one:* the log told of a boat that "falls into the sea at 44 m/s" while she sailed at 10. The height of the swell a tick ago, which the speed of a fall is measured by, was still that of the last ship, or of before a pause. So any ship newly found
+    in a swell could get the water of a fall instead of her bow wave for some seconds. Now it is not known for a new ship. Built, not played; `presets` fails on it.
+  - *Splashes by lamps,* three faults in the films, none of them seen by the test:
+    1. **Dark bars** across the spray: the game projects the picture of the lamp's glass, and the glass of the big front light has bars. Spray and bubbles take it from a picture of 16 x 16 now: in a cloud the light goes to and fro, only the lamp's shape is left.
+    2. **Black drops against the lamps:** spray was lit like a wall that faces the eye, so a lamp behind it gave it nothing. It sends light on now, as it does with the sun's. Bubbles likewise, which were black offline with a lamp from the side; they also get the light of lamps
+       in the water, and lose what the water swallows on the way.
+    3. **Foam like dirt** against the lamps: it hid the lit water and got little light itself, as the lamps stand low. The water's glow comes through it now.
+  - *Offline* (`surface --splash 1 --lamp 1..4`, new: night and one spotlight with a glass of bars): all three seen before and gone after. By day 16 of 18 pictures are the same to the pixel, the other two within 2 of 255; no measurable cost.
+  - `splashnight` looks for the splash over the horizon now, where the lamps' glitter on the waves is not: against the lamps the old film has 17 of 255 there, 40 are asked for.

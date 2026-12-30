@@ -44,7 +44,7 @@ public static class HullShape
     private const int LookForFalls = 10;
     private const double FallsSoon = 2.5;           // s until it touches: enough to read its blocks
     private static int plunges;
-    private static float lastSwell;
+    private static float lastSwell = float.NaN;      // a tick ago; NaN: not known, for a ship just found
 
     // The volume being built. Everything a build needs goes in with it, so a late one of another ship is recognised.
     private sealed class Build
@@ -79,6 +79,7 @@ public static class HullShape
         plunge = default;
         fall = default;
         fell = false;
+        lastSwell = float.NaN;
     }
 
     /// <summary>The water around all of it is simulated: it falls into the sea, or that closes over it. It stays the one until then.</summary>
@@ -136,7 +137,6 @@ public static class HullShape
         MatrixD world = grid.WorldMatrix;
         Motion(world, out Vector3 velocity, out Vector3 spin);
         lastWorld = world;
-        bool goesOn = haveLast;
         haveLast = true;
 
         bool touches = Touches(grid, waters, out var water);
@@ -155,14 +155,14 @@ public static class HullShape
         if (renderId == uint.MaxValue || tick % LookEvery == 0)
             renderId = RenderRoot(grid);
         if (built != null)
-            FollowPlunge(water, world, seaUp, velocity, spin, goesOn);
+            FollowPlunge(water, world, seaUp, velocity, spin);
         current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up,
             Math.Max(plunge.Strength, fall.Strength), plunges, fell, !touches && !Busy);
     }
 
     // ---- when it falls into the sea (D28), and when it goes under (D26)
 
-    private static void FollowPlunge(WaterSnapshot water, MatrixD world, Vector3D seaUp, Vector3 velocity, Vector3 spin, bool goesOn)
+    private static void FollowPlunge(WaterSnapshot water, MatrixD world, Vector3D seaUp, Vector3 velocity, Vector3 spin)
     {
         var field = built.Field;
         if (!HullBox.MaySink(field.Max - field.Min))
@@ -174,7 +174,7 @@ public static class HullShape
             swell = (float)(WaveNoiseMirror.NoiseGrad(cell, frac).W * water.WaveHeight * water.WaveHeightMultiplier);
         }
         double height = Vector3D.Distance(world.Translation, water.Center) - water.Radius - Vector3D.Dot(seaUp, water.TideDirection) * water.TideHeight - swell;
-        float rise = Vector3.Dot(velocity, (Vector3)seaUp), rate = goesOn ? (swell - lastSwell) * MyEngineConstants.UPDATE_STEPS_PER_SECOND : 0;
+        float rise = Vector3.Dot(velocity, (Vector3)seaUp), rate = float.IsNaN(lastSwell) ? 0 : (swell - lastSwell) * MyEngineConstants.UPDATE_STEPS_PER_SECOND;
         lastSwell = swell;
         MatrixD back = MatrixD.Transpose(world);
         Vector3 localUp = (Vector3)Vector3D.TransformNormal(seaUp, back), localSpin = (Vector3)Vector3D.TransformNormal(spin, back);

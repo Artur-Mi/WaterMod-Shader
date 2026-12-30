@@ -410,6 +410,26 @@ namespace FluidBox
         static IEnumerable<(string, Reflected)> Stages(Version v) =>
             new[] { ("ps ", v.Reflection), ("vs ", v.VsReflection), ("volume ", v.VolumeReflection), ("bubbles vs ", v.BubblesVsReflection), ("bubbles ps ", v.BubblesPsReflection), ("bubbles ", v.BubblesReflection), ("spray vs ", v.SprayVsReflection), ("spray ps ", v.SprayPsReflection), ("spray ", v.SprayReflection), ("shade ", v.ShadeReflection), ("bed ", v.BedReflection), ("mask ", gameMask), ("glass ", v.GlassReflection), ("corner ", v.CornerReflection) }.Where(x => x.Item2 != null);
 
+        /// <summary>--lamp: no sun, hardly a sky, and a spotlight over the sea (or in it) 15 m from the first splash, as Render/WaterLights.cs hands them over.</summary>
+        static void Lamp(Reflected r, View view, Vector3 level, Vector3 up, int where, float bright)
+        {
+            const string l = "Frame.frame_.Light.", i = "WaterLights.Lights.";
+            const float night = 0.01f, wide = 0.7f;      // the tangent of half the cone's angle
+            r.Set(l + "directionalLightColor", 0, 0, 0); r.Set("WaterGlobals.SunColor", 0, 0, 0); r.Set("WaterGlobals.AirUp", new Vector4(up, 0));      // no map of the air: it is one of the day
+            foreach (var x in new[] { "ambientDiffuseFactor", "ambientSpecularFactor", "skyboxBrightness" }) r.Set(l + x, night);
+            r.Set("Frame.frame_.Fog.color", 0.5f * night, 0.6f * night, 0.8f * night);
+            Vector3 right = Vector3.Cross(level, up), along = where == 2 ? -level : where == 3 ? level : right;
+            float high = where == 4 ? -1 : 2;
+            var fell = view.Splashes[0];
+            Vector3 at = level * fell.Ahead + right * fell.Aside - up * (float)view.Height - along * 15 + up * high, aside = Vector3.Cross(along, up);
+            Vector4 Column(Vector3 v) => new Vector4(v, -Vector3.Dot(v, at));
+            Vector4 u = Column(along * 0.5f + aside * (0.5f / wide)), w = Column(along * 0.5f - up * (0.5f / wide)), z = Column(along);
+            r.Set("WaterLights.LightParams", 1, 1, 0, 1); r.Set("WaterLights.LightParams2", 1 / 512f, 0, 0, 0);
+            r.Set(i + "PosRange", new Vector4(at, 120)); r.Set(i + "ColorFalloff", bright, bright, bright, 60); r.Set(i + "Factors", 1, 1, -1, 0);
+            r.Set(i + "SpotDirCos", new Vector4(along, (float)(1 / Math.Sqrt(1 + wide * wide)))); r.Set(i + "UpHeight", new Vector4(up, high)); r.Set(i + "Rect", 0, 0, 1e4f, 1e4f);
+            r.Set(i + "Shadow", new Matrix(u.X, w.X, z.X, z.X, u.Y, w.Y, z.Y, z.Y, u.Z, w.Z, z.Z, z.Z, u.W, w.W, z.W, z.W));
+        }
+
         static float Bits(int v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0);
         static Vector4 Cell(Vector3D p, double units, out Vector4 frac, float w)
         {
@@ -492,9 +512,11 @@ namespace FluidBox
             float exposure = Program.F(opt, "exposure", 1);     // how many times brighter the picture is shown, as the game's eye gets used to the dark
             float indoor = Program.F(opt, "indoor", 0);     // a closed room, no lamp on: the share of the open sky's light that its walls and the game's near sky map have. 0: as bright as outside
             bool shade = Program.F(opt, "shade", 0) > 0, splash = Program.F(opt, "splash", 0) > 0;
+            int lamp = splash ? (int)Program.F(opt, "lamp", 0) : 0;     // night, and one spotlight on the splash: 1 from the left, 2 against the eye, 3 from the eye's side, 4 as 1 but in the water
             var views = splash ? waterline ? SplashingBelow : Splashing : boats ? Holds : holed ? Holed : bursting ? Program.F(opt, "high", 0) > 0 ? HighBurst : Bursting : flooded ? Flooded : Program.F(opt, "waterline", 0) > 2 ? Swimmer : room ? Windows : waterline ? Waterline : shade ? Shades : Views;
             int face = (int)Program.F(opt, "place", 0);
             var ctx = gpu.Ctx;
+            Texture2D glass = null; ShaderResourceView glassIn = null;      // of --lamp
             // --sweep FROM:TO:N: N moments of the burst instead, from three places in turn, to look for broken pixels
             if (opt.TryGetValue("sweep", out var sweep))
             {
@@ -743,6 +765,23 @@ namespace FluidBox
                 var floodSquares = Constants(gpu, ClientPlugin.Render.FloodLay.Rows * 16);
                 SamplerState Sampler(Filter f, TextureAddressMode a, Comparison c) => new SamplerState(gpu.Device, new SamplerStateDescription
                     { Filter = f, AddressU = a, AddressV = a, AddressW = a, ComparisonFunction = c, MaximumAnisotropy = 1, MaximumLod = float.MaxValue });
+                if (lamp > 0)
+                {
+                    // A glass with bars, as the game's big front light has
+                    const int side = 1024;
+                    glass = Target(gpu, side, side, Format.R8_UNorm, BindFlags.ShaderResource, 11);
+                    var was = Enumerable.Range(0, side * side).Select(i =>
+                    {
+                        double x = (i % side + 0.5) / side * 2 - 1, y = (i / side + 0.5) / side * 2 - 1, from = Math.Sqrt(x * x + y * y);
+                        return Math.Min(1, Math.Max(0, (0.85 - from) / 0.55)) * (Math.Abs(y * 8 - Math.Round(y * 8)) < 0.13 ? 0.3 : 1);
+                    }).ToArray();
+                    for (int m = 0, w = side; w > 0; m++, w /= 2)
+                    {
+                        if (m > 0) { var finer = was; int f = 2 * w; was = Enumerable.Range(0, w * w).Select(i => { int a = 2 * (i % w) + 2 * (i / w) * f; return (finer[a] + finer[a + 1] + finer[a + f] + finer[a + f + 1]) / 4; }).ToArray(); }
+                        ctx.UpdateSubresource(was.Select(x => (byte)(255 * x)).ToArray(), glass, m, w);
+                    }
+                    glassIn = new ShaderResourceView(gpu.Device, glass);
+                }
                 var samplers = new Dictionary<string, SamplerState>
                 {
                     ["DefaultSampler"] = Sampler(Filter.MinMagMipLinear, TextureAddressMode.Clamp, Comparison.Never), ["PointSampler"] = Sampler(Filter.MinMagMipPoint, TextureAddressMode.Clamp, Comparison.Never),
@@ -836,7 +875,7 @@ namespace FluidBox
                     var k = new Vector4[9 + 2 * MostBoxes + 3];
                     k[11 + 2 * MostBoxes] = new Vector4(1, 0, 0, 0);
                     k[3] = new Vector4(east, (float)view.Height); k[4] = new Vector4(up, (float)(0.5 / Radius)); k[5] = new Vector4(north, shade ? 1 : 0);
-                    k[9 + MostBoxes].W = waterline || splash ? 1 : 0;        // a sky behind it all
+                    k[9 + MostBoxes].W = (waterline || splash) && lamp == 0 ? 1 : 0;        // a sky behind it all
                     k[6] = new Vector4(view.Shore, view.Steep, view.Hill, 1); k[7] = new Vector4(toSun, 0.35f * exposure);
                     var boxes = new List<(Vector3 lo, Vector3 hi)>();
                     if (burst is SinkScene sinks)
@@ -1043,6 +1082,9 @@ namespace FluidBox
                         if (bursting)
                             foreach (var (_, r) in Stages(v))
                                 if (r.Data.TryGetValue("HullField", out var its)) Array.Copy(burstBox, its, Math.Min(burstBox.Length, its.Length));
+                        if (lamp > 0)
+                            foreach (var (_, r) in Stages(v))
+                                Lamp(r, view, World(view.Heading, 0), up, lamp, Program.F(opt, "bright", 8));
                         OceanQuadtree.RangeFactor = v.Mesh;
                         var tree = new OceanQuadtree();
                         tree.Select(-camera, Radius, Vector3D.Up, 0, view.Swell, timerNow, waveScale, ref viewProj, 0, Program.F(opt, "sight", 400));     // m, WaterOptics.Sight
@@ -1060,6 +1102,7 @@ namespace FluidBox
                         ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["DryCells"] = roomCells,
                         ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["SunMask"] = null, ["PaneDepth"] = paneIn,      // as many and as large as the game's
                     };
+                    if (lamp > 0) inputs["SpotMask0"] = glassIn;
                     if (bursting) { inputs["HullFoamMap"] = moment.Foam; inputs["BurstField"] = moment.Surface; }
                     // A version from before the rooms' holes had no sea of the simulation's before them
                     var patchBefore = patchIn;

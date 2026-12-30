@@ -81,6 +81,15 @@ least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 
 
 **The sea that closes over a ship** (D26, 2026-12-29), offline, GTX 1050 Ti, a ship of 27.5 x 12.5 m: 3.4 ms a step, 25 steps a second. Worked out from this: about 5 fps of 60 for the 10 to 25 s it takes, as beside a ship under way; nothing before or after. In the game 1.9 ms a frame (6 fps of 60); after an explosion, with the water taken over from the hold, 0.9 to 3 ms (3 to 9 fps). In the game (`filmsinking`, the same day, 1440x900): 3.3 to 3.8 ms a step, 1.7 to 1.9 ms a frame, about 6 fps of 60; the game stayed at its limit of 60.
 
+**By preset, in the game** on 2026-12-30 (scene `presets`, GTX 1050 Ti, 1440 x 900, by day, frame rate free), in fps, with the sea's own GPU time:
+
+| View | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Open sea in the range of a boat's four lamps | 95 (1.9 ms) | 64 (6.5) | 62 (7.0) | 60 (7.5) |
+| Beside that boat at 10 m/s, the simulation on High and Ultra | 95 (1.5) | 60 (6.1) | 51 (7.8) | 38 (8.9) |
+
+Lamps make the most of it from Medium up, even by day: on 2026-12-28 the open sea without a lamp near took 2.9 ms on High (84 fps). The scene measures that, too, since then; not played yet.
+
 ## Where the time goes, and what could cut it
 
 From M5: two full-screen copies every frame (LBuffer and depth, ~0.3–0.4 ms on the 1050 Ti); the full-resolution

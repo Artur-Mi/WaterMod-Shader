@@ -865,7 +865,7 @@ float4 WaterSurfacePS(float4 position)
     surface.depth = depth;
 
     // M7: local light on foam, for both foams; filled with the highlights (one spot-shadow lookup per light for both).
-    float3 localFoam = 0;
+    float3 localFoam = 0, lampGlow = 0;
     // Foam from below is lit through itself, and by the water under it
     float3 upAir = above ? up : -up, waterOnFoam = 0;
     float3 shaded = 0;
@@ -1003,6 +1003,7 @@ float4 WaterSurfacePS(float4 position)
         // and the lamps are drawn at their true place, PLAN 16.3 D3).
         float3 glow = LocalLightsInScatter(P, P / dist, min(pathBehind, 200), pixelF);
         body += glow;
+        lampGlow = glow;
         localDebug += glow;
 
         // Surface reflection on top, weighted by what a sea this rough mirrors. The body loses this much and no more, or light
@@ -1257,7 +1258,8 @@ float4 WaterSurfacePS(float4 position)
 #endif
         // Closed foam is wet: less white than a thread on dark water, its hollows more so, with some of the water's blue
         float3 tone = lerp(1, lerp(float3(0.35, 0.40, 0.42), 0.88, relief.x), heap);
-        white = ShadingParams.z * grain * tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam);
+        // Lamps' light in the water comes up through it: against a lamp it lay on the glowing sea like dirt
+        white = ShadingParams.z * grain * (tone * (sunE * saturate(dot(-frame_.Light.directionalLightVec, fn)) + skyE + localFoam) + lampGlow);
         }
         shaded = lerp(shaded, white, cover);
         foam = max(foam, cover);
@@ -1662,14 +1664,12 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
         eye = min(eye, max(RoomPlane.x - BoxAxisY.w, 0));
 #ifdef DRY_ROOMS
         lit.x = RoomSun * lit.y;        // what falls in through the hole goes from wall to wall
+        RoomWater = true; RoomWaterAt = P + up * deep; RoomWaterUp = up;
 #endif
     }
     float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * (saturate(dot(toSun, up)) / M_PI);
     float3 sky = SkyLight(up, GetAmbientFarFactor(depth)) * frame_.Light.ambientDiffuseFactor;
-    SurfaceInterface s = (SurfaceInterface)0;
-    s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;
-    float3 lamps;
-    LocalLightsSurfaceAndFoam(s, 1, V, position.xy, lamps);
+    float3 lamps = LocalLightsInCloud(P, V, true, position.xy);
     // White: in a thick cloud the light goes to and fro and most of it comes out again. Then through the water to the eye, which glows on that way
     // The water around them glows on them, too: without that a cloud in the shade was darker than the water behind it, like ink
     float3 around = sun * (AirUp.w > 0 && !Indoors ? 1 : lit.x / max(lit.y, 1e-3)) + sky;
@@ -1696,10 +1696,7 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     float farFactor = GetAmbientFarFactor(depth);
     float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * (saturate(sum.z / sum.x) / M_PI);
     float3 sky = SkyLight(up, farFactor) * frame_.Light.ambientDiffuseFactor;
-    SurfaceInterface s = (SurfaceInterface)0;
-    s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;
-    float3 lamps;
-    LocalLightsSurfaceAndFoam(s, 1, V, position.xy, lamps);
+    float3 lamps = LocalLightsInCloud(P, V, false, position.xy);
     float day = saturate(dot(toSun, up) * 8 + 0.2);
     float3 c = 0.62 * (sun * day * (0.6 + 0.6 * pow(saturate(dot(-V, toSun)), 4)) + sky + lamps);
     return Whole(float4(Fog(c, depth) * cover, cover), 0);
