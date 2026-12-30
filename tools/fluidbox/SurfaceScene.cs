@@ -280,7 +280,10 @@ namespace FluidBox
             // Her wave beyond the simulation's box (D29)
             View Far(float after) => See(after, "her wave from high up", -30, 42, -62, 16, 0, 0);
             View Beside(float after) => See(after, "her wave from a boat", 30, 4, -48, 13, 1.5f);
-            return new[] { Out(0.05f), Out(0.2f), Out(0.4f), Out(0.7f), Out(1.1f), Out(1.6f), Out(2.4f), Out(4), Out(7), Low(0.3f), Low(0.7f), Low(1.3f), Low(2.2f), Down(0.4f), Down(0.9f), Down(1.6f), Down(3), Below(0.3f), Below(1), Below(3), Far(1.5f), Far(3), Far(5), Far(7.5f), Beside(3), Beside(5), Beside(7.5f) };
+            // What the game showed first (2026-12-30): spray in her shade almost black, and the bubbles over the sea for an eye at the waterline
+            View Shade(float after) => See(after, "her shaded side", -12, 6, 44, 12.5f, 2.5f);
+            View Swims(float after) => See(after, "the eye at the waterline", 14, 0.5f, -15, 13, 1.5f);
+            return new[] { Out(0.05f), Out(0.2f), Out(0.4f), Out(0.7f), Out(1.1f), Out(1.6f), Out(2.4f), Out(4), Out(7), Low(0.3f), Low(0.7f), Low(1.3f), Low(2.2f), Down(0.4f), Down(0.9f), Down(1.6f), Down(3), Below(0.3f), Below(1), Below(3), Far(1.5f), Far(3), Far(5), Far(7.5f), Beside(3), Beside(5), Beside(7.5f), Shade(0.4f), Shade(0.7f), Shade(1.1f), Swims(0.7f), Swims(2.4f), Swims(4), See(1.1f, "the eye half under water", 14, 0, -15, 13, 0.6f), See(2.4f, "the eye half under water", 14, -0.35f, -15, 13, 0.2f) };
         }
         // The ship of 200 m: her fore deck as the box begins, her houses, and her stern as the last of her goes
         static View[] GoingLong()
@@ -673,7 +676,7 @@ namespace FluidBox
             using (var bothSides = new RasterizerState(gpu.Device, new RasterizerStateDescription { FillMode = FillMode.Solid, CullMode = CullMode.None }))
             using (var quarter = Target(gpu, (W + 3) / 4, (H + 3) / 4, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var quarterOut = new RenderTargetView(gpu.Device, quarter)) using (var quarterIn = new ShaderResourceView(gpu.Device, quarter))
             using (var half = Target(gpu, (W + 3) / 4 * 2, (H + 3) / 4 * 2, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var halfOut = new RenderTargetView(gpu.Device, half)) using (var halfIn = new ShaderResourceView(gpu.Device, half))
-            using (var drops = Target(gpu, (W + 1) / 2, (H + 1) / 2, Format.R16G16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var dropsOut = new RenderTargetView(gpu.Device, drops)) using (var dropsIn = new ShaderResourceView(gpu.Device, drops))
+            using (var drops = Target(gpu, (W + 1) / 2, (H + 1) / 2, Format.R16G16B16A16_Float, BindFlags.RenderTarget | BindFlags.ShaderResource)) using (var dropsOut = new RenderTargetView(gpu.Device, drops)) using (var dropsIn = new ShaderResourceView(gpu.Device, drops))
             using (var sprite = new Texture2D(gpu.Device, new Texture2DDescription { Width = SpraySprite.Size, Height = SpraySprite.Size, MipLevels = SpraySprite.Levels, ArraySize = 1, Format = Format.R8G8_UNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource }))
             using (var spriteIn = new ShaderResourceView(gpu.Device, sprite))
             using (var sea = new SeaOnGpu(gpu)) using (var timer = new StageTimer(gpu))
@@ -1199,6 +1202,8 @@ namespace FluidBox
                         foreach (var b in v.SprayPsReflection.Data.Keys) ctx.PixelShader.SetConstantBuffer(v.SprayPsReflection.BufferSlot[b], v.Buffers["spray ps " + b]);
                         ctx.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null);
                         ctx.VertexShader.SetShaderResource(0, moment?.Drops);
+                        if (v.SprayVsReflection.Slot.TryGetValue("CSM", out int csm)) ctx.VertexShader.SetShaderResource(csm, mapsIn);
+                        if (v.SprayVsReflection.Slot.TryGetValue("ShadowmapSampler", out int smooth)) ctx.VertexShader.SetSampler(smooth, samplers["ShadowmapSampler"]);
                         ctx.PixelShader.SetShaderResource(8, spriteIn); ctx.PixelShader.SetShaderResource(22, depthIn);
                         foreach (var s in samplers) if (v.SprayPsReflection.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
                         ctx.ClearRenderTargetView(dropsOut, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));

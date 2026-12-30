@@ -1634,6 +1634,23 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
     float cover = (1 - exp(-sum.x)) * saturate(DetailParams.y), depth = sum.y / sum.x;
     float2 lit = sum.zw / sum.x;
     float3 ray = view_to_world(compute_screen_ray(position.xy / frame_.Screen.resolution)), P = ray * depth;
+    // An eye at the waterline sees them only where its view begins in the water, as in UnderwaterVolumePS. Over it the sea lies between: without
+    // this they hung as blue clouds over the sea and on the hull. An eye in a room that runs full has that room's water before it
+    float3 own = float3(BoxAxisX.w, BoxAxisY.w, BoxAxisZ.w);
+    [branch] if (UnderwaterParams.x > -0.5 && !(RoomPlane.z > 0 && all(own > RoomLow.xyz) && all(own < RoomHigh.xyz)))
+    {
+        float3 dir = normalize(ray);
+        float from = CameraFrac.w * length(ray);
+#ifdef DRY_ROOMS
+        float lead;
+        DryAlong(0, dir, from, max(length(P), from), lead);
+        [branch] if (DepthBelowSurfaceNearCamera(dir * (from + lead)) <= 0)
+            return 0;
+#else
+        [branch] if (DepthBelowSurfaceNearCamera(dir * from) <= 0)
+            return 0;
+#endif
+    }
     float3 up = -normalize(PlanetCenterRadius.xyz), V = -normalize(P), toSun = -frame_.Light.directionalLightVec;
     float way = length(P), rising = -dot(V, up), eye = max(UnderwaterParams.y, 0), deep = max(eye - dot(up, P), 0);
     // In a room that runs full: its own light, as the game's map of what stands around the camera knows it, and as deep as under its own level
@@ -1663,21 +1680,21 @@ float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
 #elif defined(WATER_SPRAY)
 // M8 step 7: the spray over the finished picture (HullSprayPS.hlsl added it up at half size). Drops scatter the light every way,
 // most of it on, so spray against the sun glows. Blended as colour times cover.
-Texture2D<float2> SpraySum : register(t8);
+// It needs no shadows of the sun: each drop brings its own.
+Texture2D<float4> SpraySum : register(t8);
 
 float4 __pixel_shader(float4 position : SV_Position) : SV_Target0
 {
     float w, h;
     SpraySum.GetDimensions(w, h);
-    float2 sum = SpraySum.SampleLevel(LinearSampler, position.xy * 0.5 / float2(w, h), 0);
-    sum = Whole(sum.xyxy, 0).xy;        // the target holds numbers up to 65504
+    float4 sum = Whole(SpraySum.SampleLevel(LinearSampler, position.xy * 0.5 / float2(w, h), 0), 0);        // the target holds numbers up to 65504
     [branch] if (sum.x < 0.002)
         return 0;
     float cover = 1 - exp(-sum.x), depth = sum.y / sum.x;
     float3 ray = view_to_world(compute_screen_ray(position.xy / frame_.Screen.resolution)), P = ray * depth;
     float3 up = -normalize(PlanetCenterRadius.xyz), V = -normalize(P), toSun = -frame_.Light.directionalLightVec;
     float farFactor = GetAmbientFarFactor(depth);
-    float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * SunShadow(P, (uint2)position.xy) / M_PI;
+    float3 sun = frame_.Light.directionalLightColor * frame_.Light.directionalLightDiffuseFactor * (saturate(sum.z / sum.x) / M_PI);
     float3 sky = SkyLight(up, farFactor) * frame_.Light.ambientDiffuseFactor;
     SurfaceInterface s = (SurfaceInterface)0;
     s.gloss = 0.1; s.ao = 1; s.ao_original = 1; s.position = P; s.N = V; s.V = V; s.depth = depth;

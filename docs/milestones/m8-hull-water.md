@@ -29,9 +29,9 @@ accepted; whether they are needed is decided on the cost the scene `bowwave` rep
 `FloodSurfaces`). Played in the game on 2026-12-28. The simulated burst (D18, D22) is built: water shoots in through the hole, spreads, foams and
 climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2026-12-28 (scene `flooding`, a ship of 50 m). Its faults there, dark foam and lost fps, were fixed and played the same day. Glass and water fit together since (D23): played on 2026-12-28 with faults left (canopies, the tint from under water in a dark room); those are fixed (D24) and played the same day. The sea in a full, dark room, seen in that run, was fixed and played the same day.
 
-**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29. Two faults found there are fixed offline and not played again yet.
+**Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30.
 
-**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, not played in the game yet.
+**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found there, are fixed offline and not played again yet.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -332,7 +332,7 @@ particles as the start from the CPU, heights within 0.02–0.16 m (one run each;
   deep 9.5 m from her and was forced flat 3 m further on. A larger box would take 2.5 times the cells, by estimate about 4 fps, and only move the edge.
   - *How* (`HullRing.hlsli`): along a line round her, 6 m inside the box's sides, the simulated height is written down 20 times a second. Outside, the sea is as high as it was at the nearest point of that line when the wave now here went through there, and
     lower by the way it has spread. In the box's last metres, where the water is calmed, the same record takes over, so there is no seam.
-  - *Speed:* that of a deep-water wave twice as long as she is wide, 3 to 8 m/s. It fades out by 70 m.
+  - *Speed:* that of a deep-water wave twice as long as she is wide, 3 to 8 m/s. It fades out by 70 m from that line, 64 m past the box.
   - *Where it is kept:* 256 × 256 values under the height patch's own rows, so no new slot. Nothing is written or read when no ship has fallen.
 - **D20. Flooding is only drawn.** The Water Mod keeps the physics and is not told: it counts an airtight room as buoyant until
   the game says it is not one any more, then drops it whole (and only for ships with an air vent). So the ship gets heavy at
@@ -478,7 +478,7 @@ from inside and through the window from outside; two rooms with a door between; 
 
 - One hull at a time; small craft, characters and cargo only get a ready-made splash as they fall in or shoot out (D27): it does not know what floats beside it, and one who swims or wades makes none.
 - Bullets and missiles make no splash.
-- One ship at a time falls into the sea in simulated water. Her wave runs on up to 70 m beyond the box (D29), but as a copy of what left it: it does not bend round, or come back from, a shore, a rock or another ship, and it carries no foam. One that sails on at once starts her bow wave from a flat sea.
+- One ship at a time falls into the sea in simulated water. Her wave runs on up to 64 m beyond the box (D29), but as a copy of what left it: it does not bend round, or come back from, a shore, a rock or another ship, and it carries no foam. One that sails on at once starts her bow wave from a flat sea.
 - Water does not overturn; the ship does not feel these waves (the mod keeps the physics).
 - Waves end at the box's edge, but for those of a ship that fell in (D29); only foam goes on. After a hard stop low ripples can still end in a line ahead of the foam.
 - On long hulls, the bow only.
@@ -1105,3 +1105,14 @@ from inside and through the window from outside; two rooms with a door between; 
   - *Checks:* `python3 tools/fluid.py field` has 10 more (`rings`): a known wave is written down by the game's kernel and asked for through the sea's own lookup at 6000 points. Height within 4 mm, slope within 0.02, nothing beyond 70 m, nothing for a ship that sinks. A sinking ship
     (D26) differs from the last commit's by no more than two runs of the same code do. No broken pixels.
   - *Cost* offline (GTX 1050 Ti, 1440 x 900): 1 to 2 fps from 60, on top of the splash's, for the same 11 s. Not measured for the ship of 200 m.
+- 2026-12-30, **steps 7e and 7d played in the game** (scenes `shipfall` and `splash`, GTX 1050 Ti, 1440 × 900, High; no error of the plugin in the log). `shipfall` passed; `splash` failed on the mod's puff again. The user has the films of the ship and has not judged them yet.
+  - *She falls in* level and bow first from 12 m: spray all along her waterline, over her deck within a second, down again after about three; then foam in lace that drifts off. From below a cloud of bubbles round her sides. The plugin saw each fall once, and the water was
+    simulated 0.02 to 0.03 s later, 0.3 s before she touched. Her wave beyond the box cannot be told from the sea's own waves in these films.
+  - *Cost:* 66 fps at rest, 61 in the first second of the fall down to 55 in the fifth.
+  - *The cloud before a falling person's eyes* lasts 0.8 s now and thins out: that fix holds.
+  - *The mod's puffs* were the tests' own doing, and not what the log above took them for. The mod makes them as well where something **leaves** the sea: at a person, and at each block of a ship that then moves at 5 m/s or more. The tests took both out of the water in no time and
+    let go at once. They are held up in the air for 4 s first now. Nothing was wrong in the plugin; a ship that really shoots out of the sea keeps the mod's puffs at her blocks.
+  - *Spray in the shade was almost black, with torn edges* on her side and at her bow: the sun's shadow was looked up once for a pixel, at the mean depth of all its drops, which lay now before and now behind the steel. It is looked up for each drop now, as for the bubbles, and a
+    quarter of the light comes from 8 m beside it: a cloud hands light on. Not in a room that runs full.
+  - *Blue clouds hung over the sea and on her side* for an eye close to the waterline: the bubbles under water, drawn over the whole picture. They show only where the view begins under water now, as the water around the eye does.
+  - *Both* were seen offline too with new views (`surface --waterline 5 --plunge 4`, views 27 to 34), and are gone there. From under water the picture is the same pixel for pixel; small splashes in the sun too. No cost that can be measured. Not played again yet.

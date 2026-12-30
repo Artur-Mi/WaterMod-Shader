@@ -1,5 +1,8 @@
 // M8 step 7: one quad for each drop of the list, no vertex buffer.
+#include <Frame.hlsli>
 #include "WaterCommon.hlsli"
+#include <Shadows/Csm.hlsli>
+#include "SunBeside.hlsli"
 #include "HullSpray.hlsli"
 
 #ifdef SPLASH
@@ -66,7 +69,7 @@ struct SprayVertex
     float4 Position : SV_Position;      // w: the view depth
     float2 Uv : TEXCOORD0;
     nointerpolation float2 Seed : TEXCOORD1;
-    nointerpolation float2 Amount : TEXCOORD2;
+    nointerpolation float3 Amount : TEXCOORD2;      // how much as drops and as mist, the sun's light on it
 };
 
 SprayVertex __vertex_shader(uint v : SV_VertexID, uint i : SV_InstanceID)
@@ -117,6 +120,15 @@ SprayVertex __vertex_shader(uint v : SV_VertexID, uint i : SV_InstanceID)
     o.Seed = float2(h & 3, (h >> 2) & 3);
     o.Uv = c * 0.5 + 0.5;
     // Right in front of the lens a quad would fill the picture
-    o.Amount = q.Strength * shown * saturate((distance - 0.5) / clear) * q.Size / longer * float2(1, q.Mist);
+    o.Amount.xy = q.Strength * shown * saturate((distance - 0.5) / clear) * q.Size / longer * float2(1, q.Mist);
+    // The shade is looked up once for each, here: per pixel a hull's shadow had a hard edge in the spray, and what it fell on was as dark as the hull.
+    // A cloud hands its light on, and the sea around it does: part of what a drop gets comes from some metres off, for each from another side.
+    // Not through the walls of a room that runs full
+    float turned = ((h >> 6) & 255) * (6.2832 / 256), sn, cs;
+    sincos(turned, sn, cs);
+    float3 over = -normalize(PlanetCenterRadius.xyz), aside = normalize(cross(over, abs(over.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
+    o.Amount.z = SunShadowBeside(at, 0);
+    [branch] if (RoomPlane.z <= 0)
+        o.Amount.z = lerp(o.Amount.z, SunShadowBeside(at + (aside * cs + cross(over, aside) * sn) * 8 + over, 0), 0.25);
     return o;
 }

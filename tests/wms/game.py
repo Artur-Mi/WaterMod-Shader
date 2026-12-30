@@ -226,13 +226,14 @@ FOAM = """
 Console.Write((bool)Static("Render.HullFluid", "foamShown") ? N(((Vector4)Get(Get(Static("Render.HullFluid", "box"), "H"), "FoamParams")).X) : "0");
 """
 
-# Lets something fall into the sea: "rock", "block" (a large one of steel), "person" (the player's character) or "hail" (24 rocks at once)
+# Lets something fall into the sea: "rock", "block" (a large one of steel), "person" (the player's character) or "hail" (24 rocks at once). The person is held up there
+# for so many ticks first
 DROP = """
 var place = Place("sea"); var at = At("sea", $at$); string kind = $kind$; double high = $height$;
 if (kind == "person")
 {
     var c = MySession.Static.LocalCharacter; if (c.JetpackComp != null) c.JetpackComp.TurnOnJetpack(false);
-    c.PositionComp.SetPosition(at + place.Up * high); if (c.Physics != null) c.Physics.LinearVelocity = Vector3.Zero;
+    for (int i = 0; i < $hold$; i++) { c.PositionComp.SetPosition(at + place.Up * high); if (c.Physics != null) c.Physics.LinearVelocity = Vector3.Zero; yield return null; }
 }
 else if (kind == "block")
 {
@@ -342,11 +343,11 @@ Console.Write(string.Join("|", "height=" + N(p.Length() - (double)Get(Sea, "Radi
   "fore=" + N(wet[0]), "aft=" + N(wet[1]), "top=" + N(top), "sealed=" + string.Join(",", holds.Select(h => Boat.IsRoomAtPositionAirtight(h[h.Length / 2]))), "lift=" + N((double)Get(f, "Lift")), "tons=" + N(Boat.Physics.Mass / 1000)));
 """
 
-# Lifts it so far that its lowest point is this high over the calm sea, its bow up by so many degrees, and lets go
+# Lifts it so far that its lowest point is this high over the calm sea, its bow up by so many degrees, holds it there for so many ticks and lets go
 DROP_SHIP = """
 double a = $bow$ * Math.PI / 180; var m = MatrixD.CreateTranslation(-Mid) * MatrixD.CreateRotationZ(a); var box = (BoundingBoxD)Boat.PositionComp.LocalAABB;
 double low = box.GetCorners().Min(c => Vector3D.Transform(c, m).Y); m *= MatrixD.CreateTranslation(0, $height$ - low, 0) * Place($place$);
-for (int i = 0; i < 2; i++) { Boat.PositionComp.SetWorldMatrix(m); Boat.Physics.LinearVelocity = Vector3.Zero; Boat.Physics.AngularVelocity = Vector3.Zero; yield return null; }
+for (int i = 0; i < $hold$; i++) { Boat.PositionComp.SetWorldMatrix(m); Boat.Physics.LinearVelocity = Vector3.Zero; Boat.Physics.AngularVelocity = Vector3.Zero; yield return null; }
 """
 
 # A camera that goes with it: level, x its way ahead, or fixed to its blocks (from the middle of the first block)
@@ -1339,6 +1340,9 @@ def _under_in_time(text):
     return faults, waits
 
 
+# What the test takes out of the sea in no time the Water Mod takes for something that leaves it, and it makes its puffs there: at each block of a ship that
+# falls at more than 5 m/s when it next looks. So it is held up in the air for so long first
+HELD = 240                # ticks
 FALL_AFTER = 0.3          # s: from when the plugin sees her fall until she touches (Fall.Lead)
 
 
@@ -1369,8 +1373,9 @@ def _ship_fall(mcp, scene, folder, log):
         frames.mkdir(parents=True)
         mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
         mcp.run(WAIT, timeout=60, ticks=240)
+        mcp.run(DROP_SHIP, timeout=30, place=scene.place, height=height, bow=bow, hold=HELD)
         mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=False)
-        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=height, bow=bow)
+        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=height, bow=bow, hold=2)
         lies = []
         for _ in range(16):
             mcp.run(WAIT, timeout=60, ticks=45)
@@ -1389,7 +1394,7 @@ def _ship_fall(mcp, scene, folder, log):
     try:
         mcp.run(WAIT, timeout=60, ticks=240)
         now["fps at rest"] = rate(240)
-        mcp.run(DROP_SHIP, timeout=20, place=scene.place, height=12, bow=3)
+        mcp.run(DROP_SHIP, timeout=30, place=scene.place, height=12, bow=3, hold=HELD)
         mcp.run(WAIT, timeout=60, ticks=80)
         now["fps while she falls in"] = [rate(60) for _ in range(5)]
     finally:
@@ -1408,10 +1413,11 @@ def _splash(mcp, scene, folder):
         mcp.run(SET, timeout=20, pairs=settings)
         mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
         mcp.run(WAIT, timeout=60, ticks=420)                 # what fell before is over
+        if drops[0][0] == "person": mcp.run(DROP, timeout=30, kind="person", at=drops[0][1], height=drops[0][2], hold=HELD)
         before = _told(mcp, SPLASHES)
         mcp.run(SHOOT, timeout=20, folder=str(frames), eyes=eyes)
         for kind, at, height in drops:
-            mcp.run(DROP, timeout=30, kind=kind, at=at, height=height)
+            mcp.run(DROP, timeout=30, kind=kind, at=at, height=height, hold=2)
             mcp.run(WAIT, timeout=60, ticks=270)
         seen, after = _told(mcp, SHOT), _told(mcp, SPLASHES)
         made = int(after["made"]) - int(before["made"])
@@ -1428,10 +1434,10 @@ def _splash(mcp, scene, folder):
     if state["state"] != "2":
         return [f"the shaders for splashes are not there ({state})"], state
     eye, target = scene.eye, scene.target
-    film("above", eye, target, [("rock", (12, 0, 0), 12), ("person", (10, 0, 0), 8), ("block", (18, 0, 0), 16)])
-    film("below", (0, -2.5, 0), (8, -1, 0), [("rock", (6, 0, 0), 12), ("person", (5, 0, 0), 8), ("block", (10, 0, 0), 16)])
+    film("above", eye, target, [("person", (10, 0, 0), 8), ("rock", (12, 0, 0), 12), ("block", (18, 0, 0), 16)])
+    film("below", (0, -2.5, 0), (8, -1, 0), [("person", (5, 0, 0), 8), ("rock", (6, 0, 0), 12), ("block", (10, 0, 0), 16)])
     film("eyes", eye, target, [("person", (12, 0, 0), 9)], eyes=True)
-    film("before", eye, target, [("rock", (12, 0, 0), 12), ("person", (10, 0, 0), 8)], settings="Splashes=false", ours=False)
+    film("before", eye, target, [("person", (10, 0, 0), 8), ("rock", (12, 0, 0), 12)], settings="Splashes=false", ours=False)
     mcp.run(SET, timeout=20, pairs="Splashes=true")
     mcp.run(SWEEP, timeout=20)
     mcp.run(AIM, timeout=20, place=scene.place, eye=eye, target=target)
@@ -1439,7 +1445,7 @@ def _splash(mcp, scene, folder):
     mcp.run(FPS, fps=1000)
     try:
         now["none"] = _told(mcp, RATE.replace("$ticks$", "240"))
-        mcp.run(DROP, timeout=30, kind="hail", at=(18, 0, 0), height=8)
+        mcp.run(DROP, timeout=30, kind="hail", at=(18, 0, 0), height=8, hold=0)
         mcp.run(WAIT, timeout=60, ticks=90)
         now["hail"] = _told(mcp, RATE.replace("$ticks$", "150"))
         (folder / "hail.jpg").write_bytes(mcp.picture())

@@ -63,6 +63,7 @@ namespace FluidBox
             {
                 var m = System.Text.RegularExpressions.Regex.Match(line, "^\\s*#\\s*include\\s+\"([^\"]+)\"");
                 if (line.StartsWith("#include <Frame.hlsli>")) text.Append(Source("FrameStub.hlsli", seen));
+                else if (line.StartsWith("#include <Shadows/Csm.hlsli>")) continue;       // compiled with NO_SHADOWS
                 else if (!m.Success) text.Append(line).Append('\n');
                 else if (seen.Add(m.Groups[1].Value)) text.Append(Source(m.Groups[1].Value, seen));
             }
@@ -76,9 +77,9 @@ namespace FluidBox
             return cs;
         }
 
-        public VertexShader CompileVertex(string file, string define)
+        public VertexShader CompileVertex(string file, string define, params (string, string)[] extra)
         {
-            var vs = new VertexShader(Device, Code(file, define, "__vertex_shader", "vs_5_0"));
+            var vs = new VertexShader(Device, Code(file, define, "__vertex_shader", "vs_5_0", extra));
             owned.Add(vs);
             return vs;
         }

@@ -9,6 +9,7 @@ using VRage.Render11.RenderContext;
 using VRage.Render11.Resources;
 using VRageMath;
 using VRageRender;
+using ShaderMacro = SharpDX.Direct3D.ShaderMacro;
 
 namespace ClientPlugin.Render;
 
@@ -20,8 +21,11 @@ namespace ClientPlugin.Render;
 public static class HullSpray
 {
     private const int ListSlot = 0, SpriteSlot = 8, DepthSlot = 22;     // t0 (vertex), t8, t22 (pixel)
+    internal const int ShadowSlot = 16;                                 // t16 (vertex), the sun's shadow maps
 
-    private static MyVertexShaders.Id vertexShader = MyVertexShaders.Id.NULL;
+    // Once more for a game without shadows
+    private static readonly ShaderMacro[][] Kinds = { null, new[] { new ShaderMacro("NO_SHADOWS", null) } };
+    private static readonly MyVertexShaders.Id[] vertexShaders = new MyVertexShaders.Id[2];
     private static MyPixelShaders.Id pixelShader = MyPixelShaders.Id.NULL;
     private static byte[][] pictures;
     private static Sprite sprite;
@@ -51,8 +55,11 @@ public static class HullSpray
     private static void Load(string folder)
     {
         string vs = ShaderSet.FlatFile("HullSprayVS.hlsl"), ps = ShaderSet.FlatFile("HullSprayPS.hlsl");
-        ShippedShaders.Offer(folder, vs, MyShaderProfile.vs_5_0, null);
-        vertexShader = MyVertexShaders.Create(vs);
+        for (int i = 0; i < vertexShaders.Length; i++)
+        {
+            ShippedShaders.Offer(folder, vs, MyShaderProfile.vs_5_0, Kinds[i]);
+            vertexShaders[i] = MyVertexShaders.Create(vs, Kinds[i]);
+        }
         ShippedShaders.Offer(folder, ps, MyShaderProfile.ps_5_0, null);
         pixelShader = MyPixelShaders.Create(ps);
         pictures = SpraySprite.Make();
@@ -130,6 +137,7 @@ public static class HullSpray
             variant = ShaderSet.Resolve(variant % ShaderSet.ShadowVariants + ShaderSet.SpraySet * ShaderSet.ShadowVariants);
             if (variant < 0)
                 return;                             // still on its way
+            bool shadows = ShaderSet.ShadowVariant() != 0;
             var sprite = Pictures();
             rc.PixelShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
             rc.VertexShader.ResetSrvs(0, MyGBufferSrvFilter.ALL);
@@ -143,27 +151,35 @@ public static class HullSpray
 
             // Added up at half size
             int w = (MyRender11.ResolutionI.X + 1) / 2, h = (MyRender11.ResolutionI.Y + 1) / 2;
-            sum = MyManagers.RwTexturesPool.BorrowRtv("WaterHullSpray", w, h, Format.R16G16_Float);
+            sum = MyManagers.RwTexturesPool.BorrowRtv("WaterHullSpray", w, h, Format.R16G16B16A16_Float);
             rc.ClearRtv(sum, default(RawColor4));
             rc.SetRtv(sum);
             rc.SetViewport(0, 0, w, h);
             rc.SetBlendState(MyBlendStateManager.BlendAdditive);
             rc.PixelShader.SetSrv(SpriteSlot, sprite);
             rc.PixelShader.SetSrv(DepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
+            rc.VertexShader.SetConstantBuffer(0, MyCommon.FrameConstants);
+            if (shadows)
+            {
+                rc.VertexShader.SetConstantBuffer(4, MyManagers.Shadows.ShadowCascades.CascadeConstantBuffer);
+                rc.VertexShader.SetSampler(15, MySamplerStateManager.Shadowmap);
+                rc.VertexShader.SetSrv(ShadowSlot, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
+            }
             if (ship)
             {
-                rc.VertexShader.Set(vertexShader);
+                rc.VertexShader.Set(vertexShaders[shadows ? 0 : 1]);
                 rc.PixelShader.Set(pixelShader);
                 rc.VertexShader.SetSrv(ListSlot, list);
                 rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
             }
             if (splashes)
-                Splashes.DrawDrops(rc);
+                Splashes.DrawDrops(rc, shadows ? 0 : 1);
 
             // Lit and laid over the picture
             rc.PixelShader.SetSrv(SpriteSlot, null);
             rc.PixelShader.SetSrv(DepthSlot, null);
             rc.VertexShader.SetSrv(ListSlot, null);
+            rc.VertexShader.SetSrv(ShadowSlot, null);
             rc.SetRtv(MyGBuffer.Main.LBuffer);
             rc.SetScreenViewport();
             rc.SetBlendState(MyBlendStateManager.BlendAlphaPremultNoAlphaChannel);
@@ -188,6 +204,7 @@ public static class HullSpray
     private static void Unbind(MyRenderContext rc)
     {
         rc.VertexShader.SetSrv(ListSlot, null);
+        rc.VertexShader.SetSrv(ShadowSlot, null);
         rc.PixelShader.SetSrv(SpriteSlot, null);
         rc.PixelShader.SetSrv(DepthSlot, null);
         HullFluid.UnbindView(rc);

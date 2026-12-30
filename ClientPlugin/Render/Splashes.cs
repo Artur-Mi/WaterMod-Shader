@@ -27,7 +27,7 @@ public static class Splashes
     private static bool failed;
 
     private static volatile int state;              // 0 not asked for, 1 on their way, 2 ready, 3 failed
-    private static MyVertexShaders.Id dropsVs = MyVertexShaders.Id.NULL;
+    private static readonly MyVertexShaders.Id[] dropsVs = new MyVertexShaders.Id[2];
     private static MyPixelShaders.Id dropsPs = MyPixelShaders.Id.NULL;
     private static readonly MyVertexShaders.Id[] bubblesVs = new MyVertexShaders.Id[4];
 
@@ -115,10 +115,10 @@ public static class Splashes
         return cb;
     }
 
-    /// <summary>Into the sum of <see cref="HullSpray.Draw"/>, whose pictures and depth are bound.</summary>
-    internal static void DrawDrops(MyRenderContext rc)
+    /// <summary>Into the sum of <see cref="HullSpray.Draw"/>, whose pictures and depth are bound. kind: which of its vertex shaders.</summary>
+    internal static void DrawDrops(MyRenderContext rc, int kind)
     {
-        rc.VertexShader.Set(dropsVs);
+        rc.VertexShader.Set(dropsVs[kind]);
         rc.PixelShader.Set(dropsPs);
         Draw(rc, 6, Splash.Drops);
     }
@@ -156,6 +156,8 @@ public static class Splashes
     // ---- the shaders
 
     private static readonly ShaderMacro[] Drops = { new ShaderMacro("SPLASH", 1) };
+    // As HullSpray.Kinds
+    private static readonly ShaderMacro[][] DropKinds = { Drops, new[] { new ShaderMacro("SPLASH", 1), new ShaderMacro("NO_SHADOWS", null) } };
     // As HullBubbles.Kinds
     private static readonly ShaderMacro[][] Bubbles =
     {
@@ -179,8 +181,11 @@ public static class Splashes
                 vs = ShaderSet.FlatFile("HullSprayVS.hlsl");
                 ps = ShaderSet.FlatFile("HullSprayPS.hlsl");
                 bubbles = ShaderSet.FlatFile("HullBubblesVS.hlsl");
-                ShippedShaders.Offer(folder, vs, MyShaderProfile.vs_5_0, Drops);
-                dropsVs = MyVertexShaders.Create(vs, Drops);
+                for (int i = 0; i < dropsVs.Length; i++)
+                {
+                    ShippedShaders.Offer(folder, vs, MyShaderProfile.vs_5_0, DropKinds[i]);
+                    dropsVs[i] = MyVertexShaders.Create(vs, DropKinds[i]);
+                }
                 ShippedShaders.Offer(folder, ps, MyShaderProfile.ps_5_0, Drops);
                 dropsPs = MyPixelShaders.Create(ps, Drops);
                 for (int i = 0; i < bubblesVs.Length; i++)
@@ -189,7 +194,7 @@ public static class Splashes
                     bubblesVs[i] = MyVertexShaders.Create(bubbles, Bubbles[i]);
                 }
             }
-            if (dropsVs == MyVertexShaders.Id.NULL || dropsPs == MyPixelShaders.Id.NULL || Array.IndexOf(bubblesVs, MyVertexShaders.Id.NULL) >= 0)
+            if (Array.IndexOf(dropsVs, MyVertexShaders.Id.NULL) >= 0 || dropsPs == MyPixelShaders.Id.NULL || Array.IndexOf(bubblesVs, MyVertexShaders.Id.NULL) >= 0)
                 throw new InvalidOperationException("no shader came back");
             state = 2;
             Log.Info("Splashes: ready");

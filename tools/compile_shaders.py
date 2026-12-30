@@ -115,9 +115,11 @@ def permutations():
     yield "WaterVS.hlsl", "vs_5_0", []
     yield "UnderwaterVS.hlsl", "vs_5_0", []
     yield "RoomLightVS.hlsl", "vs_5_0", []
-    yield "HullSprayVS.hlsl", "vs_5_0", []
+    yield "HullSprayVS.hlsl", "vs_5_0", []                                                # HullSpray.Kinds
+    yield "HullSprayVS.hlsl", "vs_5_0", [("NO_SHADOWS", None)]
     yield "HullSprayPS.hlsl", "ps_5_0", []
-    yield "HullSprayVS.hlsl", "vs_5_0", [("SPLASH", "1")]                                 # Splashes
+    yield "HullSprayVS.hlsl", "vs_5_0", [("SPLASH", "1")]                                 # Splashes.DropKinds
+    yield "HullSprayVS.hlsl", "vs_5_0", [("SPLASH", "1"), ("NO_SHADOWS", None)]
     yield "HullSprayPS.hlsl", "ps_5_0", [("SPLASH", "1")]
     for macros in [("SPLASH", "1")], [("SPLASH", "1"), ("SINGLE", "1")]:
         yield "HullBubblesVS.hlsl", "vs_5_0", macros

@@ -26,7 +26,7 @@ namespace FluidBox
             gpu.FieldMode = true;
             ComputeShader drops = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "0")), flying = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "1"), ("PFMT", "48")), bubbles = gpu.Compile("HullFluidCS.hlsl", "K_SPRAYLIST", ("SOURCE", "2"));
             gpu.FieldMode = false;
-            var vs = gpu.CompileVertex("HullSprayVS.hlsl", "SPRAY_TEST");
+            var vs = gpu.CompileVertex("HullSprayVS.hlsl", "SPRAY_TEST", ("NO_SHADOWS", "1"));
             var ps = gpu.CompilePixel("HullSprayPS.hlsl", "SPRAY_TEST");
             var rnd = new Random(seed);
 
