@@ -92,7 +92,7 @@ least after 10 to 15 s, 42 to 46 at the end instead of 35. Ultra, offline only: 
 From Medium up lamps cost 11 to 14 fps even by day, the ship's water about 19 on High and nearly 40 on Ultra. The middle one of three turns each. The whole game was slower in a run an hour before (Low 95 in the second view, High 62, and 51 beside the boat with her lamps on): compare within a run.
 Since then Low has the soft shade in the water, too: 0.2 to 0.35 ms offline. In the game (the same scene again, the same day) the sea took 1.61 ms on the open sea and 1.44 beside the boat, 0.15 to 0.18 more: about 2 fps. That run gave 99, 76, 76, 72 fps on the open sea,
 95, 65, 62, 66 near the lamps and 100, 73, 56, 40 beside the boat, Low to Ultra: it was slower on the unchanged presets, too.
-**Beside the boat all of these are probably too good for High and Ultra:** the test boat hung up to 1.5 m too high for part of each round ([testing.md](testing.md)), where she makes little foam. Not measured again yet.
+**Beside the boat all of these are probably too good for High and Ultra:** the test boat hung up to 1.5 m too high for part of each round ([testing.md](testing.md)), where she makes little foam. With her in the water all the way (`lightwave`, 2026-12-30, High): 74 fps without the ship's water, 55 with the simulation, 64 with the light water.
 
 ## Where the time goes, and what could cut it
 

@@ -5,7 +5,7 @@ foam does not cut anymore." No milestone of its own number: like [the sea's surf
 [M8](m8-hull-water.md), before the release (M9).
 
 **Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin
-for one ship at a time (`HullDetail` Light). Played once in the game: it runs and nothing switched itself off, but its cost and the pictures beside the simulation have to be taken again (progress log). The other steps are not begun.
+for one ship at a time (`HullDetail` Light). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. No preset sets it yet, and the user has not said whether it looks right. The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -205,3 +205,18 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   and the frame rates in turns (light 73.2, simulated 63.2, none 74.8) mean nothing. A single reading, with her still 0.3 to 0.4 m deep: 69 fps with the light water, 81 a moment after it was switched off. The sea took 5.3 ms a frame instead of
   3.0 then: drawing the foam and spray costs far more than the light water's step, and that part is the same for both kinds. The 2 fps worked out above leave it out. Since then the test boat follows the planet, `lightwave` and `presets`
   fail when she leaves her waterline, and `lightwave` also measures the light water without its spray.
+- **2026-12-30, played again, the boat 1.5 m deep all the way (`lightwave`).** Four turns each, 9 s of foam before each, 1440 x 900 on the GTX 1050 Ti, settings as High:
+
+  | Water at the ship | fps, the middle of four | each | the sea's GPU time a frame |
+  |---|---|---|---|
+  | none | 74.4 | 73.6 to 76.0 | 3.98 ms |
+  | light | 64.2 | 59.6 to 65.2 | 5.50 ms |
+  | light, without spray | 63.4 | 62.0 to 66.8 | 5.77 ms |
+  | simulated (Normal) | 55.2 | 54.4 to 59.2 | 5.63 ms |
+
+  The light water costs 10 fps, the simulation 19. Its own work is a small part of that: 0.72 ms a step against 3.95, 30 a second, so 0.3 ms a frame against 2.1. The rest is the sea, which takes 1.5 ms more to draw where there are waves and foam, as
+  much as with the simulation. The spray costs nothing that shows. So Low cannot have it within 2 fps as it is; what could make it cheaper is drawing the sea around a ship.
+  The run failed on one check, wrongly: "a nearly black strip along the hull" counted the seams of the boat's armour in its shade, in a picture without any ship's water. It counts only what touches the water now, with a lower limit: 0.02 % where clean
+  pictures have up to 0.008 and a strip painted in, 2 px high along half the hull, has 0.032. Not played with that yet; the pictures of all three runs of today pass it.
+
+![In the game, left the simulation, right the light water: from ahead, from behind, from above](img/contact-light-game.jpg)

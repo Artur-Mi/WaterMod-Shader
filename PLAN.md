@@ -49,7 +49,7 @@ times; a strip of sea in a window's waterline is still too dark: [sea-surface.md
 
 Next, asked for by the user on 2026-12-30: the contact of the water with people, ships and land, in place of the white
 ribbon of foam, and waves and foam at ships without the simulation, for weaker graphics cards. The second is in the
-plugin for one ship at a time (`HullDetail` Light) and has not been played yet; the first is not begun: [contact.md](docs/milestones/contact.md).
+plugin for one ship at a time (`HullDetail` Light): 10 fps beside a boat where the simulation costs 19; the first is not begun: [contact.md](docs/milestones/contact.md).
 
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).

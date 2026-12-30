@@ -597,7 +597,7 @@ def _bow_wave(mcp, scene, folder):
     if now["bow_burnt"] > 0.3:
         faults.append(f"the foam at the bow is one flat white: {now['bow_burnt']} of it at the top of the scale")
     now["hull_strip"] = max(_hull_strip(shots[1]), _hull_strip((folder / "stern.jpg").read_bytes()))
-    if now["hull_strip"] > 0.08:
+    if now["hull_strip"] > 0.02:
         faults.append(f"a nearly black strip along the hull at the waterline ({now['hull_strip']} % of the picture)")
     if now["differs"] < 1.5 * now["by_itself"]:
         faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
@@ -694,12 +694,14 @@ def _dip(picture, left, top, right, bottom):
 
 
 def _hull_strip(picture):
-    """Share (%) of nearly black water: in the shade right beside the hull, before the fix of 2026-12-27, 0.11 to 0.17.
-    The seams of the boat's armour count too: 0.05 of it."""
+    """Share (%) of nearly black pixels that touch the water: in the shade right beside the hull, before the fix of 2026-12-27, there were 0.11 to 0.17
+    in all. The seams of the boat's armour are as dark in its shade (0.09 on 2026-12-30), but only their ends lie at the water."""
     import io
-    from PIL import Image
-    pixels = list(Image.open(io.BytesIO(picture)).convert("RGB").getdata())
-    return round(100 * sum(1 for r, g, b in pixels if r < 20 and 28 < b < 60) / len(pixels), 3)
+    from PIL import Image, ImageChops, ImageFilter
+    red, green, blue = Image.open(io.BytesIO(picture)).convert("RGB").split()
+    dark = ImageChops.multiply(red.point(lambda v: 255 * (v < 20)), blue.point(lambda v: 255 * (28 < v < 60)))
+    water = ImageChops.subtract(blue, red).point(lambda v: 255 * (v > 45)).filter(ImageFilter.MinFilter(3))     # not the thin blue rims of the hull
+    return round(100 * ImageChops.multiply(dark, water.filter(ImageFilter.MaxFilter(13))).histogram()[255] / (red.width * red.height), 3)
 
 
 def _too_blue(picture):

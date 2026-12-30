@@ -36,7 +36,7 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
 - `lightwave` (contact step 3) is `bowwave` with `HullDetail` Light, where a step may cost 1.5 ms. Then the same boat with the light water and with the simulated one: pictures from the same five places (`..._light`, `..._simulated`),
-  and the frame rates of both and of neither, in turns, and of the light water without its spray. Fails when the boat leaves her waterline. Played 2026-12-30: passed, but the boat hung too high for most of it (below).
+  and the frame rates of both and of neither, in turns, and of the light water without its spray. Fails when the boat leaves her waterline. Played twice on 2026-12-30: the first time the boat hung too high for most of it (below); the second time all held but the check for a dark strip at the hull, which was wrong and is mended.
 - Until 2026-12-30 a boat under way in `bowwave`, `presets`, `openboat` and `fromabove` sailed round a flat circle of 300 m: up to 1.5 m too high on its far side, where the test boat is out of the water. Pictures from one place of the course compare well with each other; frame
   rates taken in turns over a minute do not say what a boat at her waterline costs. She follows the planet now.
 - `boatwindow` (M8 step 7b) builds an open hull with a window at each end over a seabed 11 m down, off the test beach: water behind the window for an eye over the hold (`over_wet`, at least 0.8), the window's tint below
