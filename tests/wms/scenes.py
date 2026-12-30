@@ -33,7 +33,7 @@ class Scene:
     hole: tuple = (0, 1, 2)            # the block of the room that breaks then
     water_hole: bool = False           # M8 step 7b: the same room with a hole across the waterline: the sea and the room's water must meet in it
     blast: bool = False                # with sinking: explosions make the holes
-    film: str = ""                     # with sinking: no pictures but one film; dives: its camera goes down after her, stays: it does not
+    film: str = ""                     # with sinking: no pictures but one film; dives: its camera goes down after her, stays: it does not, diver: it looks up at the foam from 3 m under
     liner: bool = False                # with sinking: a ship of 200 m
     sinking: bool = False              # M8 step 7b: a ship that floats by itself is holed twice, floods and sinks
     mirrors: bool = False              # what the sea mirrors of ground and trees, and what that costs
@@ -61,6 +61,7 @@ SCENES = [
     Scene("sinking", "a floating ship with a hole in its fore hold, then in the aft one: it floods and goes down (M8 step 7b)", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, groups=("hull", "ships")),
     Scene("blast", "the same ship, holed by an explosion beside her bow hold and then broken by a larger one amidships (M8 step 7b)", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, blast=True, groups=("hull", "ships")),
     Scene("filmsinking", "a film of `sinking`: the camera goes under with her", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, film="dives", groups=("film",)),
+    Scene("filmdiver", "a film of `sinking` from under water: a diver looks up at the foam until it is gone", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, film="diver", groups=("film",)),
     Scene("filmblast", "a film of `blast`, from above until the foam is gone", (-4, 8, -27), (1, -1, 0), settings="HullWater=true", sinking=True, blast=True, film="stays", groups=("film",)),
     Scene("filmliner", "a film of a ship of 200 m that floods and goes down: from near where the sea meets her deck, and from where all of her is seen", (-60, 30, -90), (0, 0, 0), settings="HullWater=true", sinking=True, liner=True, film="stays", groups=("film",)),
     Scene("boatwindow", "an open boat's windows in shallow water, from over its hold and from outside (M8 step 7b)", (0, 8, -35), (0, -2, 30), place="shore", boat_windows=True, groups=("hull", "underwater")),

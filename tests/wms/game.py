@@ -215,7 +215,7 @@ Console.Write(Static("Render.GlassMap", "state") + " " + Static("Render.GlassMap
 # What the flooding rooms of the test room hold: how many, m3 of water, of how many, how high it stands over the grid's middle, tight again
 # A film of the ship (Filmer, helpers.cs), from now on until FILMED
 FILMER = """
-var filmer = new Filmer { Grid = Boat, Folder = $folder$, Dives = $dives$, Size = $size$, Spot = $spot$ }; MySession.Static.RegisterComponent(filmer, MyUpdateOrder.AfterSimulation, 0); AppDomain.CurrentDomain.SetData("wms-filmer", filmer);
+var filmer = new Filmer { Grid = Boat, Folder = $folder$, Dives = $dives$, Diver = $diver$, Size = $size$, Spot = $spot$ }; MySession.Static.RegisterComponent(filmer, MyUpdateOrder.AfterSimulation, 0); AppDomain.CurrentDomain.SetData("wms-filmer", filmer);
 """
 
 FILMED = """
@@ -1213,7 +1213,7 @@ def _film(mcp, scene, folder):
     if wrong: return wrong, {"afloat": at}
     frames = folder / "frames"
     frames.mkdir()
-    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=scene.film == "dives", size=(0, 0, 0), spot=0)
+    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=scene.film == "dives", diver=scene.film == "diver", size=(0, 0, 0), spot=0)
     try:
         mcp.run(WAIT, timeout=30, ticks=120)
         _hole(mcp, scene.blast, "fore")
@@ -1240,7 +1240,7 @@ def _film_liner(mcp, scene, folder):
     now, way, faults, bursts, sinks, left = {"afloat": at}, [], [], 0, 0, 1
     frames = folder / "frames"
     frames.mkdir()
-    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=False, size=(200, 17.5, 20), spot=161)
+    mcp.run(FILMER, timeout=20, folder="" if WATCHED else str(frames), dives=False, diver=False, size=(200, 17.5, 20), spot=161)
     began, holed = time.monotonic(), []
     try:
         mcp.run(WAIT, timeout=30, ticks=120)

@@ -149,14 +149,15 @@ class Flooder : MySessionComponentBase
         Grid.Physics.AddForce(MyPhysicsForceType.APPLY_WORLD_FORCE, (Vector3)(-Grid.Physics.Gravity * (float)(Lift * density)), at / Lift, null);
     }
 }
-// A camera that goes with the test ship and keeps every second picture or so, named by the game's tick. Dives: it goes down after her once she is under
+// A camera that goes with the test ship and keeps every second picture or so, named by the game's tick. Dives: it goes down after her once she is under.
+// Diver: 3 m under water beside her from when the sea closes over her, looking up at what lies on it, until the end
 [MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
 class Filmer : MySessionComponentBase
 {
-    public MyCubeGrid Grid; public string Folder; public bool Dives; public int Taken; public double Top;
+    public MyCubeGrid Grid; public string Folder; public bool Dives, Diver; public int Taken; public double Top;
     public Vector3D Size; public double Spot;       // of a large ship (m), and where along her it looks as long as her deck is dry
     static readonly PropertyInfo Frame = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VRageRender.MyCommon")).First(t => t != null).GetProperty("FrameCounter", BF);
-    int ticks, last; long drawn; bool notes = true; double low = 6, far = 27, aim = -1; Vector3D? at; Vector3D ahead;
+    int ticks, last, down; long drawn; bool notes = true; double low = 6, far = 27, aim = -1; Vector3D? at; Vector3D ahead;
     public Filmer() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
     public override void UpdateAfterSimulation()
     {
@@ -166,6 +167,7 @@ class Filmer : MySessionComponentBase
         if (at == null) { at = up * radius; ahead = Vector3D.Normalize(Vector3D.Reject(m.Right, up)); }
         var corners = new Vector3D[8]; ((BoundingBoxD)Grid.PositionComp.LocalAABB).GetCorners(corners); Top = corners.Max(c => (Vector3D.Transform(c, m) - middle).Length()) - radius;
         if (Size.X > 0) Along(middle, radius, m, up, height);
+        else if (Diver) Beside(middle, radius, m, up);
         else
         {
         double under = Dives ? MathHelper.Clamp((2 - Top) / 5, 0, 1) : 0; under *= under * (3 - 2 * under);
@@ -180,6 +182,15 @@ class Filmer : MySessionComponentBase
         int now = MySession.Static.GameplayFrameCounter; long frame = (long)Frame.GetValue(null);
         if (Folder == "" || now - last < 2 || frame < drawn + 2) return;      // no folder: only to be watched
         VRageRender.MyRenderProxy.TakeScreenshot(new Vector2(0.8f), Folder + "/" + now + ".jpg", false, true, false); last = now; drawn = frame; Taken++;
+    }
+    void Beside(Vector3D middle, double radius, MatrixD m, Vector3D up)
+    {
+        if (down > 0 || (bool)Static("Render.HullFluid", "sinking")) down++;
+        double under = MathHelper.Clamp(down / 150.0, 0, 1); under *= under * (3 - 2 * under);
+        if (Top > -2) at = at.Value + (up * radius - at.Value) * 0.02;      // then where she went down
+        var level = Vector3D.Normalize(Vector3D.Reject(ahead, up)); var side = Vector3D.Cross(level, up); double turn = 0.15 - 0.0004 * ticks++;
+        MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, middle + at.Value + up * MathHelper.Lerp(6, -3, under) - (side * Math.Cos(turn) + level * Math.Sin(turn)) * MathHelper.Lerp(27, 17, under));
+        MySpectatorCameraController.Static.SetTarget(middle + at.Value + up * MathHelper.Lerp(-1, 0.5, under), up);
     }
     // A large ship: from near where the sea meets her deck (rooms burst only for an eye within 60 m). While that closes over her, for 8 s out of 16 from where all of her is seen
     void Along(Vector3D middle, double radius, MatrixD m, Vector3D up, double height)
