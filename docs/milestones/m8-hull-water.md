@@ -31,7 +31,7 @@ climbs what stands in its way (`Burst`, `BurstSurface`). Played in the game on 2
 
 **Step 7d, splashes of small things** (rocks, wreckage, characters; D27): built, checked offline and played in the game (scene `splash`) on 2026-12-29 and again on 2026-12-30.
 
-**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game twice on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found the first time, are gone in the second.
+**Step 7e, a ship that falls into the sea** (D28), with her wave running on beyond the simulation's box (D29): built and checked offline on 2026-12-29, played in the game three times on 2026-12-30 (scene `shipfall`). Two faults in how it looks, found the first time, are gone; the user found nothing else strange in the films.
 
 The [prototype](interaction-volumes-prototype.md) showed the look offline and the user gave the go on
 2026-12-27, asking for the cost first. So step 1 measures the simulation inside the game with nothing drawn, and
@@ -1121,5 +1121,6 @@ from inside and through the window from outside; two rooms with a door between; 
   - *Small splashes:* no puff of the mod's beside them in any of the three films; the cloud before the person's eyes lasts 0.8 s, as before.
   - *Under the falling ship* the mod's puffs and white specks still come, in mid-air: holding her 12 m up did not help. The mod looks at her blocks only while her middle is no further from the sea than her corners are from her middle (16 m here). Lifted beyond that in no
     time, they count as wet until she falls back into reach at more than 5 m/s. So it is still the test's doing: a ship that flies out of the sea by herself passes through that reach. The times fit: in reach after 0.73 s (level) and 1.21 s (bow first), first specks in the films at 0.80 to 0.83 s and 1.33 s.
-    In play this ship would have to leave the sea bow up at more than some 55 m/s (4 m in the 4 ticks between two looks of the mod) and fall back, so the plugin does nothing about it. The test holds her 2.5 m over the calm sea first now, then lifts her, and fails when it counts a puff. Not played yet.
+    In play this ship would have to leave the sea bow up at more than some 55 m/s (4 m in the 4 ticks between two looks of the mod) and fall back, so the plugin does nothing about it. The test holds her 2.5 m over the calm sea first now, then lifts her, and fails when it counts a puff.
   - *Cost:* 70 fps at rest, 68 down to 64 while she falls in (66, and 61 down to 55, the first time; nothing was changed for that). 86 fps without a small splash, 77 with 24 rocks.
+- 2026-12-30, **`shipfall` played a third time**, passed: nothing falls from her before she touches, in any of the four films; none of the mod's puffs. 73 fps at rest, 69 down to 65 while she falls in.
