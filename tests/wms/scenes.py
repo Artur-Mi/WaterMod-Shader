@@ -38,6 +38,8 @@ class Scene:
     sinking: bool = False              # M8 step 7b: a ship that floats by itself is holed twice, floods and sinks
     ship_fall: bool = False            # with sinking: that ship is lifted and dropped, with her holds whole (M8 step 7e)
     splash: bool = False               # M8 step 7d: small things and the player's character fall into the sea, seen from above and from under it; with boat: in its lamps' light at night
+    from_above: bool = False           # M8: bubbles and foam of splashes and of a boat under way, from under water and at once from over it
+    shallow_low: bool = False          # the opaque sea of Low over a beach and with a ship's shadow over 5 and 8 m of water, with the soft shade and without
     presets: bool = False              # M8 step 8: the frame rate on each preset, on the open sea and beside a ship under way
     mirrors: bool = False              # what the sea mirrors of ground and trees, and what that costs
     groups: tuple = field(default=())
@@ -69,6 +71,8 @@ SCENES = [
     Scene("shipfall", "a ship of 27 m falls into the sea from 12 m, level and bow first, seen from outside, from near and from under water (M8 step 7e)", (-6, 7, -38), (0, 2, 0), settings="HullWater=true", sinking=True, ship_fall=True, groups=("hull", "ships")),
     Scene("splash", "rocks, wreckage and a person fall into the sea, seen from above, from under it and through the person's eyes (M8 step 7d)", (0, 3, 0), (14, 1, 0), settings="Splashes=true", splash=True, groups=("hull", "surface")),
     Scene("splashnight", "the same at night in the light of a boat's lamps, from beside, against them and from under water, and where none shines", (14, 3.5, 15), (26, 1, 0), sun=NIGHT, boat=True, settings="Splashes=true;LocalLights=Full", splash=True, groups=("hull", "surface")),
+    Scene("fromabove", "bubbles and foam of splashes and of a boat under way, from under water and a moment later from close above (M8)", (21, 4.5, 3), (26, -1, 0), boat=True, settings="Splashes=true;HullWater=true", from_above=True, groups=("hull", "surface")),
+    Scene("shallowlow", "the opaque sea of Low over a beach and with a ship's shadow over 5 and 8 m of water: soft, and no darker for it", (0, 8, -35), (0, -2, 30), place="shore", sun=(0.6, 1, 0.3), settings="Quality=Low", shallow_low=True, groups=("surface",)),
     Scene("presets", "what each preset costs, on the open sea and beside a ship under way (M8 step 8)", (-16, 7, 17), (4, 0, 0), boat=True, presets=True, groups=("cost",)),
     Scene("boatwindow", "an open boat's windows in shallow water, from over its hold and from outside (M8 step 7b)", (0, 8, -35), (0, -2, 30), place="shore", boat_windows=True, groups=("hull", "underwater")),
     Scene("shipshadow", "the shadow of a hovering ship on shallow and on deep water, and a boat's", (0, 8, -35), (0, -2, 30), place="shore", sun=(0.6, 1, 0.3), ship_shadow=True, groups=("surface", "ships")),

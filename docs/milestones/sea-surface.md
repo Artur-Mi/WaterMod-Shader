@@ -425,7 +425,9 @@ Scene `presets` showed a ship's shadow on the sea of Low as a dark blue patch, c
 - **Cost** (GTX 1050 Ti, 1440 × 900, offline): four usual views +0.2 ms each, four with a ship's shadow +0.23 to +0.34, which would be 2 to 4 fps of 104.
 - Medium, High and Ultra: 14 views are the same to the pixel.
 - **In the game** (`presets`, passed, no error of the plugin in the log): the patch beside the boat is gone, the water there only gets a little darker towards the hull. The sea's GPU time on Low is 1.61 ms instead of 1.43 on the open sea and 1.44 instead of 1.29 beside the boat,
-  about 2 fps of 104. The frame rates themselves do not tell: all presets were slower in this run, those that did not change as well. Not seen in the game: shallow water on Low.
+  about 2 fps of 104. The frame rates themselves do not tell: all presets were slower in this run, those that did not change as well. 
+- **Shallow water in the game** (new scene `shallowlow`, passed the same day): over 5 and 8 m of water the hovering ship's cross is soft, and darkest where most of her stands in the sun's way; without the map it is cut out dark blue. The rest of the sea is as light with it as without, off the beach, too:
+  0, 1 and -1 of 255, where the picture differs from itself by 0.
 
 ### A soft shadow on the seabed (2026-12-29)
 

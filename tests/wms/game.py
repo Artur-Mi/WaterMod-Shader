@@ -1,4 +1,5 @@
 """Plays one scene in the test world: sets camera, sun and settings, waits for the plugin to draw, measures and takes pictures."""
+import io
 import json
 import os
 import re
@@ -1479,6 +1480,80 @@ def _adds(frames, box):
     return round(most, 1)
 
 
+def _from_above(mcp, scene, folder):
+    """(faults, numbers): what is under the water after a splash and behind a boat, from under water and at once from close above. A person looks at the pictures;
+    what must hold is that each thing makes its splash and that its foam shows from above."""
+    from PIL import Image
+    faults, now = [], {}
+    if (state := _splashes_ready(mcp))["state"] != "2": return [f"the shaders for splashes are not there ({state})"], state
+    views = {"below": ((20, -2.5, 3), (26, -1.5, 0)), "above": (scene.eye, scene.target)}
+
+    def shot(name, view):
+        mcp.run(AIM, timeout=20, place=scene.place, eye=views[view][0], target=views[view][1])
+        picture = mcp.picture()
+        (folder / f"{name}_{view}.jpg").write_bytes(picture)
+        return Image.open(io.BytesIO(picture)).convert("L").resize((96, 60), Image.BOX).crop((24, 12, 72, 54))
+
+    for kind, height, falls in (("person", 8, 77), ("rock", 12, 94), ("block", 16, 108)):
+        mcp.run(SWEEP, timeout=20)
+        mcp.run(WAIT, timeout=60, ticks=420)
+        plain = shot(kind + "_0", "above")
+        before = int(_told(mcp, SPLASHES)["made"])
+        mcp.run(DROP, timeout=30, kind=kind, at=(26, 0, 0), height=height, hold=HELD if kind == "person" else 2)
+        mcp.run(WAIT, timeout=60, ticks=falls + 30)
+        for n in (1, 2, 3):
+            shot(f"{kind}_{n}", "below")
+            foam = shot(f"{kind}_{n}", "above")
+            if n == 1:
+                adds = sorted(b - a for a, b in zip(plain.getdata(), foam.getdata()))[-40:]
+                now[kind] = {"made": int(_told(mcp, SPLASHES)["made"]) - before, "foam adds": round(sum(adds) / len(adds), 1)}
+            mcp.run(WAIT, timeout=60, ticks=45)
+        if now[kind]["made"] < 1: faults.append(f"{kind}: no splash was made")
+        if now[kind]["foam adds"] < 8: faults.append(f"{kind}: from above its foam does not show ({now[kind]['foam adds']} of 255)")
+    mcp.run(SWEEP, timeout=20)
+    mcp.run(CRUISE, timeout=20, place=scene.place, eye=(-14, 7, 5), target=(-20, -1, 0))
+    mcp.run(WAIT, timeout=60, ticks=900)
+    for name, eye, target in (("wake_below", (-13, -3, 7), (-20, -1, 0)), ("wake_above", (-14, 7, 5), (-20, -1, 0)), ("side_below", (6, -3, 10), (2, -1, 2)), ("side_above", (6, 6, 9), (2, -1, 2)), ("wake_far", (-30, 12, 0), (-12, 0, 0))):
+        mcp.run(ALONG, timeout=30, eye=eye, target=target)
+        mcp.run(WAIT, timeout=30, ticks=20)
+        (folder / f"{name}.jpg").write_bytes(mcp.picture())
+    now["water"] = _told(mcp, WAVES)["shown"]
+    if now["water"] != "True": faults.append("the boat under way makes no waves")
+    if _told(mcp, SPLASHES)["failed"] == "True": faults.append("splashes or bubbles switched themselves off")
+    return faults, now
+
+
+def _shallow_low(mcp, scene, folder):
+    """(faults, numbers): Low's sea over shallow ground with the shade in the water, without it and with it again. A ship's shadow gets soft, and the rest stays
+    as light as it was: once the looks for it went on below the ground, and all shallow water got darker."""
+    from PIL import Image
+    faults, now = [], {}
+
+    def turns(name):
+        states = []
+        shots = []
+        for how in ("on", "off", "again"):
+            states.append(mcp.run(SHADE, timeout=20, part="SeaShade", on=how != "off").strip())
+            mcp.run(WAIT, timeout=60, ticks=60)
+            picture = mcp.picture()
+            (folder / f"{name}_{how}.jpg").write_bytes(picture)
+            shots.append(list(Image.open(io.BytesIO(picture)).convert("L").resize((48, 30), Image.BOX).crop((0, 12, 48, 30)).getdata()))
+        middle = lambda a, b: sorted(x - y for x, y in zip(a, b))[len(a) // 2]
+        now[name] = {"darker by": middle(shots[1], shots[0]), "by itself": middle(shots[2], shots[0])}
+        if states != ["2 False", "2 True", "2 False"]: faults.append(f"{name}: the shade in the water is not there ({states})")
+        if now[name]["darker by"] > 2: faults.append(f"{name}: the shade makes all of the sea darker, by {now[name]['darker by']} of 255")
+
+    mcp.run(WAIT, timeout=60, ticks=300)
+    turns("beach")
+    for name, spot in (("5m", 18790), ("8m", 20113)):
+        now[name + " ground"] = mcp.run(SHIP, timeout=60, spot=spot, height=9).strip()
+        mcp.run(SETTLE, timeout=30, sun=scene.sun)
+        mcp.run(AIM, timeout=20, place="ship", eye=(-8, 24, -32), target=(-5, 0, -2))
+        mcp.run(WAIT, timeout=60, ticks=720)                 # until the ground there has its shape
+        turns(name)
+    return faults, now
+
+
 def _presets(mcp, scene, folder):
     """(faults, numbers): the frame rate and the sea's GPU time on each preset, on the open sea, there in the light of the boat's lamps, and beside her under way
     without them. The frame rate is free, and as it wanders by itself the presets take turns; the middle one counts, as the first use of a preset stands still for
@@ -1708,6 +1783,14 @@ def run(mcp, scene, log):
             now.update(numbers)
         if scene.splash:
             wrong, numbers = (_splash_night if scene.boat else _splash)(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.from_above:
+            wrong, numbers = _from_above(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.shallow_low:
+            wrong, numbers = _shallow_low(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.presets:
