@@ -27,8 +27,9 @@ internal sealed class LightShip
     /// <summary>Texels of a height patch each way at most: FLEET_PATCH (Fleet.hlsli).</summary>
     public const int PatchMost = 256;
     private const int Pool = 1 << 17;           // drops; half as many ran out after 3 s and took the wake's foam with them
-    private const double Near = 60;             // m from the camera: from there on half as many steps do
-    private const double Often = 1.0 / 30, Seldom = 1.0 / 15;       // s
+    private const double Near = 60;             // m from the camera: from there on half as many steps do, and no spray (Cheap)
+    // s a step. The waves are exact for any (HullLightCS.hlsl), and the foam as much: only how smoothly it follows the ship depends on it
+    private const double Often = 1.0 / 30, Simple = 1.0 / 20, Seldom = 1.0 / 15, OutOfView = 1.0 / 10;
 
     /// <summary>What all of them write in between, one after the other.</summary>
     public sealed class Shared
@@ -49,6 +50,10 @@ internal sealed class LightShip
     public double Due;
     /// <summary>Set by the fleet: it was among the ships of this frame.</summary>
     public bool There;
+    /// <summary>Set by the fleet: some of it is on the screen, as far as this frame's sea has been drawn; and none was in the last frame.</summary>
+    public bool Seen, Unseen;
+    /// <summary>The variant for HullDetail Simple and for ships further off: fewer steps, and no spray or bubbles. The foam map still has their white.</summary>
+    private bool cheap;
 
     private readonly LightLay lay = new LightLay();
     private HullBox.StepTime stepTime;
@@ -134,7 +139,11 @@ internal sealed class LightShip
         if (since > 0.5)
             Box.DropMove();                     // out of view for a while (D12)
         double seconds = since * pace;
-        stepTime.SetEvery(Vector3D.DistanceSquared(world.Translation, camera) > (Near + Reach) * (Near + Reach) ? Seldom : Often);
+        bool simple = Config.Current.HullDetail == HullWaterDetail.Simple;
+        double off = Vector3D.Distance(world.Translation, camera) - Reach;
+        bool far = off > (cheap && !simple ? Near - 5 : Near);         // not to and fro at the border
+        cheap = simple || far;
+        stepTime.SetEvery(Unseen ? OutOfView : far ? Seldom : simple ? Simple : Often);
         stepTime.Add(seconds);
         Due += Math.Min(seconds, 0.5) / stepTime.Usual;
         Waves = stepped;
@@ -247,7 +256,7 @@ internal sealed class LightShip
         Run(rc, Kernel.LightPush, groups, groups, by.Push, by.Bow, by.Draft);
         Run(rc, Kernel.LightSource, groups, groups, by.Lines, null, by.Push, heights, churn, by.Bow);
         Run(rc, Kernel.LightRows, n, 1, by.Lines);
-        Run(rc, Kernel.LightColumns, n, 1, by.Lines, waves);
+        Run(rc, Kernel.LightColumns, n / 2, 1, by.Lines, waves);
         Run(rc, Kernel.LightBack, n, 1, heights, null, by.Lines);
 
         // The drops
@@ -264,7 +273,7 @@ internal sealed class LightShip
         HullFluid.Run(rc, Kernel.FoamSplat, HullFluid.Groups(Pool), by.FoamSum, t0: diffuse);
         (foam, foamBefore) = (foamBefore, foam);
         HullFluid.RunOver(rc, Kernel.Foam, HullBox.FoamN, HullBox.FoamN, foam, by.FoamSum, foamBefore);
-        bool wanted = HullFluid.SprayWanted;
+        bool wanted = HullFluid.SprayWanted && !cheap;
         sprayThere = wanted;
         if (wanted)
         {
@@ -351,7 +360,7 @@ internal sealed class LightShip
     {
         list = below ? bubbleList : sprayList;
         args = below ? bubbleArgs : sprayArgs;
-        return Waves && (below ? bubblesThere : sprayThere) && HullFluid.SprayWanted && PlanetId == planet;
+        return Waves && (below ? bubblesThere : sprayThere) && HullFluid.SprayWanted && !cheap && PlanetId == planet;
     }
 
     /// <summary>Its box for the shaders of its drops, in the place of the sea's constants.</summary>

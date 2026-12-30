@@ -23,36 +23,82 @@ public sealed class SeaParts
         public int X, Y, Width, Height, Parts;
     }
 
+    // Tiles: where a ship's water is, is marked on them, so that ships far apart and a trail across the screen do not make all between them dear
+    private const int Columns = 32, Rows = 20;
+    private readonly uint[] marks = new uint[Rows];
+    private int width, height, tileX, tileY;
+
     /// <summary>The pieces of the screen: they cover it all, and none lies on another.</summary>
-    public readonly Piece[] Pieces = new Piece[25];
+    public readonly Piece[] Pieces = new Piece[Columns * Rows];
     public int Count;
+    /// <summary>How much of the screen is drawn with a ship's code (0..1).</summary>
+    public float ShipShare;
 
-    private readonly int[] xs = new int[6], ys = new int[6];
-
-    /// <summary>ship, lamps: where they are, in pixels (xmin, ymin, xmax, ymax); empty (<see cref="None"/>) for nowhere.</summary>
-    public void Cut(int width, int height, Vector4 ship, Vector4 lamps)
+    /// <summary>A new frame: nothing is marked.</summary>
+    public void Start(int screenWidth, int screenHeight)
     {
-        Edges(xs, width, ship.X, ship.Z, lamps.X, lamps.Z);
-        Edges(ys, height, ship.Y, ship.W, lamps.Y, lamps.W);
-        Count = 0;
-        for (int y = 0; y < 5; y++)
-        {
-            if (ys[y + 1] <= ys[y])
-                continue;
-            int first = Count;
-            for (int x = 0; x < 5; x++)
-            {
-                if (xs[x + 1] <= xs[x])
-                    continue;
-                float midX = (xs[x] + xs[x + 1]) * 0.5f, midY = (ys[y] + ys[y + 1]) * 0.5f;
-                int parts = (Inside(ship, width, height, midX, midY) ? Ship : 0) | (Inside(lamps, width, height, midX, midY) ? Lamps : 0);
-                if (Count > first && Pieces[Count - 1].Parts == parts)
-                    Pieces[Count - 1].Width += xs[x + 1] - xs[x];
-                else
-                    Pieces[Count++] = new Piece { X = xs[x], Y = ys[y], Width = xs[x + 1] - xs[x], Height = ys[y + 1] - ys[y], Parts = parts };
-            }
-        }
+        width = screenWidth;
+        height = screenHeight;
+        tileX = Tile(width, Columns);
+        tileY = Tile(height, Rows);
+        Array.Clear(marks, 0, Rows);
     }
+
+    // Whole squares of 2 x 2 pixels, as Low and High
+    private static int Tile(int size, int most) => Math.Max(((size + most - 1) / most + 1) & ~1, 2);
+
+    /// <summary>A ship's waves or foam can be on these pixels (xmin, ymin, xmax, ymax); empty (<see cref="None"/>) for nowhere.</summary>
+    /// <returns>some of them are on the screen</returns>
+    public bool Mark(Vector4 rect)
+    {
+        if (!Tiles(rect, out uint bits, out int first, out int last))
+            return false;
+        for (int y = first; y <= last; y++)
+            marks[y] |= bits;
+        return true;
+    }
+
+    private bool Tiles(Vector4 rect, out uint bits, out int first, out int last)
+    {
+        bits = 0;
+        first = 0;
+        last = -1;
+        if (!OnScreen(rect, width, height, out Piece p))
+            return false;
+        int from = p.X / tileX, to = (p.X + p.Width - 1) / tileX;
+        bits = (to == 31 ? uint.MaxValue : (1u << (to + 1)) - 1) & ~((1u << from) - 1);
+        first = p.Y / tileY;
+        last = (p.Y + p.Height - 1) / tileY;
+        return true;
+    }
+
+    /// <summary>After the marks. lamps: where their light is, as for <see cref="Mark"/>.</summary>
+    public void Cut(Vector4 lamps)
+    {
+        Tiles(lamps, out uint lampBits, out int lampFirst, out int lampLast);
+        Count = 0;
+        long ships = 0;
+        for (int y = 0; y * tileY < height;)
+        {
+            uint ship = marks[y], lamp = y >= lampFirst && y <= lampLast ? lampBits : 0;
+            int below = y + 1;
+            while (below * tileY < height && marks[below] == ship && (below >= lampFirst && below <= lampLast ? lampBits : 0) == lamp) below++;
+            int top = y * tileY, tall = Math.Min(below * tileY, height) - top;
+            for (int x = 0; x * tileX < width;)
+            {
+                int parts = PartsAt(ship, lamp, x), next = x + 1;
+                while (next * tileX < width && PartsAt(ship, lamp, next) == parts) next++;
+                int left = x * tileX, wide = Math.Min(next * tileX, width) - left;
+                Pieces[Count++] = new Piece { X = left, Y = top, Width = wide, Height = tall, Parts = parts };
+                if ((parts & Ship) != 0) ships += (long)wide * tall;
+                x = next;
+            }
+            y = below;
+        }
+        ShipShare = (float)(ships / Math.Max((double)width * height, 1));
+    }
+
+    private static int PartsAt(uint ship, uint lamp, int x) => ((ship >> x & 1) != 0 ? Ship : 0) | ((lamp >> x & 1) != 0 ? Lamps : 0);
 
     /// <summary>The whole pixels of such a rectangle that are on the screen. False: none.</summary>
     public static bool OnScreen(Vector4 rect, int width, int height, out Piece piece)
@@ -62,10 +108,11 @@ public sealed class SeaParts
         return rect.X < rect.Z && rect.Y < rect.W && piece.Width > 0 && piece.Height > 0;
     }
 
-    public void Whole(int width, int height, int parts)
+    public void Whole(int screenWidth, int screenHeight, int parts)
     {
         Count = 1;
-        Pieces[0] = new Piece { Width = width, Height = height, Parts = parts };
+        ShipShare = 1;
+        Pieces[0] = new Piece { Width = screenWidth, Height = screenHeight, Parts = parts };
     }
 
     public static Vector4 None => new Vector4(float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
@@ -73,22 +120,6 @@ public sealed class SeaParts
     // On even pixels: the card works on squares of 2 x 2, and those at an edge must be the same ones as without it. Outwards.
     private static int Low(float at, int size) => at <= 0 ? 0 : at >= size ? size : (int)at & ~1;
     private static int High(float at, int size) => at <= 0 ? 0 : at >= size ? size : Math.Min(((int)Math.Ceiling(at) + 1) & ~1, size);
-
-    private static void Edges(int[] to, int size, float low0, float high0, float low1, float high1)
-    {
-        to[0] = 0;
-        to[1] = Low(low0, size);
-        to[2] = High(high0, size);
-        to[3] = Low(low1, size);
-        to[4] = High(high1, size);
-        to[5] = size;
-        for (int i = 2; i < 5; i++)
-        for (int j = i; j > 1 && to[j] < to[j - 1]; j--)
-            (to[j], to[j - 1]) = (to[j - 1], to[j]);
-    }
-
-    private static bool Inside(Vector4 r, int width, int height, float x, float y) =>
-        r.X < r.Z && r.Y < r.W && x > Low(r.X, width) && x < High(r.Z, width) && y > Low(r.Y, height) && y < High(r.W, height);
 
     /// <summary>
     /// Widens rect by the pixels that a box covers: middle and half its edges, from the camera (m). What is behind the camera is cut off first,

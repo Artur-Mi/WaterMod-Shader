@@ -849,9 +849,10 @@ public static class WaterRenderer
         else
         {
             var screen = new Vector2(size.X, size.Y);
-            Vector4 ship = HullFluid.OnScreen(cameraPos, ref viewProj, screen);
-            Splashes.Cover(ref ship, up, ref viewProj, screen);
-            parts.Cut(size.X, size.Y, ship, WaterLights.OnScreen());
+            parts.Start(size.X, size.Y);
+            HullFluid.Mark(parts, cameraPos, ref viewProj, screen);
+            Splashes.Mark(parts, up, ref viewProj, screen);
+            parts.Cut(WaterLights.OnScreen());
         }
         panes &= paneDepth != null && sceneColorCopy != null && Config.Current.DebugView == WaterDebugView.None;
         if (panes)
@@ -884,13 +885,23 @@ public static class WaterRenderer
         Splashes.Bind(rc);
         FoamPatternMap.Bind(rc);
         int falls = Splashes.Any || HullFluid.Rings ? SeaParts.Falls : 0;
-        for (int i = 0; i < parts.Count; i++)
+        // One shader after the other, not back and forth
+        for (int kind = 0; kind < SeaParts.Kinds; kind++)
         {
-            ref var piece = ref parts.Pieces[i];
-            rc.SetViewport(piece.X, piece.Y, piece.Width, piece.Height);
-            rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, (piece.Parts & SeaParts.Ship) != 0 ? piece.Parts | falls : piece.Parts));
-            rc.Draw(3, 0);
+            bool set = false;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                ref var piece = ref parts.Pieces[i];
+                if (piece.Parts != kind)
+                    continue;
+                if (!set)
+                    rc.PixelShader.Set(ShaderSet.Sea(surfaceVariant, dryFrame, (kind & SeaParts.Ship) != 0 ? kind | falls : kind));
+                set = true;
+                rc.SetViewport(piece.X, piece.Y, piece.Width, piece.Height);
+                rc.Draw(3, 0);
+            }
         }
+        GpuTimer.Pieces(parts.Count, parts.ShipShare);
         Splashes.Unbind(rc);
         FoamPatternMap.Unbind(rc);
         rc.PixelShader.SetSrv(SeaDepthSlot, null);

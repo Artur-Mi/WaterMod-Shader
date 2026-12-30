@@ -28,7 +28,7 @@ namespace ClientPlugin.Render;
 ///   height from a patch over the box (Shaders/HullPatch.hlsli).
 /// - Debug view HullWater (step 3): the ship <see cref="HullShape"/> picked, in its place in the world; the view shows on
 ///   the sea where the simulation has the hull.
-/// - Setting HullDetail Light: no simulation at all, but waves and foam in its place that cost a small part. All other ships near the camera
+/// - Setting HullDetail Light or Simple: no simulation at all, but waves and foam in its place that cost a small part. All other ships near the camera
 ///   have those too (<see cref="Fleet"/>, <see cref="LightShip"/>), made with some of the kernels here.
 /// - Setting Flooding with HullWater (step 7b, D22): around the room of a holed ship the water bursts into
 ///   (<see cref="DryRooms.Burst"/>), before all ships that move; <see cref="BurstSurface"/> draws its surface.
@@ -1035,14 +1035,12 @@ public static class HullFluid
     /// <summary>A ship that fell into the sea makes waves beyond the box in this frame (HullRing.hlsli), after <see cref="BindView"/>.</summary>
     public static bool Rings => viewBound && patchShown && box.RingReach > 0;
 
-    /// <summary>Where on the screen a ship's waves and foam are in this frame (pixels), after <see cref="BindView"/>.</summary>
-    public static Vector4 OnScreen(Vector3D camera, ref Matrix viewProj, Vector2 screen)
+    /// <summary>Marks where on the screen the ships' waves and foam are in this frame, after <see cref="BindView"/>.</summary>
+    public static void Mark(SeaParts parts, Vector3D camera, ref Matrix viewProj, Vector2 screen)
     {
-        Vector4 rect = SeaParts.None;
         if (viewBound)
-            box.Cover(ref rect, patchShown, foamShown, roomShown, camera, ref viewProj, screen);
-        Fleet.Cover(ref rect, camera, ref viewProj, screen);
-        return rect;
+            box.Mark(parts, patchShown, foamShown, roomShown, camera, ref viewProj, screen);
+        Fleet.Mark(parts, camera, ref viewProj, screen);
     }
 
     public static void UnbindView(MyRenderContext rc)

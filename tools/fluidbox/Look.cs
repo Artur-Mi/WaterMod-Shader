@@ -256,7 +256,9 @@ namespace FluidBox
             gpu.Ctx.UpdateSubresource(fluid.Hull.Constants(rigid: true), hullCb);
             Prepare.Begin();
             foamSum.Clear();
+            Prepare.Mark("foam map: clear");
             Run(csFoamSplat, G(fluid.S.WhitePool, 256), 1, 1, new[] { fluid.Diffuse.Srv }, foamSum.Uav);
+            Prepare.Mark("foam map: splat");
             Run(csFoam, G(FoamSize, 8), G(FoamSize, 8), 1, new[] { foamSum.Srv, foamA.Srv }, foamB.Uav);
             (foamA, foamB) = (foamB, foamA);
             Prepare.Mark("foam map");

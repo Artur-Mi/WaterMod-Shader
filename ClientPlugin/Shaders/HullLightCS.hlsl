@@ -8,12 +8,12 @@
 //   K_LPUSH     where the hull pushes water away and where it leaves a hole, from that and the hull's speed
 //   K_LSOURCE   the sea raised and lowered by it (m/s); the waves are taken out at the grid's edge, or they would come in again on its other side
 //   K_LROWS     Fourier transform along the rows; with BACK the way back, to heights
-//   K_LCOLUMNS  along the columns, the waves moved on by a step, and the columns back
+//   K_LCOLUMNS  along the columns, the waves moved on by a step, and the columns back. Half of them: LN / 2 groups
 //   K_LPATCH    the heights where the ship's box has its height patch
 //   K_LTHROW    drops and foam, thrown where water is pushed and torn
 //   K_LDROPS    they fly, fall, float with the sea and fade
 //
-// Run by the game (Render/HullFluidLight.cs) and by the prototype (tools/fluidbox/LightWater.cs), with the constants of Render/LightLay.cs.
+// Run by the game (Render/LightShip.cs) and by the prototype (tools/fluidbox/LightWater.cs), with the constants of Render/LightLay.cs.
 #ifdef SIM_REG
 #define LIGHT_REG b2
 #else
@@ -82,7 +82,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
 
 #if defined(K_LPUSH)
 StructuredBuffer<float> Draft : register(t0);
-RWStructuredBuffer<int> Bow : register(u1);         // all the water pushed away, and what of it by a wall that comes head on
+RWStructuredBuffer<int> Bow : register(u1);         // all the water pushed away, and what of it by a wall that comes head on; then the cells where any is: LN - the lowest, the highest + 1
 RWStructuredBuffer<float4> Push : register(u0);     // m/s: water pushed away (+) or let in (-); the hull's side there, outwards (x, z); how fast it comes (m/s)
 [numthreads(8, 8, 1)]
 void __compute_shader(uint3 id : SV_DispatchThreadID)
@@ -105,6 +105,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     {
         float blunt = saturate(o.w / Ship.x); int much = (int)(o.x * 256);
         InterlockedAdd(Bow[0], much); InterlockedAdd(Bow[1], (int)(much * blunt * blunt));
+        InterlockedMax(Bow[2], LN - c.x); InterlockedMax(Bow[3], LN - c.y); InterlockedMax(Bow[4], c.x + 1); InterlockedMax(Bow[5], c.y + 1);
     }
     Push[LAt(c)] = o;
 }
@@ -126,6 +127,9 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     {
         float2 d = GridMove.zw, a = float2(-d.y, d.x), off = (c + 0.5 - ShipAt.xy) * Ship.w; float sum = 0, sumBlunt = 0, wide = lerp(0.4, 0.8, Ship.z);
         float turn = 6.28318530718 * SurgeAt(dot(off, a)); float2 at = c - d * (Ahead * Size() / Ship.w), at2 = c - d * (Ahead * (1.15 - 0.55 * cos(turn)) * Size() / Ship.w);     // only what a wall piles up surges
+        // Only where that reaches water she pushes: a few of a hundred cells
+        float2 far = (abs(d) * 3.2 + abs(a) * max(1.6, 4 * wide)) * Size() / Ship.w + 1, low = LN - float2(Bow[2], Bow[3]), high = float2(Bow[4], Bow[5]) - 1;
+        [branch] if (all(max(at, at2) + far >= low) && all(min(at, at2) - far <= high))
         [loop] for (int j = -4; j <= 4; j++) [loop] for (int i = -4; i <= 4; i++)
         {
             float2 q = (d * (i * 0.8) + a * (j * 0.4)) * Size() / Ship.w, q2 = (d * (i * 0.8) + a * (j * wide)) * Size() / Ship.w;      // 1.5 m along her way, 0.75 m across; a wall that comes fast piles it up wider
@@ -140,7 +144,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         s *= Surge.z;
     }
     // Where it is white the water still churns: lumps that rise and sink, and the waves that go out from them
-    [branch] if (Ship.x > 0.2)
+    [branch] if (Ship.x > 0.2 && Churn[LAt(c)] > 0)
     {
         float white = 1 - exp(-Churn[LAt(c)] / (256.0 * 4)); float2 w = WayInWorld(BoxOf(c + 0.5)) + Ground.xy, q = float2(0.6 * w.x - 0.8 * w.y, 0.8 * w.x + 0.6 * w.y);
         // Before her bow it is a roller that goes with her: a heap as far as it is white, with a steep edge
@@ -189,12 +193,21 @@ RWStructuredBuffer<float2> Lines : register(u0);
 void __compute_shader(uint3 group : SV_GroupID, uint j : SV_GroupIndex)
 {
     uint r;
+#if defined(BACK)
+    // The heights are real, so each wave's other half is its mirror: only the first 128 columns are worked out
+    [unroll] for (r = 0; r < 4; r++)
+    {
+        int x = j + r * 64; float2 its = Lines[LAt(int2(x < LN / 2 ? x : (LN - x) & (LN / 2 - 1), group.x))];
+        A[x] = x < LN / 2 ? its : x == LN / 2 ? 0 : float2(its.x, -its.y);
+    }
+#else
     [unroll] for (r = 0; r < 4; r++) A[j + r * 64] = Lines[LAt(int2(j + r * 64, group.x))];
+#endif
     TRANSFORM
 #if defined(BACK)
     [unroll] for (r = 0; r < 4; r++) Heights[LAt(int2(j + r * 64, group.x))] = A[j + r * 64].x / (LN * LN);
 #else
-    [unroll] for (r = 0; r < 4; r++) Lines[LAt(int2(j + r * 64, group.x))] = A[j + r * 64];       // conjugated still: what goes in is real
+    [unroll] for (r = 0; r < 2; r++) Lines[LAt(int2(j + r * 64, group.x))] = A[j + r * 64];       // conjugated still: what goes in is real
 #endif
 }
 #endif
@@ -216,7 +229,7 @@ void __compute_shader(uint3 group : SV_GroupID, uint j : SV_GroupIndex)
         float up = sqrt(K / LG) * s, down = K > 0 ? sqrt(LG / K) * s : 0;
         // Fades in 4 s, or before a fast ship is through the grid; the shortest first
         float2 turn; sincos(dot(k, GridMove.xy), turn.y, turn.x); turn *= exp(-Dt * (max(0.25, Ship.x / 60) + K * K / 36));
-        if (group.x == LN / 2 || i == LN / 2) turn = 0;
+        if (i == LN / 2) turn = 0;
         w = float4(Times(w.xy * c + w.zw * up, turn), Times(w.zw * c - w.xy * down, turn));
         Waves[at] = w; A[i] = w.xy;
     }

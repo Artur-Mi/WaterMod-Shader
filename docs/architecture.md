@@ -142,7 +142,7 @@ ClientPlugin/
     SeaShade.cs              the shade in the water, a small map drawn between the sea's two steps. Fails alone
     SeabedShade.cs           softens the sun's shadows on the seabed, in the game's mask of them, before the game lights the scene. Fails alone
     FloodLay.cs              M8 step 7b: how the square for it lies in a room, and its holes. Arithmetic only
-    SeaParts.cs              cuts the screen into rectangles by what code the sea needs there: a ship's water (and whether anything falls into the sea), lamps, neither. Arithmetic only
+    SeaParts.cs              marks tiles of the screen and cuts it into rectangles by what code the sea needs there: a ship's water (and whether anything falls into the sea), lamps, neither. Arithmetic only
     CausticNoise.cs          the noise of the light on the seabed, worked out; CausticMap.cs puts it on the card. Fails alone
     FoamPattern.cs           the pattern of a ship's foam, worked out; FoamPatternMap.cs puts it on the card. Without it foam is smooth
     HullBox.cs               M8: where the simulation's box lies around the ship and the constants of HullField.hlsli.
@@ -210,10 +210,10 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
   file once) and compiles through `MyVertexShaders.Create` / `MyPixelShaders.Create`, which cache the bytecode and
   recompile after device resets.
 - **The sea is drawn in two steps** (`WaterRenderer.DrawSea`). The mesh with `SeaPlacePS` writes the main depth and two maps (depth; the swell's
-  slope and height). The sign of the depth says which side of the sea is seen; the volume pass reads it too, so that both agree at the waterline. Then a triangle over the screen lights each of those pixels once with `WaterPS`, in up to 25 rectangles
-  (`SeaParts`): each with the shader that has only the code it needs, by the macros `NO_SHIP`, `NO_FALLS` (nothing small and no ship is falling into the sea: most frames), `NO_LAMPS` and `NO_DEBUG`. The rectangles lie on
+  slope and height). The sign of the depth says which side of the sea is seen; the volume pass reads it too, so that both agree at the waterline. Then a triangle over the screen lights each of those pixels once with `WaterPS`, in rectangles
+  (`SeaParts`, made of 32 x 20 tiles on which each ship marks where her waves and foam can be): each with the shader that has only the code it needs, by the macros `NO_SHIP`, `NO_FALLS` (nothing small and no ship is falling into the sea: most frames), `NO_LAMPS` and `NO_DEBUG`. The rectangles lie on
   even pixels, and the pictures of all those shaders are the same to the bit where the code they lack has nothing to do. **Whatever adds something to a
-  part of the sea must be in the rectangle of its part**, or it ends at a straight line. A debug view draws all of the screen with all of the code.
+  part of the sea must mark its place there**, or it ends at a straight line. Of a ship that is where her box is and where it has lain in the last 35 s (`HullBox.Leave`), as foam is laid down nowhere else; all of her foam map while she sinks or falls in. A debug view draws all of the screen with all of the code.
 - **The shade in the water** (`SeaShade`, with shadows on) is drawn between those two steps, from the first one's depth, into a map of one texel for 8 × 8 pixels. The sea takes the
   light it scatters itself from there. Its mirror and glitter keep the shadow on the surface, the seabed has its own ([why](milestones/sea-surface.md#one-shadow-of-a-ship-2026-12-29)).
   The opaque sea of Low has no copy of the scene's depth, which says how deep the water is. For it `SeaShade.TakeDepth` keeps one texel of that depth for each 8 × 8 pixels, in `Begin`, before the sea is drawn into it ([why](milestones/sea-surface.md#the-same-on-low-2026-12-30)).

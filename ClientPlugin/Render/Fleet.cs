@@ -13,7 +13,7 @@ namespace ClientPlugin.Render;
 
 /// <summary>
 /// The ships with light water (<see cref="LightShip"/>; docs/milestones/contact.md, C10): all that <see cref="HullShape.Others"/> follows, and with
-/// HullDetail Light the first one, too. Each has waves and foam of its own, in one layer of two stacks of pictures; the sea adds them up
+/// HullDetail Light or Simple the first one, too. Each has waves and foam of its own, in one layer of two stacks of pictures; the sea adds them up
 /// (Shaders/Fleet.hlsli).
 ///
 /// Runs right before <see cref="HullFluid"/>, on the same thread and context, and borrows its kernels. It fails alone: an error switches only this off for the
@@ -72,6 +72,7 @@ public static class Fleet
     private static volatile bool shown;
     private static int shownMost;               // layers to look at
     private static int steps;
+    private static bool marked;                 // the sea of the last frame was drawn, with all that is seen of them
 
     public static bool Failed => failed || HullFluid.StateOf(1) == 3;
     /// <summary>There is something of it in the sea of this frame.</summary>
@@ -114,7 +115,13 @@ public static class Fleet
             var first = HullShape.Current;
             var others = HullShape.Others;
             bool light = !Config.Current.SimulatesShips;
-            foreach (var its in ships) its.There = false;
+            foreach (var its in ships)
+            {
+                its.There = false;
+                its.Unseen = marked && !its.Seen;
+                its.Seen = false;
+            }
+            marked = false;
             if (light && first != null && !first.Above)
                 Enlist(rc, first, ref wanted);
             foreach (var other in others)
@@ -225,7 +232,7 @@ public static class Fleet
         {
             Draft = MyManagers.Buffers.CreateSrvUav("WaterLightDraft", n, 4),
             Push = MyManagers.Buffers.CreateSrvUav("WaterLightPush", n, 16),
-            Bow = MyManagers.Buffers.CreateSrvUav("WaterLightBow", 2, 4),
+            Bow = MyManagers.Buffers.CreateSrvUav("WaterLightBow", 6, 4),
             Lines = MyManagers.Buffers.CreateSrvUav("WaterLightLines", n, 8),
             FoamSum = MyManagers.Buffers.CreateSrvUav("WaterLightFoamSum", 2 * HullBox.FoamN * HullBox.FoamN, 4),
             Raw = MyManagers.RwTextures.CreateUav("WaterLightRaw", LightShip.PatchMost, LightShip.PatchMost, Format.R16G16B16A16_Float),
@@ -290,13 +297,14 @@ public static class Fleet
         rc.DeviceContext.PixelShader.SetShaderResource(FoamsSlot, null);
     }
 
-    /// <summary>Widens rect by the pixels their waves and foam can be on (<see cref="SeaParts"/>), after <see cref="Write"/>.</summary>
-    public static void Cover(ref Vector4 rect, Vector3D camera, ref Matrix viewProj, Vector2 screen)
+    /// <summary>Marks the pixels their waves and foam can be on, after <see cref="Write"/>.</summary>
+    public static void Mark(SeaParts parts, Vector3D camera, ref Matrix viewProj, Vector2 screen)
     {
         if (!Shown)
             return;
         foreach (var its in ships)
-            if (its.Waves || its.Foam) its.Box.Cover(ref rect, its.Waves, its.Foam, false, camera, ref viewProj, screen);
+            if (its.Waves || its.Foam) its.Seen |= its.Box.Mark(parts, its.Waves, its.Foam, false, camera, ref viewProj, screen);
+        marked = true;
     }
 
     /// <summary>How high their waves can reach over the sea (m), for culling.</summary>

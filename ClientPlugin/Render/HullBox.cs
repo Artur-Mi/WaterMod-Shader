@@ -587,8 +587,73 @@ public sealed class HullBox
     private int foamAtU, foamAtV;
     private bool haveFoam;
 
+    // Where the box has lain while its foam can still be seen. K_FOAM lays foam down inside the box only, so the rest of the map is empty
+    private const int TrailMost = 40;
+    private const double TrailFor = 35;                     // s: then less than 1 % of it is left
+    private const double TrailAlong = 8, TrailAcross = 3, TrailEdge = 1;    // m that a place is larger than the box: the next one is due when the box leaves it
+    private struct Past
+    {
+        public Vector3D Middle;
+        public Vector3 X, Z;        // half its edges
+        public double At;           // foamClock
+    }
+    private readonly Past[] trail = new Past[TrailMost];
+    private int trailCount;
+    private double foamClock, wholeUntil;       // s; until then there may be foam all over the map
+
     /// <summary>The next map starts empty, wherever the ship is.</summary>
     public void DropFoam() => haveFoam = false;
+
+    /// <summary>After <see cref="PlaceFoam"/>: remembers where the box lies.</summary>
+    private void Leave(double seconds, bool empty)
+    {
+        foamClock += seconds;
+        if (empty)
+        {
+            trailCount = 0;
+            wholeUntil = 0;
+        }
+        // What a ship throws up as she falls in or goes under comes down beyond the box, too
+        if (Sinks || Falls)
+            wholeUntil = foamClock + TrailFor;
+        double halfMap = 0.5 * FoamN * FoamTexel, halfX = 0.5 * Nx * Dx, halfZ = 0.5 * Nz * Dx;
+        Vector3D map = foamCorner + (foamU + foamV) * halfMap, middle = lastCorner + lastX * halfX + lastZ * halfZ + lastY * Rest;
+        int kept = 0;
+        for (int i = 0; i < trailCount; i++)
+        {
+            Past p = trail[i];
+            double reach = halfMap * 1.4143 + p.X.Length() + p.Z.Length();
+            if (foamClock - p.At < TrailFor && Vector3D.DistanceSquared(p.Middle, map) < reach * reach)
+                trail[kept++] = p;
+        }
+        trailCount = kept;
+        double ahead = 0;
+        if (kept > 0)
+        {
+            Past last = trail[kept - 1];
+            bool inside = true;
+            for (int i = 0; i < 4 && inside; i++)
+            {
+                Vector3D at = middle + lastX * ((i & 1) != 0 ? halfX + TrailEdge : -halfX - TrailEdge) + lastZ * ((i & 2) != 0 ? halfZ + TrailEdge : -halfZ - TrailEdge) - last.Middle;
+                inside = Math.Abs(Vector3D.Dot(at, last.X)) <= last.X.LengthSquared() && Math.Abs(Vector3D.Dot(at, last.Z)) <= last.Z.LengthSquared();
+            }
+            if (inside)
+            {
+                trail[kept - 1].At = foamClock;
+                return;
+            }
+            ahead = MathHelper.Clamp(Vector3D.Dot(middle - last.Middle, lastX), -1, 1) * (TrailAlong - 1);       // on the way it goes: it holds for longer
+        }
+        if (trailCount == TrailMost)
+        {
+            wholeUntil = foamClock + TrailFor;
+            Array.Copy(trail, 1, trail, 0, --trailCount);
+        }
+        trail[trailCount++] = new Past
+        {
+            Middle = middle + lastX * ahead, X = (Vector3)(lastX * (halfX + TrailEdge + TrailAlong)), Z = (Vector3)(lastZ * (halfZ + TrailEdge + TrailAcross)), At = foamClock,
+        };
+    }
 
     /// <summary>The ship had another box until now: its map is this one's from here on. The caller copies the picture.</summary>
     public void TakeFoam(HullBox from)
@@ -602,6 +667,10 @@ public sealed class HullBox
         FoamTexel = from.FoamTexel;
         foamTexelLast = from.foamTexelLast;
         H.FoamParams = from.H.FoamParams;
+        Array.Copy(from.trail, trail, TrailMost);
+        trailCount = from.trailCount;
+        foamClock = from.foamClock;
+        wholeUntil = from.wholeUntil;
     }
 
     /// <summary>
@@ -634,7 +703,8 @@ public sealed class HullBox
             double least = -FoamN * (FoamTexel / foamTexelLast);
             haveFoam = du > least && dv > least && du < FoamN && dv < FoamN;
         }
-        if (!haveFoam)
+        bool empty = !haveFoam;
+        if (empty)
         {
             foamU = lastX;
             foamV = lastZ;
@@ -652,6 +722,7 @@ public sealed class HullBox
         H.FoamBoxU = new Vector4((Vector3)(new Vector3D(Vector3D.Dot(lastX, foamU), Vector3D.Dot(lastZ, foamU), Vector3D.Dot(from, foamU)) / FoamTexel), (float)du);
         H.FoamBoxV = new Vector4((Vector3)(new Vector3D(Vector3D.Dot(lastX, foamV), Vector3D.Dot(lastZ, foamV), Vector3D.Dot(from, foamV)) / FoamTexel), (float)dv);
         H.FoamParams = new Vector4(1, foamAtU * FineTexel, foamAtV * FineTexel, seconds);
+        Leave(seconds, empty);
     }
 
     /// <summary>Where the hull lies: the box's axes and low corner in the grid's frame.</summary>
@@ -715,11 +786,13 @@ public sealed class HullBox
     }
 
     /// <summary>
-    /// Widens rect by the pixels where the sea may show the ship's waves (patch), its foam or the water in its room: the box and the map as <see cref="SetView"/> knows
-    /// them, as high and as deep as swell and bow wave reach.
+    /// Marks the pixels where the sea may show the ship's waves (patch), its foam or the water in its room: the box as <see cref="SetView"/> knows it and where it
+    /// has lain (<see cref="Leave"/>), as high and as deep as swell and bow wave reach.
     /// </summary>
-    public void Cover(ref Vector4 rect, bool patch, bool foam, bool room, Vector3D camera, ref Matrix viewProj, Vector2 screen)
+    /// <returns>some of it is on the screen</returns>
+    public bool Mark(SeaParts parts, bool patch, bool foam, bool room, Vector3D camera, ref Matrix viewProj, Vector2 screen)
     {
+        Vector4 rect = SeaParts.None;
         if (room)
         {
             var low = new Vector3(H.RoomLow.X, H.RoomLow.Y, H.RoomLow.Z);
@@ -732,11 +805,24 @@ public sealed class HullBox
             Vector3 x = (Vector3)X * (0.5f * Nx * Dx), z = (Vector3)Z * (0.5f * Nz * Dx), middle = (Vector3)(Corner + Y * Rest - camera) + x + z;
             SeaParts.Cover(ref rect, middle, x + (Vector3)X * RingReach, up, z + (Vector3)Z * RingReach, ref viewProj, screen);
         }
-        if (foam)
+        bool seen = parts.Mark(rect);
+        if (!foam)
+            return seen;
+        Vector4 map = SeaParts.None;
+        Vector3 u = (Vector3)foamU * (0.5f * FoamN * FoamTexel), v = (Vector3)foamV * (0.5f * FoamN * FoamTexel);
+        SeaParts.Cover(ref map, (Vector3)(foamCorner - camera) + u + v, u, up, v, ref viewProj, screen);
+        if (foamClock < wholeUntil)
         {
-            Vector3 u = (Vector3)foamU * (0.5f * FoamN * FoamTexel), v = (Vector3)foamV * (0.5f * FoamN * FoamTexel);
-            SeaParts.Cover(ref rect, (Vector3)(foamCorner - camera) + u + v, u, up, v, ref viewProj, screen);
+            return seen | parts.Mark(map);
         }
+        for (int i = 0; i < trailCount; i++)
+        {
+            rect = SeaParts.None;
+            SeaParts.Cover(ref rect, (Vector3)(trail[i].Middle - camera), trail[i].X, up, trail[i].Z, ref viewProj, screen);
+            // No foam is shown beyond the map
+            seen |= parts.Mark(new Vector4(Math.Max(rect.X, map.X), Math.Max(rect.Y, map.Y), Math.Min(rect.Z, map.Z), Math.Min(rect.W, map.W)));
+        }
+        return seen;
     }
 
     private Vector3 InBox(Vector3D v) => new Vector3((float)Vector3D.Dot(v, X), (float)Vector3D.Dot(v, Y), (float)Vector3D.Dot(v, Z));

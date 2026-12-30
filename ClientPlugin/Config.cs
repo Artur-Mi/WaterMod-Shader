@@ -43,6 +43,7 @@ public enum SsrQuality
 
 public enum HullWaterDetail
 {
+    Simple,
     Light,
     Normal,
     Fine,
@@ -251,21 +252,21 @@ public class Config : INotifyPropertyChanged
     }
 
     [Separator("Dynamic water")]
-    [Checkbox(description: "Ships push the water: waves around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. Where a ship goes under, the sea runs in over its deck and closes. On from the High preset on. Costs only while a ship moves or sinks near you, but then a good part of the frame rate on a slower graphics card: Hull detail Light costs far less.")]
+    [Checkbox(description: "Ships push the water: waves around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. Where a ship goes under, the sea runs in over its deck and closes. Costs only while a ship moves or sinks near you; how much is up to Hull detail.")]
     public bool HullWater
     {
         get => hullWater;
         set => SetDriven(ref hullWater, value);
     }
 
-    [Dropdown(description: "How the water of ships is made. Light: waves, foam and spray that look much alike without a simulation, for weaker graphics cards; none where a ship sinks or falls in, nor in rooms that flood. Normal: simulated. Fine: simulated with smaller waves, thinner foam and more drops, for strong graphics cards: more than twice the cost of Normal. Set by the Ultra preset.")]
+    [Dropdown(description: "How the water of ships is made. Simple: waves and foam that cost least, without spray; set by the Low and Medium presets. Light: waves, foam and spray that look much like the simulated ones, for weaker graphics cards; with both, none where a ship sinks or falls in, nor in rooms that flood. Normal: simulated, set by the High preset. Fine: simulated with smaller waves, thinner foam and more drops, for strong graphics cards: more than twice the cost of Normal. Set by the Ultra preset.")]
     public HullWaterDetail HullDetail
     {
         get => hullDetail;
         set => SetDriven(ref hullDetail, value);
     }
 
-    [Slider(0f, 7f, 1f, SliderAttribute.SliderType.Integer, description: "How many other ships near you have waves, foam and spray of their own, too, made as with Hull detail Light, in place of the Water Mod's wake. Needs Hull water. Each costs a little of the frame rate while it sails.")]
+    [Slider(0f, 7f, 1f, SliderAttribute.SliderType.Integer, description: "How many other ships near you have waves, foam and spray of their own, too, made as with Hull detail Light, or Simple where that is set or the ship is further off, in place of the Water Mod's wake. Needs Hull water. Each costs a little of the frame rate while it sails.")]
     public float OtherShips
     {
         get => otherShips;
@@ -368,7 +369,7 @@ public class Config : INotifyPropertyChanged
     #endregion
 
     /// <summary>The water of ships is simulated: only that can burst into a room or close over a ship.</summary>
-    internal bool SimulatesShips => hullWater && hullDetail != HullWaterDetail.Light;
+    internal bool SimulatesShips => hullWater && hullDetail >= HullWaterDetail.Normal;
 
     #region Presets
 
@@ -389,9 +390,9 @@ public class Config : INotifyPropertyChanged
             LocalLights = q == 0 ? LocalLightsMode.Surface : LocalLightsMode.Full;
             LocalLightCount = q switch { 0 => 8f, 1 => 12f, 2 => 16f, _ => 32f };
             LocalLightShadows = q >= 2;
-            HullWater = q >= 2;
-            HullDetail = q >= 3 ? HullWaterDetail.Fine : HullWaterDetail.Normal;
-            OtherShips = q >= 3 ? 7f : 4f;
+            HullWater = true;
+            HullDetail = q switch { 0 => HullWaterDetail.Simple, 1 => HullWaterDetail.Simple, 2 => HullWaterDetail.Normal, _ => HullWaterDetail.Fine };
+            OtherShips = q switch { 0 => 2f, 1 => 3f, 2 => 4f, _ => 7f };
             HullSpray = true;       // costs nothing without HullWater
             Splashes = true;
             DryRooms = true;

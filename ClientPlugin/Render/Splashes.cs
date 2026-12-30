@@ -82,8 +82,8 @@ public static class Splashes
     /// <summary>There are some in this frame.</summary>
     public static bool Any => count > 0 && !failed;
 
-    /// <summary>Widens rect by the pixels their foam and rings can be on (<see cref="SeaParts"/>).</summary>
-    public static void Cover(ref Vector4 rect, Vector3 up, ref Matrix viewProj, Vector2 screen)
+    /// <summary>Marks the pixels their foam and rings can be on.</summary>
+    public static void Mark(SeaParts parts, Vector3 up, ref Matrix viewProj, Vector2 screen)
     {
         if (failed)
             return;
@@ -92,7 +92,9 @@ public static class Splashes
             Vector4 at = rows[4 * i + 1], u = rows[4 * i + 2];
             float reach = Splash.Reach(u.W, rows[4 * i + 3].W, at.W);
             Vector3 x = new Vector3(u.X, u.Y, u.Z) * reach, z = Vector3.Cross(up, x);
+            Vector4 rect = SeaParts.None;
             SeaParts.Cover(ref rect, new Vector3(at.X, at.Y, at.Z), x, up * (swell + 1), z, ref viewProj, screen);
+            parts.Mark(rect);
         }
     }
 

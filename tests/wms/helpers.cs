@@ -100,10 +100,10 @@ static bool ShipWaterFailed { get { return (bool)Static("Render.HullFluid", "Fai
 [MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
 class Driver : MySessionComponentBase
 {
-    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; public double Way; double t;
+    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; public double Way; public bool Real; double t;
     // The game tells session components apart by name and priority: a driver of an earlier scene would keep this one out
     public Driver() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
-    // Eye, Target: a camera that goes along, in the boat's level frame
+    // Eye, Target: a camera that goes along, in the boat's level frame. Real: a ship, no station: for the game, too, she goes that fast
     public override void UpdateBeforeSimulation()
     {
         if (Grid == null || Grid.MarkedForClose) { Grid = null; return; }
@@ -114,6 +114,7 @@ class Driver : MySessionComponentBase
         level = MatrixD.CreateWorld(middle + up * (Place.Translation - middle).Length(), Vector3D.Normalize(Vector3D.Reject(level.Forward, up)), up);
         Grid.PositionComp.SetWorldMatrix(MatrixD.CreateTranslation(-Middle) * MatrixD.CreateRotationX(0.10 * wild * Math.Sin(1.1 * t)) * MatrixD.CreateRotationZ(0.05 * wild * Math.Sin(0.8 * t))
             * MatrixD.CreateTranslation(0, 0.4 * wild * Math.Sin(0.9 * t), 0) * level);
+        if (Real && Grid.Physics != null) { Grid.Physics.LinearVelocity = (Vector3)(level.Right * (Speed * Math.Min(1, t / 2))); Grid.Physics.AngularVelocity = Vector3.Zero; }      // she lies along the place's x
         if (Eye == null || Target == null) return;
         MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, Vector3D.Transform(Eye.Value, level));
         MySpectatorCameraController.Static.SetTarget(Vector3D.Transform(Target.Value, level), Place.Up);

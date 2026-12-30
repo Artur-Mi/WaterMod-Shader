@@ -25,6 +25,7 @@ class Scene:
     bow_wave: bool = False             # M8 step 5: a boat under way pushes the drawn sea, one at rest does not
     light_water: bool = False          # with bow_wave: the ship's water without the simulation, then beside the simulated one: pictures and frame rates
     fleet: bool = False                # contact step 3: four boats under way, with water at one and at all of them: what they have, pictures, frame rates
+    fast: bool = False                 # contact step 3: a real ship at more than 10 m/s, where the mod makes a wake by itself: it shows only without ours
     no_black: bool = False             # no black pixels in several pictures while the waves pass (only where nothing else is black)
     sea_waves: bool = False            # the FFT waves are drawn; also a picture and the cost with the simple ones
     open_boat: bool = False            # M8 step 4: an open boat at rest and under way: no sea inside it
@@ -63,6 +64,7 @@ SCENES = [
     Scene("bowwave", "a boat under way pushes the sea (M8 step 5)", (-16, 7, 17), (4, 0, 0), boat=True, settings="HullWater=true;HullDetail=Normal", bow_wave=True, hull_ms=6.5, groups=("hull", "ships")),
     Scene("lightwave", "a boat's waves and foam without the simulation, beside the simulated ones (contact step 3)", (-16, 7, 17), (4, 0, 0), boat=True, settings="HullWater=true;HullDetail=Light", bow_wave=True, light_water=True, hull_ms=1.5, groups=("hull", "ships")),
     Scene("fleet", "four boats under way: each has waves and foam of its own, and none of the mod's (contact step 3)", (-16, 7, 17), (4, 0, 0), boat=True, settings="HullWater=true;HullDetail=Normal;OtherShips=3", fleet=True, groups=("hull", "ships")),
+    Scene("fastship", "a boat at 15 m/s, where the mod makes its own wake: none of it shows with ours (contact step 3)", (-16, 7, 17), (4, 0, 0), boat=True, settings="HullWater=true;HullDetail=Light;OtherShips=3", fast=True, groups=("hull", "ships")),
     Scene("dryroom", "a watertight room half under water: its window, its door (M8 step 4)", (-2.5, 0.3, 0), (6, 0.3, 0), dry_room=True, groups=("hull", "underwater")),
     Scene("flooding", "a room that fills through its door, drains, and fills when a block breaks (M8 step 7b)", (-2.5, 1.2, 0), (6, -1.2, 0), settings="HullWater=true", flooding=True, groups=("hull", "underwater")),
     Scene("waterhole", "a room with a hole at the waterline: the sea runs in without a gap (M8 step 7b)", (1.5, 1.4, 0.8), (-6, -0.5, 0), settings="HullWater=true", water_hole=True, hole=(0, 2, 2), groups=("hull", "underwater")),

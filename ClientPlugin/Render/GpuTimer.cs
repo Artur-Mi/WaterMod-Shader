@@ -269,6 +269,14 @@ public static class GpuTimer
 
     /// <summary>The same of the ships with light water, for a frame: their steps are spread over several.</summary>
     public static volatile float LastFleetMs;
+    /// <summary>Of the last frame: into how many pieces the sea was cut, and how much of the screen was drawn with a ship's code (0..1).</summary>
+    public static volatile int LastPieces;
+    public static volatile float LastShipShare;
+    public static void Pieces(int count, float ships)
+    {
+        LastPieces = count;
+        LastShipShare = ships;
+    }
 
     /// <param name="i">0, 1: a half of a step; 2: the ships with light water</param>
     private static double CollectHull(MyRenderContext rc, Slot slot, int i, long frequency)
@@ -300,7 +308,7 @@ public static class GpuTimer
         LastFleetMs = hullCount[2] > 0 ? (float)(hullSum[2] / hullCount[2]) : 0;
         string fleet = Fleet.TakeCounts(out int steps);
         if (hullCount[2] > 0)
-            Log.Info($"GPU Fleet: {fleet}, {steps / seconds:F0} steps a second, {LastFleetMs:F3} ms a frame, at most {hullMax[2]:F3}; {LastFps:F1} frames per second");
+            Log.Info($"GPU Fleet: {fleet}, {steps / seconds:F0} steps a second, {LastFleetMs:F3} ms a frame, at most {hullMax[2]:F3}; a ship's code on {100 * LastShipShare:F0} % of the screen, {LastPieces} pieces; {LastFps:F1} frames per second");
         Array.Clear(hullSum, 0, 3);
         Array.Clear(hullMax, 0, 3);
         Array.Clear(hullCount, 0, 3);

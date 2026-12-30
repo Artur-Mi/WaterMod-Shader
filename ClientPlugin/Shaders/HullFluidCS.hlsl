@@ -2117,6 +2117,8 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
     float2 t = c + 0.5 - float2(FoamBoxU.z, FoamBoxV.z);
     float2 b = (FoamBoxU.xy * t.x + FoamBoxV.xy * t.y) * (FOAM_TEXEL * FOAM_TEXEL), size = N.xz * Dx;
     float inside = saturate(min(min(b.x, size.x - b.x), min(b.y, size.y - b.y)) / 1.5);
+    // Beyond the box there is only what fades: most of the map
+    [branch] if (inside <= 0 && !FELL) { New[c] = old * exp(-FoamParams.w / float2(FoamFade, FoamFade * 0.5)); return; }
     int i = 2 * (c.x + FOAM_N * c.y);
     float2 now = float2(FoamSum[i], FoamSum[i + 1]) / 256.0;
     // The sea that closes over a wreck or a ship is white all over: at its thickest some water shows between, or it looks like snow. As the sea calms it opens into a web, and fades from there

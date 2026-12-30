@@ -32,7 +32,7 @@ namespace FluidBox
             csThrow = gpu.Compile(f, "K_LTHROW"); csDrops = gpu.Compile(f, "K_LDROPS");
             draft = gpu.Structured<float>(N * N); push = gpu.StructuredStride(16, N * N, null); lines = gpu.StructuredStride(8, N * N, null);
             heights = gpu.Structured<float>(N * N); waves = gpu.StructuredStride(16, N * N, null);
-            churn = gpu.Structured<int>(N * N); churnBefore = gpu.Structured<int>(N * N); bow = gpu.Structured<int>(2);
+            churn = gpu.Structured<int>(N * N); churnBefore = gpu.Structured<int>(N * N); bow = gpu.Structured<int>(6);
             foreach (var b in new[] { heights, waves, churn, churnBefore, fluid.Diffuse, fluid.WCounter }) b.Clear();
             cb = gpu.Constants<LightConstants>();
         }
@@ -69,18 +69,23 @@ namespace FluidBox
             gpu.SetConstants(cb, ref lay.K);
             int g = N / 8;
             Run(csDraft, g, g, new ShaderResourceView[0], draft.Uav);
+            timer?.Mark("hull: draft");
             bow.Clear();
             Run(csPush, g, g, new[] { draft.Srv }, push.Uav, bow.Uav);
+            timer?.Mark("hull: push");
             Run(csSource, g, g, new[] { push.Srv, heights.Srv, churn.Srv, bow.Srv }, lines.Uav);
-            timer?.Mark("hull");
+            timer?.Mark("hull: source");
             Run(csRows, N, 1, new ShaderResourceView[0], lines.Uav);
-            Run(csColumns, N, 1, new ShaderResourceView[0], lines.Uav, waves.Uav);
+            timer?.Mark("waves: rows");
+            Run(csColumns, N / 2, 1, new ShaderResourceView[0], lines.Uav, waves.Uav);
+            timer?.Mark("waves: columns");
             Run(csBack, N, 1, new[] { lines.Srv }, heights.Uav);
-            timer?.Mark("waves");
+            timer?.Mark("waves: back");
             (churn, churnBefore) = (churnBefore, churn); churn.Clear();
             Run(csDrops, s.WhitePool / 256, 1, new[] { heights.Srv, churnBefore.Srv, bow.Srv }, fluid.Diffuse.Uav, churn.Uav);
+            timer?.Mark("drops: move");
             Run(csThrow, g, g, new[] { heights.Srv, push.Srv }, fluid.Diffuse.Uav, fluid.WCounter.Uav);
-            timer?.Mark("drops");
+            timer?.Mark("drops: throw");
             timer?.End();
         }
 

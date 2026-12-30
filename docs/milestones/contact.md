@@ -5,7 +5,7 @@ foam does not cut anymore." No milestone of its own number: like [the sea's surf
 [M8](m8-hull-water.md), before the release (M9).
 
 **Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin,
-first for one ship at a time (`HullDetail` Light), now for up to eight (C10; four boats at once played in the game the same day, `fleet`). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. No preset sets it yet, and the user has not said whether it looks right. The other steps are not begun.
+first for one ship at a time (`HullDetail` Light), now for up to eight (C10; four boats at once played in the game the same day, `fleet`). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. The user accepts the look ("Lgtm", 2026-12-30). Since the same day a cheap variant is on with the presets Low and Medium, and four light ships cost 6 fps instead of 12; those presets themselves have not been played yet. The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -162,8 +162,9 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
 
 - **Which:** those within 200 m of the camera that touch the sea, are at least 6 m long and go faster than 2.5 m/s; of more than `OtherShips` the fastest, widest, nearest. One that stops keeps her place for 5 s, until her waves have run out. What hangs on a
   larger ship by a rotor or a connector is no ship of its own (`HullShape.Others`, `FollowedShip`).
-- **The first ship** gets the simulation, or the light water with `HullDetail` Light. When another becomes the first one, her waves run out on one side while they rise on the other, and her foam stays.
-- **Steps:** 30 a second for each ship, 15 when she is more than 60 m off; at most two ships step in one frame, the most overdue first. With more than that to do the steps get longer and nobody stands still.
+- **The first ship** gets the simulation, or the light water with `HullDetail` Light or Simple. When another becomes the first one, her waves run out on one side while they rise on the other, and her foam stays.
+- **Steps:** 30 a second for each ship, 15 when she is more than 60 m off, 10 while nothing of her water is on the screen; at most two ships step in one frame, the most overdue first. With more than that to do the steps get longer and nobody stands still.
+- **The cheap variant** (`HullDetail` Simple, set by Low and Medium): the same waves and foam with 20 steps a second, without spray in the air and bubbles seen from below. On all presets a ship more than 60 m off is made that way, too. It is no grid of its own, so a ship goes from one to the other without a seam.
 - **In the sea:** the waves and foam of each lie in one layer of two stacks of pictures (`Fleet.hlsli`, t32 and t33). The shader looks at a ship's layer only inside her box and her foam map, so seven ships far apart cost little more than one.
 - **The mod's flat wake foam** is left out at each of these ships and stays at all others. The hiding holds on for a quarter of a second: the render side says anew in each frame which ships have foam, and a sprite the mod makes in
   the moment in between would show for a whole second.
@@ -306,3 +307,31 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   - How it looks is for the user to say.
 
 ![In the game: no water of ours at the ships, one ship, all four from above and from near](img/contact-fleet-game.jpg)
+
+- **2026-12-30, cheaper, and a cheap variant** ("test a fast ship and see if it's possible to optimize", "If it continues expensive, make a cheap variant for low settings, and use it on [...] distant ships too").
+  - *The same picture for less, offline:* a step of a light ship costs 0.28 ms, 0.40 to 0.45 before: only cells near a pushing hull are gathered, noise is made only where water churns, and half of the columns are mirrored. A ship's code is drawn only where her foam can lie: 34 % of the
+    screen for a boat that goes almost straight, 54 before; nothing is won in a tight turn. Heights and foam are the same.
+  - *Fewer steps* change nothing one can measure: 30, 20 and 10 a second give 435, 443 and 438 m2 of foam and the same heights.
+  - *The cheap variant* (`HullDetail` Simple): 20 steps a second and no spray. Low and Medium have it now, where ships had no water of ours at all. Ships over 60 m off have it on every preset, with 15 steps, and 10 while nothing of them is on the screen.
+  - *Tried and dropped:* a pass that gathers all ships' waves and foam before the sea ([decisions.md](../decisions.md)).
+  - *In the game* (`fleet`, passed; the same view as in the table above, three turns, the middle one):
+
+  | Water at the ships | fps | each turn | the sea's GPU time | fps lost, and in the run before |
+  |---|---|---|---|---|
+  | none | 58.8 | 56.4 to 60.8 | 6.77 ms | |
+  | one light | 56.4 | 56.0 to 56.8 | 7.18 ms | 2, before 7 |
+  | all four light | 54.8 | 52.4 to 54.8 | 7.33 ms | |
+  | all four simple | 52.8 | 52.8 each | 7.38 ms | |
+  | all four light, no spray | 52.0 | 52.0 to 57.2 | 7.33 ms | |
+  | those three together (nine turns) | 52.8 | 52.0 to 57.2 | | 6, before 12 |
+  | one simulated | 48.8 | 48.4 to 53.2 | 7.21 ms | 10, before 12 |
+  | one simulated, three light | 48.0 | 46.4 to 48.8 | 7.45 ms | 11, before 17 |
+
+  - The three ways with four ships draw nearly the same thing from up there, as most boats are over 60 m off: what they differ by is chance, 3 to 5 fps from turn to turn. The GPU's clock says the same of the gain: the steps of four ships take 0.75 ms a frame, 1.41 before, and
+    they add 0.6 ms to the sea, 1.2 before. That is worth 4 to 5 fps; the rest may be the spray that is no longer drawn at far ships, or chance.
+  - With one ship near the camera the steps took 0.38 ms a frame light and 0.20 ms simple (`fastship`).
+  - Steps a second in the game: 30 near, 15 far off, 10 out of view, and the water kept the game's time in each (1.01, 1.01, 1.02). None of the 1200 wake sprites made in five seconds showed at the boats.
+  - *A fast ship* (`fastship`, 15 m/s, a ship of the game's physics): the mod made 8 to 15 wake sprites of its own at a time; none showed with light, simple or simulated water, 6.7 without ours. **But the test was wrong:** the game's physics had her going sideways while she moved ahead, so our water was made
+    for a ship that slides, and those pictures say nothing about the look. Mended, with a check that both agree; **not played since**. Offline at 15 m/s she makes 786 m2 of foam, 488 at 10 m/s, and waves as high.
+
+![In the game: four light ships, and the same with the cheap variant](img/contact-cheap-game.jpg)

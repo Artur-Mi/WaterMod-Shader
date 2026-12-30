@@ -11,7 +11,13 @@ namespace FluidBox
     {
         public static void Run(Action<string, double, double, string> say)
         {
-            const double radius = 60000, dt = 1.0 / 30, speed = 12, turn = 0.35, height = 1.5;
+            Sail(0.35, "a ship in a turn", say);
+            Sail(0.03, "a ship going almost straight", say);
+        }
+
+        static void Sail(double turn, string what, Action<string, double, double, string> say)
+        {
+            const double radius = 60000, dt = 1.0 / 30, speed = 12, height = 1.5;
             const float pace = 0.04f, scale = 3;
             var centre = new Vector3D(1e6, -2e6, 5e5);
             var tide = Vector3D.Up;
@@ -42,6 +48,7 @@ namespace FluidBox
             Vector3D still = centre + up0 * radius;
             double middle = 0, velocity = 0, draft = 0, drift = 0, jump = 0, sunX = 0, sunZ = 0, movedX = 0, movedZ = 0, furthest = 0;
             Afloat its = default;
+            var lays = new System.Collections.Generic.List<HullBox.Lay>();
             for (int i = 0; i < 600; i++)
             {
                 double t = i * dt, timer = water.WaveTimer + pace * 60 * t;
@@ -51,6 +58,8 @@ namespace FluidBox
                 var ship = new HullState(1, 1, field, 0, world, v, spin, new Vector3I(1, 0, 0), new Vector3I(0, 1, 0));
                 if (i == 0 && !box.LayOut(ship, water, world, false, out _, out _, out _) || !box.Place(ship, water, world)) { say("the light water has no box", 1, 0, "wrong"); return; }
                 box.Step(ship, water, world, timer);
+                box.PlaceFoam((float)dt);
+                lays.Add(box.Last);
                 its = box.Float(ship, water, world, timer);
                 Vector3D mid = Vector3D.Transform(solid, world), next = Vector3D.Transform(solid, later), to = mid - box.Corner, way = (next - mid) / 1e-3;
                 middle = Math.Max(middle, Math.Max(Math.Abs(Vector3D.Dot(to, box.X) - its.Middle.X), Math.Abs(Vector3D.Dot(to, box.Z) - its.Middle.Y)));
@@ -68,6 +77,8 @@ namespace FluidBox
                 drift = Math.Max(drift, Math.Sqrt((gx - sunX) * (gx - sunX) + (gz - sunZ) * (gz - sunZ)));
                 furthest = Math.Max(furthest, Math.Max(Math.Abs(lay.K.ShipAt.X - 128), Math.Abs(lay.K.ShipAt.Y - 128)));
             }
+            PartsCheck.Trail(box, lays, dt, what, say);
+            if (turn < 0.1) return;
             say($"the light water's ship ({its.Length:0.0} x {its.Beam:0.0} m): length and beam", Math.Abs(its.Length - 20) + Math.Abs(its.Beam - 7.5), 0.6, "m");
             say("the light water's ship: her middle in the box", middle, 0.01, "m");
             say("the light water's ship: how she goes through the water", velocity, 0.1, "m/s");

@@ -96,6 +96,8 @@ Since then Low has the soft shade in the water, too: 0.2 to 0.35 ms offline. In 
 Since then the foam and waves at a ship cost 59 % less to draw offline ([contact.md](milestones/contact.md#progress-log)); worked out: 3 to 4 fps more beside the boat, on every preset with ship water. Played once since (`lightwave`): 71 fps without the ship's water, 56 with the simulation, 64 with the light water. The sea without a ship was slower in that run too, so the gain is not proven in the game.
 
 **More ships** (`OtherShips`, 2026-12-30): offline, drawing eight ships' light water costs 0.94 ms more than one ship's at most, and a step of each about 0.7 ms in the game, 30 a second near the camera and 15 beyond 60 m. In the game (`fleet`, four boats seen from above): 61 fps without ships' water, 54 with one light ship, 49 with four, 48 with one simulated, 44 with one simulated and three light ([contact.md](milestones/contact.md#all-ships)).
+Made cheaper the same day and played again: 59 without, 56 with one light ship, 53 with four, 49 with one simulated, 48 with one simulated and three light. So four ships cost 6 fps, 12 before. Single turns wander by 3 to 5 fps.
+**Low and Medium** have ships' water since then, too (`HullDetail` Simple, at most 2 and 3 more ships): not measured on those presets in the game; offline four ships add 0.6 to 0.7 ms to Low's sea.
 
 ## Where the time goes, and what could cut it
 
@@ -106,8 +108,9 @@ refraction-set pixel shader on every water pixel; SSR and caustics ~0.4 ms each.
 - ~~SSR at half resolution in its own pass~~: built 2026-12-28 as a small copy to look into, not a pass of its own; in the game
   1.0 to 1.6 ms at the High preset, 2.4 to 4 before ([sea-surface.md](milestones/sea-surface.md#the-mirror-in-a-small-copy-2026-12-28));
 - ~~a depth-only water pre-pass~~, ~~a cheaper caustic pattern~~: built 2026-12-28;
-- ~~a cheaper pattern of foam at ships~~: built 2026-12-30. What a ship still adds is spread thin (0.4 ms the waves, 0.3 the foam's light, astern of the boat). The rectangle drawn with a ship's code covers the
-  whole foam map, 128 m a side: one that covers only where foam can lie would spare a part of the screen it.
+- ~~a cheaper pattern of foam at ships~~: built 2026-12-30. What a ship still adds is spread thin (0.4 ms the waves, 0.3 the foam's light, astern of the boat).
+- ~~a ship's code only where foam can lie, not on the whole foam map~~: built 2026-12-30 (`HullBox.Leave`, `SeaParts.Mark`): offline 34 % of the screen instead of 54 for a boat that goes almost straight, no less in a tight turn;
+- a small pass that gathers all ships' waves and foam before the sea is lit: tried offline 2026-12-30 and taken out again ([decisions.md](decisions.md)).
 
 From M7: the glow in the water is the expensive part (~0.9–1.6 ms above, ~2.6 ms under water). Fewer pieces and
 shadow taps per ray would cut it at the price of coarser shadow shafts. The half-resolution glow was tried and rejected

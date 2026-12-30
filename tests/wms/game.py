@@ -632,10 +632,57 @@ Console.Write(string.Join("|", Boats.Select((b, i) => "boat" + (i + 1) + "=" + W
 FLEET_SLIPS = WAKE[:WAKE.index("var middle = Boat")] + """
 int slips = 0; for (int i = 0; i < 300; i++) { slips += Boats.Count(b => seen(b.PositionComp.WorldAABB.Center) > 0); yield return null; } Console.Write("slips=" + slips);
 """
-FLEET_WAYS = {"none": "HullWater=false", "one light": "HullWater=true;HullDetail=Light;OtherShips=0", "all light": "HullWater=true;HullDetail=Light;OtherShips=3",
-              "one simulated": "HullWater=true;HullDetail=Normal;OtherShips=0", "one simulated, three light": "HullWater=true;HullDetail=Normal;OtherShips=3"}
-FLEET_WANTED = {"none": "none none none none", "one light": "light none none none", "all light": "light light light light",
+FLEET_WAYS = {"none": "HullWater=false", "one light": "HullWater=true;HullDetail=Light;OtherShips=0;HullSpray=true", "all light": "HullWater=true;HullDetail=Light;OtherShips=3;HullSpray=true",
+              "all simple": "HullWater=true;HullDetail=Simple;OtherShips=3;HullSpray=true", "all light, no spray": "HullWater=true;HullDetail=Light;OtherShips=3;HullSpray=false",
+              "one simulated": "HullWater=true;HullDetail=Normal;OtherShips=0;HullSpray=true", "one simulated, three light": "HullWater=true;HullDetail=Normal;OtherShips=3;HullSpray=true"}
+FLEET_WANTED = {"none": "none none none none", "one light": "light none none none", "all light": "light light light light", "all simple": "light light light light",
                 "one simulated": "simulated none none none", "one simulated, three light": "simulated light light light"}
+
+
+# The boat as a ship of the game's own physics, 15 m/s fast, once round a circle of 300 m in two minutes. The camera goes along
+FAST = """
+Boat.OnConvertToDynamic(); yield return null;
+var driver = new Driver { Grid = Boat, Place = Place($place$), Middle = new Vector3D(8.75, 0.25, 2.5), Speed = 15, Radius = 300, Wild = 0, Real = true, Eye = $eye$, Target = $target$ };
+MySession.Static.RegisterComponent(driver, MyUpdateOrder.BeforeSimulation, 0); AppDomain.CurrentDomain.SetData("wms-driver", driver); for (int i = 0; i < 240; i++) yield return null;
+"""
+# The mod's own list of the wake it has made at this boat, in every tick for five seconds: how many sprites there were, and how many of them would show
+MODS_WAKE = """
+object its = null; foreach (var c in Boat.Components) if (c.GetType().Name == "WaterPhysicsComponentGrid") its = c;
+if (its == null) throw new Exception("the mod has no water physics on the boat");
+int made = 0, show = 0; float speed = 0; double slides = 0; var at = Boat.WorldMatrix.Translation;
+for (int i = 0; i < 300; i++)
+{
+    if (i > 0) { slides = Math.Max(slides, ((Boat.WorldMatrix.Translation - at) * 60 - Boat.Physics.LinearVelocity).Length()); at = Boat.WorldMatrix.Translation; }
+    var all = Get(its, "_wakes") as System.Collections.IList;
+    if (all != null) lock (all) foreach (var w in all) { if (w == null) continue; made++; if (((VRageRender.MyBillboard)Get(w, "Billboard")).Color.W > 0.001f || ((Vector4)Get(w, "_initialColor")).W > 0.001f) show++; }
+    speed = Math.Max(speed, Boat.Physics.LinearVelocity.Length()); yield return null;
+}
+Console.Write("made=" + N(made / 300f) + "|show=" + N(show / 300f) + "|speed=" + N(speed) + "|slides=" + N((float)slides) + "|water=" + WaterOf(Boat) + "|failed=" + ShipWaterFailed);
+"""
+
+
+def _fast_ship(mcp, scene, folder):
+    """(faults, numbers): a ship so fast that the mod makes a wake by itself: its sprites show only where the sea has no foam of ours at her. Pictures of each way."""
+    faults, now = [], {}
+    views = (("over", (-30, 45, 50), (-22, 0, 0)), ("near", scene.eye, scene.target), ("astern", (-45, 6, 6), (0, 0, 0)))
+    mcp.run(FAST, timeout=40, place=scene.place, eye=views[0][1], target=views[0][2])
+    for way, pairs, wanted in (("light", "HullWater=true;HullDetail=Light", "light"), ("simple", "HullWater=true;HullDetail=Simple", "light"),
+                               ("simulated", "HullWater=true;HullDetail=Normal", "simulated"), ("off", "HullWater=false", "none")):
+        mcp.run(SET, timeout=20, pairs=pairs)
+        mcp.run(WAIT, timeout=90, ticks=600)
+        state = _told(mcp, MODS_WAKE)
+        now["mod's sprites, " + way] = f"{state['made']} made, {state['show']} show"
+        now["speed"], now["slides"] = state["speed"], state["slides"]
+        if float(state["slides"]) > 5: faults.append(f"{way}: she goes another way than her physics say, {state['slides']} m/s apart: the test is wrong")
+        if state["failed"] == "True": return faults + ["the water of the ships switched itself off"], now
+        if state["water"] != wanted: faults.append(f"{way}: the boat has {state['water']} water")
+        if float(state["made"]) <= 0: faults.append(f"{way}: the mod made no wake at {state['speed']} m/s: nothing is tested")
+        if wanted != "none" and float(state["show"]) > 0: faults.append(f"{way}: of the mod's own wake {state['show']} sprites show")
+        if wanted == "none" and float(state["show"]) <= 0: faults.append("without our foam the mod's own wake does not show either")
+        for view, eye, target in views:
+            mcp.run(ALONG, timeout=30, eye=eye, target=target)
+            (folder / f"{view}_{way}.jpg").write_bytes(mcp.picture())
+    return faults, now
 
 
 def _fleet(mcp, scene, folder):
@@ -646,7 +693,7 @@ def _fleet(mcp, scene, folder):
     views = (("over", (-8, 52, 62), (-8, 0, 0)), ("near", scene.eye, scene.target), ("astern", (-82, 7, 6), (-30, 0, 0)))
     mcp.run(FLEET, timeout=90, place=scene.place)
     mcp.run(CRUISE, timeout=20, place=scene.place, eye=views[0][1], target=views[0][2])
-    for way in ("one simulated, three light", "all light", "one simulated", "one light", "none"):
+    for way in ("one simulated, three light", "all light", "all simple", "one simulated", "one light", "none"):
         mcp.run(SET, timeout=20, pairs=ways[way])
         mcp.run(WAIT, timeout=120, ticks=1100)               # the shapes are read one after the other, and foam gathers
         state = _told(mcp, FLEET_WATER)
@@ -665,6 +712,14 @@ def _fleet(mcp, scene, folder):
         if way == "all light":
             now.update(x.split("=", 1) for x in mcp.run(WATER_TIME, timeout=60).split("|"))
             if not 0.9 < float(now["water_time"]) < 1.1: faults.append("the light water does not keep up with the game")
+            # Further off it takes fewer steps, and out of view fewer still, and keeps up all the same
+            for name, eye, target, most in (("far", (-8, 70, 130), (-8, 0, 0), 17), ("out of view", (-8, 52, 62), (-8, 60, 200), 12)):
+                mcp.run(ALONG, timeout=30, eye=eye, target=target)
+                mcp.run(WAIT, timeout=30, ticks=120)
+                its = dict(x.split("=", 1) for x in mcp.run(WATER_TIME, timeout=60).split("|"))
+                now["steps, " + name] = f"{its['steps_a_second']} a second, water time {its['water_time']}"
+                if float(its["steps_a_second"]) > most: faults.append(f"{name}: {its['steps_a_second']} steps a second, at most {most} are wanted")
+                if not 0.9 < float(its["water_time"]) < 1.1: faults.append(f"{name}: the light water does not keep up with the game")
         for view, eye, target in views:
             mcp.run(ALONG, timeout=30, eye=eye, target=target)
             (folder / f"{view}_{way.replace(', ', '_').replace(' ', '_')}.jpg").write_bytes(mcp.picture())
@@ -675,7 +730,7 @@ def _fleet(mcp, scene, folder):
         rows = []
         for turn in range(3):                                # they take turns, each time in another order
             order = names[turn:] + names[:turn] if turn != 1 else names[::-1]
-            rows += [x.split() for x in mcp.run(FLEET_COST, timeout=180, order=",".join(ways[n].replace(";", "+").replace("=", "!") for n in order)).strip("|").split("|")]
+            rows += [x.split() for x in mcp.run(FLEET_COST, timeout=240, order=",".join(ways[n].replace(";", "+").replace("=", "!") for n in order)).strip("|").split("|")]
     finally:
         mcp.run(FPS, fps=60)
     for name, way in ways.items():
@@ -1821,7 +1876,7 @@ def run(mcp, scene, log):
     try:
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
-            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave or scene.fleet)
+            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave or scene.fleet or scene.fast)
         if scene.sinking:
             mcp.run(LINER if scene.liner else FERRY, timeout=90, place=scene.place)
         if scene.dry_room or scene.flooding or scene.water_hole:
@@ -1885,6 +1940,10 @@ def run(mcp, scene, log):
                 now.update(numbers)
         if scene.bow_wave:
             wrong, numbers = _bow_wave(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.fast:
+            wrong, numbers = _fast_ship(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.fleet:

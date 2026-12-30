@@ -1,7 +1,7 @@
 # Water Mod Shader: plan
 
 Status (2026-12-28): M0–M7 built. M7 has a few cost checks left before it is closed. M8 (hull water) has begun:
-the bow wave is drawn (`HullWater`, on from High since 2026-12-28); so are the foam trail and the spray; the user has not confirmed the look. M9 (hardening and release) is not planned step by step yet.
+the bow wave is drawn (`HullWater`, on from High since 2026-12-28, on Low and Medium in a cheap variant since 2026-12-30); so are the foam trail and the spray; the user has not confirmed the look. M9 (hardening and release) is not planned step by step yet.
 Targets: Space Engineers 1.210.014, the Water Mod (Steam Workshop 2200451495; the copy studied here is V3.22), a Pulsar
 client plugin.
 
@@ -49,7 +49,7 @@ times; a strip of sea in a window's waterline is still too dark: [sea-surface.md
 
 Next, asked for by the user on 2026-12-30: the contact of the water with people, ships and land, in place of the white
 ribbon of foam, and waves and foam at ships without the simulation, for weaker graphics cards. The second is in the
-plugin, now for up to eight ships at once (`OtherShips`; four at once played in the game: three more ships cost 5 fps) and in place of the simulation at the first (`HullDetail` Light): 10 fps beside a boat where the simulation costs 19 (drawing it was made cheaper since: it works in the game, a gain in fps is not proven there); the first is not begun: [contact.md](docs/milestones/contact.md).
+plugin, now for up to eight ships at once (`OtherShips`; four light ones at once cost 6 fps in the game), in a cheap variant on Low and Medium and far off, and in place of the simulation at the first (`HullDetail` Light): 10 fps beside a boat where the simulation costs 19 (drawing it was made cheaper since: it works in the game, a gain in fps is not proven there); the first is not begun: [contact.md](docs/milestones/contact.md).
 
 Every check that is still open, from all milestones, is collected in
 [docs/known-issues.md](docs/known-issues.md#not-yet-verified-in-game).
