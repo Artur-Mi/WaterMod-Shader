@@ -16,7 +16,7 @@ namespace ClientPlugin.Bridge;
 
 /// <summary>
 /// M8 step 3, game thread: picks the ship whose water is simulated (D7: the fastest, widest, nearest one that touches the
-/// sea) and reads its blocks into a <see cref="HullField"/> (D9). Only the list of blocks is taken on the game thread; the
+/// sea) and the <see cref="Others"/> that make waves, and reads their blocks into a <see cref="HullField"/> (D9). Only the list of blocks is taken on the game thread; the
 /// volume is worked out on another one. Runs only while something wants it. Fails alone: an error switches it off for the
 /// session.
 /// </summary>
@@ -24,20 +24,18 @@ public static class HullShape
 {
     private const double MaxDistance = 200;         // m from the camera (D7)
     private const float LeastLength = 6;            // m: smaller hulls need finer cells than there is time for (D8)
-    private const int KeepTicks = 180, LookEvery = 30, RebuildEvery = 60;
+    private const int KeepTicks = 180, LookEvery = 30;
     private const float SwitchScore = 1.25f;        // another ship must be this much more worth it
 
     private static volatile HullState current;
     public static HullState Current => current;
 
     private static bool failed;
-    private static int tick, chosenAt, builtAt;
-    private static MyCubeGrid grid;
+    private static int tick, chosenAt;
+    private static HullState first;     // what Current becomes at the end of this tick
+    private static FollowedShip its;
+    private static MyCubeGrid grid;     // its
     private static long planetId;
-    private static Vector3I up, ahead;
-    private static MatrixD lastWorld;
-    private static bool haveLast;
-    private static uint renderId;
     private static Plunge plunge;
     private static Fall fall;
     private static bool fell;           // the box that is there now came for a fall
@@ -46,17 +44,6 @@ public static class HullShape
     private static int plunges;
     private static float lastSwell = float.NaN;      // a tick ago; NaN: not known, for a ship just found
 
-    // The volume being built. Everything a build needs goes in with it, so a late one of another ship is recognised.
-    private sealed class Build
-    {
-        public MyCubeGrid Grid;
-        public int Blocks, UpAxis;
-        public HullField Field;
-        public Exception Error;
-        public volatile bool Done;
-    }
-    private static Build building, built;
-
     private static readonly List<MyEntity> found = new List<MyEntity>();
     private static Func<MyCubeTopology, MyBlockOrientation, ListReader<Vector3>> corners;
     private static readonly Dictionary<(MyCubeTopology, Base6Directions.Direction, Base6Directions.Direction, int), byte[]> coverages =
@@ -64,22 +51,27 @@ public static class HullShape
 
     public static void Clear()
     {
-        Drop();
-        failed = false;
+        DropAll();
+        failed = othersFailed = false;
         tick = 0;
     }
 
     private static void Drop()
     {
-        current = null;
+        first = null;
+        its = null;
         grid = null;
-        building = built = null;
-        haveLast = false;
-        renderId = uint.MaxValue;
         plunge = default;
         fall = default;
         fell = false;
         lastSwell = float.NaN;
+    }
+
+    private static void DropAll()
+    {
+        Drop();
+        DropOthers();
+        current = null;
     }
 
     /// <summary>The water around all of it is simulated: it falls into the sea, or that closes over it. It stays the one until then.</summary>
@@ -101,14 +93,14 @@ public static class HullShape
             tick++;
             if (!wanted)
             {
-                if (grid != null || current != null) Drop();
+                if (grid != null || current != null || others.Count > 0 || othersNow.Length > 0) DropAll();
                 return;
             }
             UpdateInternal();
         }
         catch (Exception e)
         {
-            Drop();
+            DropAll();
             failed = true;
             Log.Error(e, "Reading the ship's hull failed; hull water has no ship for this session");
         }
@@ -120,10 +112,18 @@ public static class HullShape
         var waters = WaterModBridge.Current.Waters;
         if (camera == null || waters.Count == 0)
         {
-            Drop();
+            DropAll();
             return;
         }
         Vector3D eye = camera.Position;
+        FollowFirst(eye, waters);
+        FollowOthers(eye, waters);
+        // Last: a ship that is no longer the one is among the others by now, wherever between the two the render side looks
+        current = first;
+    }
+
+    private static void FollowFirst(Vector3D eye, IReadOnlyList<WaterSnapshot> waters)
+    {
         // One that goes under stays the one until the sea has closed over it, however deep it is by then
         if (grid != null && (grid.Closed || grid.MarkedForClose || !Busy && !Touches(grid, waters, out _) && !Falls(grid, waters, out _) || Score(grid, eye) <= 0))
             Drop();
@@ -135,9 +135,7 @@ public static class HullShape
             return;
 
         MatrixD world = grid.WorldMatrix;
-        Motion(world, out Vector3 velocity, out Vector3 spin);
-        lastWorld = world;
-        haveLast = true;
+        its.Motion(world, out Vector3 velocity, out Vector3 spin);
 
         bool touches = Touches(grid, waters, out var water);
         if (!touches && !Falls(grid, waters, out water))
@@ -150,13 +148,10 @@ public static class HullShape
         }
         planetId = water.PlanetId;
         Vector3D seaUp = Vector3D.Normalize(world.Translation - water.Center);
-        TurnAxes(world, seaUp, velocity);
-        UpdateField();
-        if (renderId == uint.MaxValue || tick % LookEvery == 0)
-            renderId = RenderRoot(grid);
-        if (built != null)
+        its.Update(world, seaUp, velocity, tick, true);
+        if (its.Field != null)
             FollowPlunge(water, world, seaUp, velocity, spin);
-        current = built == null ? null : new HullState(grid.EntityId, planetId, built.Field, renderId, world, velocity, spin, ahead, up,
+        first = its.Field == null ? null : new HullState(grid.EntityId, planetId, its.Field, its.RenderId, world, velocity, spin, its.Ahead, its.Up,
             Math.Max(plunge.Strength, fall.Strength), plunges, fell, !touches && !Busy);
     }
 
@@ -164,7 +159,8 @@ public static class HullShape
 
     private static void FollowPlunge(WaterSnapshot water, MatrixD world, Vector3D seaUp, Vector3 velocity, Vector3 spin)
     {
-        var field = built.Field;
+        var field = its.Field;
+        Vector3I up = its.Up;
         if (!HullBox.MaySink(field.Max - field.Min))
             return;
         float swell = 0;
@@ -237,10 +233,14 @@ public static class HullShape
         found.Clear();
         if (best == null)
             return;
+        // The one before it goes on as one of the others, and this one may have been one of them
+        var before = its;
         Drop();
+        its = Handed(best) ?? new FollowedShip(best);
         grid = best;
+        if (before != null && Allowed > 0 && !before.Grid.Closed)
+            others.Add(new Other { Ship = before, Until = tick + StayTicks });
         chosenAt = tick;
-        up = ahead = Vector3I.Zero;
         Log.Info($"Hull water: ship '{grid.DisplayName}', {grid.BlocksCount} blocks");
     }
 
@@ -301,121 +301,173 @@ public static class HullShape
         return false;
     }
 
-    // ---- how it moves and which way it points
+    // ---- the other ships (docs/milestones/contact.md, C10): their waves and foam need no simulation
 
-    private static void Motion(MatrixD world, out Vector3 velocity, out Vector3 spin)
+    private const int StayTicks = 300;              // after it stopped or left: its waves run out by then
+    private const float Sails = 2.5f;               // m/s, as LightShip
+    private sealed class Other
     {
-        if (grid.Physics != null && !grid.IsStatic)
-        {
-            velocity = grid.Physics.GetVelocityAtPoint(world.Translation);
-            spin = grid.Physics.AngularVelocity;
-            return;
-        }
-        // Moved by something else than the physics: what it did in this tick
-        velocity = spin = Vector3.Zero;
-        if (!haveLast)
-            return;
-        double rate = MyEngineConstants.UPDATE_STEPS_PER_SECOND;
-        velocity = (Vector3)((world.Translation - lastWorld.Translation) * rate);
-        spin = (Vector3)((Vector3D.Cross(lastWorld.Right, world.Right) + Vector3D.Cross(lastWorld.Up, world.Up) +
-                          Vector3D.Cross(lastWorld.Backward, world.Backward)) * (0.5 * rate));
-        if (velocity.LengthSquared() > 300 * 300)
-            velocity = spin = Vector3.Zero;         // put somewhere else
+        public FollowedShip Ship;
+        public int Until;
+    }
+    private static readonly List<Other> others = new List<Other>();
+    private static readonly List<MyCubeGrid> near = new List<MyCubeGrid>();
+    // Where the static ones were at the last look: some mods, and the tests, move those without the physics
+    private static Dictionary<long, Vector3D> seen = new Dictionary<long, Vector3D>(), seenBefore = new Dictionary<long, Vector3D>();
+    private static readonly HullState[] Nobody = new HullState[0];
+    private static volatile HullState[] othersNow = Nobody;
+    private static bool othersFailed;
+    /// <summary>The other ships that make waves near the camera, those that matter most first when they were chosen. Never <see cref="Current"/>.</summary>
+    public static HullState[] Others => othersNow;
+
+    private static int Allowed => othersFailed ? 0 : (int)Config.Current.OtherShips;
+
+    private static void DropOthers()
+    {
+        others.Clear();
+        seen.Clear();
+        seenBefore.Clear();
+        othersNow = Nobody;
     }
 
-    /// <summary>The upper side, and the bow: along the way it moves, else the long way. Kept until clearly wrong.</summary>
-    private static void TurnAxes(MatrixD world, Vector3D seaUp, Vector3 velocity)
+    private static FollowedShip Handed(MyCubeGrid g)
     {
-        Vector3 localUp = (Vector3)Vector3D.TransformNormal(seaUp, MatrixD.Transpose(world));
-        if (up == Vector3I.Zero || Vector3.Dot(localUp, new Vector3(up)) < 0.6f)
+        for (int i = 0; i < others.Count; i++)
         {
-            up = Vector3I.Round(Vector3.DominantAxisProjection(localUp) / localUp.AbsMax());
-            ahead = Vector3I.Zero;
-        }
-        Vector3 v = (Vector3)Vector3D.TransformNormal(velocity, MatrixD.Transpose(world));
-        v -= new Vector3(up) * Vector3.Dot(v, new Vector3(up));
-        float speed = v.Length();
-        if (ahead != Vector3I.Zero && (speed < 3 || Vector3.Dot(v, new Vector3(ahead)) > 0.5f * speed))
-            return;
-        if (speed > 2)
-            ahead = Vector3I.Round(Vector3.DominantAxisProjection(v) / v.AbsMax());
-        else if (ahead == Vector3I.Zero)
-        {
-            Vector3 size = grid.PositionComp.LocalAABB.Size * (Vector3.One - Vector3.Abs(new Vector3(up)));
-            ahead = size.X >= size.Y && size.X >= size.Z ? new Vector3I(1, 0, 0) : size.Y >= size.Z ? new Vector3I(0, 1, 0) : new Vector3I(0, 0, -1);
-        }
-    }
-
-    // ---- its shape (D9)
-
-    private static void UpdateField()
-    {
-        int upAxis = up.X != 0 ? 0 : up.Y != 0 ? 1 : 2;
-        if (building != null && building.Done)
-        {
-            var b = building;
-            building = null;
-            if (b.Error != null)
-                throw new InvalidOperationException("the hull's volume could not be built", b.Error);
-            if (b.Grid == grid)
-            {
-                built = b;
-                Log.Info($"Hull water: volume {b.Field.Size.X} x {b.Field.Size.Y} x {b.Field.Size.Z} cells of {b.Field.Cell} m from {b.Blocks} blocks");
-            }
-        }
-        if (building != null || built != null && (built.Blocks == grid.BlocksCount && built.UpAxis == upAxis || tick - builtAt < RebuildEvery))
-            return;
-        builtAt = tick;
-        float size = grid.GridSize;
-        int sub = grid.GridSizeEnum == MyCubeSize.Large ? 4 : 1;    // large blocks in quarters, small ones whole
-        var blocks = Blocks(sub);
-        if (blocks.Count == 0)
-            return;
-        var job = building = new Build { Grid = grid, Blocks = grid.BlocksCount, UpAxis = upAxis };
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try { job.Field = new HullField(blocks, size, sub, upAxis); }
-            catch (Exception e) { job.Error = e; }
-            job.Done = true;
-        });
-    }
-
-    private static List<HullField.Block> Blocks(int sub)
-    {
-        var list = new List<HullField.Block>(grid.BlocksCount);
-        foreach (MySlimBlock block in grid.CubeBlocks)
-        {
-            if (!block.BlockDefinition.HasPhysics)
+            if (others[i].Ship.Grid != g)
                 continue;
-            var b = new HullField.Block { Min = block.Min, Max = block.Max };
-            var topology = block.BlockDefinition.CubeDefinition?.CubeTopology;
-            if (topology != null && block.Min == block.Max)
-                b.Coverage = Coverage(topology.Value, block.Orientation, sub);
-            else
-            {
-                // Anything else as the box around its model, inside its own cells: a lamp is a small box
-                float cell = grid.GridSize;
-                Vector3 lo = new Vector3(block.Min) * cell - cell / 2, hi = new Vector3(block.Max) * cell + cell / 2;
-                var model = block.FatBlock?.Model;
-                if (model != null)
-                {
-                    var box = model.BoundingBox.Transform(block.FatBlock.PositionComp.LocalMatrixRef);
-                    lo = Vector3.Max(lo, box.Min);
-                    hi = Vector3.Min(hi, box.Max);
-                }
-                b.Lo = lo;
-                b.Hi = Vector3.Max(lo, hi);
-            }
-            list.Add(b);
+            var ship = others[i].Ship;
+            others.RemoveAt(i);
+            return ship;
         }
-        return list;
+        return null;
+    }
+
+    private static void FollowOthers(Vector3D eye, IReadOnlyList<WaterSnapshot> waters)
+    {
+        int allowed = Allowed;
+        if (allowed == 0)
+        {
+            if (others.Count > 0 || othersNow.Length > 0) { others.Clear(); othersNow = Nobody; }
+            return;
+        }
+        try
+        {
+            if (tick % LookEvery == LookEvery / 2)
+                ChooseOthers(eye, waters, allowed);
+            if (others.Count == 0 && othersNow.Length == 0)
+                return;
+            bool mayRead = its == null || its.Field != null;    // one shape at a time, and first that of the first ship
+            int there = 0;
+            var states = new HullState[others.Count];
+            for (int i = 0; i < others.Count; i++)
+            {
+                var other = others[i];
+                var g = other.Ship.Grid;
+                if (g.Closed || g.MarkedForClose || tick > other.Until || !Touches(g, waters, out var water))
+                {
+                    others.RemoveAt(i--);
+                    continue;
+                }
+                MatrixD world = g.WorldMatrix;
+                other.Ship.Motion(world, out Vector3 velocity, out Vector3 spin);
+                if (velocity.LengthSquared() > Sails * Sails)
+                    other.Until = Math.Max(other.Until, tick + StayTicks);
+                other.Ship.Update(world, Vector3D.Normalize(world.Translation - water.Center), velocity, tick, mayRead);
+                mayRead &= !other.Ship.Reading;
+                if (other.Ship.Field != null)
+                    states[there++] = new HullState(g.EntityId, water.PlanetId, other.Ship.Field, other.Ship.RenderId, world, velocity, spin, other.Ship.Ahead, other.Ship.Up);
+            }
+            if (there < states.Length)
+                Array.Resize(ref states, there);
+            othersNow = states;
+        }
+        catch (Exception e)
+        {
+            others.Clear();
+            othersNow = Nobody;
+            othersFailed = true;
+            Log.Error(e, "Following the other ships failed; only one ship makes waves for this session");
+        }
+    }
+
+    /// <summary>The best that sail: one that is there already stays unless another is this much more worth it.</summary>
+    private static void ChooseOthers(Vector3D eye, IReadOnlyList<WaterSnapshot> waters, int allowed)
+    {
+        found.Clear();
+        near.Clear();
+        (seen, seenBefore) = (seenBefore, seen);
+        seen.Clear();
+        var sphere = new BoundingSphereD(eye, MaxDistance);
+        MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, found);
+        foreach (var e in found)
+        {
+            if (!(e is MyCubeGrid g) || g == grid || g.Closed || g.MarkedForClose || g.IsPreview || g.BlocksCount == 0)
+                continue;
+            if (Score(g, eye) > 0 && Speed(g) > Sails && Touches(g, waters, out _))
+                near.Add(g);
+        }
+        found.Clear();
+        near.Sort((a, b) => Worth(b, eye).CompareTo(Worth(a, eye)));
+        int taken = 0;
+        for (int i = 0; i < near.Count && taken < allowed; i++)
+        {
+            var g = near[i];
+            // What is built onto a ship with a rotor, a hinge or a connector is no ship of its own
+            bool part = grid != null && Carries(grid, g);
+            for (int j = 0; j < i && !part; j++)
+                part = Carries(near[j], g);
+            for (int j = i + 1; j < near.Count && !part; j++)
+                part = Carries(near[j], g);
+            if (part)
+                continue;
+            taken++;
+            var known = others.Find(o => o.Ship.Grid == g);
+            if (known == null)
+            {
+                known = new Other { Ship = new FollowedShip(g) };
+                others.Add(known);
+                Log.Info($"Hull water: another ship '{g.DisplayName}', {g.BlocksCount} blocks");
+            }
+            known.Until = tick + StayTicks;
+        }
+        near.Clear();
+        // Those that have to go: the ones that ran out first
+        while (others.Count > allowed)
+        {
+            int first = 0;
+            for (int i = 1; i < others.Count; i++)
+                if (others[i].Until < others[first].Until) first = i;
+            others.RemoveAt(first);
+        }
+    }
+
+    private static double Speed(MyCubeGrid g)
+    {
+        if (g.Physics != null && !g.IsStatic)
+            return g.Physics.LinearVelocity.Length();
+        Vector3D at = g.PositionComp.GetPosition();
+        seen[g.EntityId] = at;
+        return seenBefore.TryGetValue(g.EntityId, out var before) ? Vector3D.Distance(at, before) * MyEngineConstants.UPDATE_STEPS_PER_SECOND / LookEvery : 0;
+    }
+
+    private static double Worth(MyCubeGrid g, Vector3D eye) => Score(g, eye) * (others.Exists(o => o.Ship.Grid == g) ? SwitchScore : 1);
+
+    /// <summary>The smaller one's middle lies inside the larger one.</summary>
+    private static bool Carries(MyCubeGrid large, MyCubeGrid small)
+    {
+        BoundingBox box = large.PositionComp.LocalAABB;
+        if (small.PositionComp.LocalAABB.Volume() >= box.Volume())
+            return false;
+        Vector3 at = (Vector3)Vector3D.Transform(small.PositionComp.WorldAABB.Center, large.PositionComp.WorldMatrixNormalizedInv);
+        return new BoundingBox(box.Min - 1, box.Max + 1).Contains(at) != ContainmentType.Disjoint;
     }
 
     /// <summary>
     /// The armour shapes as the game's collisions use them. The game's class for them is internal to an assembly this
     /// plugin does not open up, so its method is taken by name, once.
     /// </summary>
-    private static byte[] Coverage(MyCubeTopology topology, MyBlockOrientation orientation, int sub)
+    internal static byte[] Coverage(MyCubeTopology topology, MyBlockOrientation orientation, int sub)
     {
         var key = (topology, orientation.Forward, orientation.Up, sub);
         if (coverages.TryGetValue(key, out var table))

@@ -588,6 +588,13 @@ float4 WaterSurfacePS(float4 position)
 #else
     float4 hullWater = Indoors ? 0 : HullPatchAt(P);
     float3 hullGrad = BoxAxisX.xyz * hullWater.y + BoxAxisZ.xyz * hullWater.z;
+    float hullSteep = dot(hullWater.yz, hullWater.yz);
+    FleetSea fleet = (FleetSea)0;       // the ships with light water
+    [branch] if (FleetHead.x > 0 && !Indoors)
+    {
+        fleet = FleetSeaAt(P);
+        [flatten] if (any(fleet.Slope != 0)) { hullGrad += fleet.Slope; hullSteep = dot(hullGrad, hullGrad); }
+    }
 #endif
 
     // Metres covered by one pixel, for filtering the detail waves: the next pixels' rays on the plane that lies on the sea here.
@@ -641,11 +648,11 @@ float4 WaterSurfacePS(float4 position)
 
 #ifndef NO_SHIP
     // M8 step 5: the water a ship pushes. Its shape is known in half a cell; from afar it turns into roughness.
-    [branch] if (any(hullWater.yz != 0))
+    [branch] if (hullSteep > 0)
     {
         float filt = exp(-4 * footprint * footprint);
         grad += hullGrad * filt;
-        lostVariance += 0.5 * dot(hullWater.yz, hullWater.yz) * (1 - filt * filt);
+        lostVariance += 0.5 * hullSteep * (1 - filt * filt);
     }
 #endif
 
@@ -726,6 +733,19 @@ float4 WaterSurfacePS(float4 position)
                 lostVariance += 0.01 * churn;
             }
         }
+    }
+    // And that of the ships with light water: where it is thicker, with the pattern of its own map
+    bool ofFleet = any(fleet.Foam > max(hullFoam, 0.002));
+    [branch] if (ofFleet)
+    {
+        float4 map = FLEET(fleet.Ship, 5);
+        hullFoam = max(hullFoam, fleet.Foam);
+        foamAt = fleet.At * map.w + map.yz; foamU = FLEET(fleet.Ship, 3).xyz * map.w; foamV = FLEET(fleet.Ship, 4).xyz * map.w;
+        float churn = saturate(hullFoam.x * 0.9 + hullFoam.y * 0.8), clock = ShadingParams.w;
+        foamRough = FoamRipple(foamAt * 2.3 + clock * float2(0.7, -0.5), 2.3, foamPrint) * 0.10
+            + FoamRipple(foamAt * 5.9 - clock * float2(0.6, 0.9), 5.9, foamPrint) * 0.06;
+        grad += (foamU * foamRough.x + foamV * foamRough.y) * churn;
+        lostVariance += 0.01 * churn;
     }
 #ifndef NO_FALLS
     bool splashed = splash.Foam.x > hullFoam.x || splash.Foam.y > hullFoam.y;
@@ -1263,8 +1283,12 @@ float4 WaterSurfacePS(float4 position)
         // Foam is a thick layer: it shades itself
         float2 here = HullFoamTexel(P);
         float2 rise = HullFoamRise(here);
+        [branch] if (ofFleet)
+            rise = FleetFoamRise(P, fleet.Ship);
         rise = rise * 0.8 + 0.35 * foamRough + FoamHeapSlope(foamAt, foamPrint) * heap;
         float3 fn = normalize(n - (FoamAxisU.xyz * rise.x + FoamAxisV.xyz * rise.y) * FOAM_TEXEL);
+        [flatten] if (ofFleet)
+            fn = normalize(n - foamU * rise.x - foamV * rise.y);
 #ifndef NO_FALLS
         [flatten] if (splashed)
             fn = normalize(n - foamU * rise.x - foamV * rise.y);

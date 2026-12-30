@@ -128,8 +128,8 @@ public static class HullSpray
     {
         if (failed || pictures == null)
             return;
-        bool ship = HullFluid.Spray(out var list, out var args, out long planet) && planet == water.PlanetId, splashes = Splashes.On(water.PlanetId) > 0;
-        if (!ship && !splashes)
+        bool ship = HullFluid.Spray(out var list, out var args, out long planet) && planet == water.PlanetId, splashes = Splashes.On(water.PlanetId) > 0, others = Fleet.AnyDrops(false, water.PlanetId);
+        if (!ship && !splashes && !others)
             return;
         IBorrowedRtvTexture sum = null;
         try
@@ -165,12 +165,20 @@ public static class HullSpray
                 rc.VertexShader.SetSampler(15, MySamplerStateManager.Shadowmap);
                 rc.VertexShader.SetSrv(ShadowSlot, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
             }
-            if (ship)
+            if (ship || others)
             {
                 rc.VertexShader.Set(vertexShaders[shadows ? 0 : 1]);
                 rc.PixelShader.Set(pixelShader);
+            }
+            if (ship)
+            {
                 rc.VertexShader.SetSrv(ListSlot, list);
                 rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
+            }
+            if (others)
+            {
+                Fleet.DrawDrops(rc, false, water.PlanetId, camera, ListSlot);
+                HullFluid.BindView(rc, camera);
             }
             if (splashes)
                 Splashes.DrawDrops(rc, shadows ? 0 : 1);

@@ -22,8 +22,8 @@ public static class GpuTimer
     private sealed class Slot
     {
         public Query Disjoint, Start, End, VolumeStart, VolumeEnd, CopyStart, CopyEnd;
-        public readonly Query[] Hull = new Query[4]; // M8: start and end of a step's first half, then of its second
-        public bool HasVolume, HasCopy, HasFirst, HasSecond;
+        public readonly Query[] Hull = new Query[6]; // M8: start and end of a step's first half, of its second, of the other ships' water (Fleet)
+        public bool HasVolume, HasCopy, HasFirst, HasSecond, HasFleet;
         public volatile int State; // 0 free, 1 recorded (not yet executed), 2 submitted
         public int Width, Height;
     }
@@ -78,7 +78,7 @@ public static class GpuTimer
             slot.Height = size.Y;
             slot.HasVolume = false;
             slot.HasCopy = false;
-            slot.HasFirst = slot.HasSecond = false;
+            slot.HasFirst = slot.HasSecond = slot.HasFleet = false;
             rc.Begin(slot.Disjoint);
             rc.End(slot.Start);
             recording = slot;
@@ -162,6 +162,23 @@ public static class GpuTimer
             slot.HasFirst = true;
     }
 
+    /// <summary>All of the ships with light water in this frame, their steps and what is shown of them.</summary>
+    public static void FleetBegin(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot != null)
+            rc.End(slot.Hull[4]);
+    }
+
+    public static void FleetEnd(MyRenderContext rc)
+    {
+        var slot = recording;
+        if (slot == null)
+            return;
+        rc.End(slot.Hull[5]);
+        slot.HasFleet = true;
+    }
+
     public static void Finish(MyRenderContext rc)
     {
         var slot = recording;
@@ -202,7 +219,7 @@ public static class GpuTimer
                     continue;
                 }
                 double ms = (t1 - t0) * 1000.0 / d.Frequency;
-                ms -= CollectHull(rc, slot, false, d.Frequency) + CollectHull(rc, slot, true, d.Frequency);
+                ms -= CollectHull(rc, slot, 0, d.Frequency) + CollectHull(rc, slot, 1, d.Frequency) + CollectHull(rc, slot, 2, d.Frequency);
                 if (ms < 0 || ms > 1000)
                     continue;
                 if (slot.HasVolume &&
@@ -243,17 +260,20 @@ public static class GpuTimer
         }
     }
 
-    private static readonly double[] hullSum = new double[2], hullMax = new double[2];
-    private static readonly int[] hullCount = new int[2];
+    private static readonly double[] hullSum = new double[3], hullMax = new double[3];
+    private static readonly int[] hullCount = new int[3];
     private static int frames;
 
     /// <summary>M8, last report: a whole hull water step and its slowest half (ms), and the frame rate.</summary>
     public static volatile float LastHullStepMs, LastHullWorstMs, LastFps;
 
-    private static double CollectHull(MyRenderContext rc, Slot slot, bool second, long frequency)
+    /// <summary>The same of the ships with light water, for a frame: their steps are spread over several.</summary>
+    public static volatile float LastFleetMs;
+
+    /// <param name="i">0, 1: a half of a step; 2: the ships with light water</param>
+    private static double CollectHull(MyRenderContext rc, Slot slot, int i, long frequency)
     {
-        int i = second ? 1 : 0;
-        if (!(second ? slot.HasSecond : slot.HasFirst) ||
+        if (!(i == 2 ? slot.HasFleet : i == 1 ? slot.HasSecond : slot.HasFirst) ||
             !rc.GetData(slot.Hull[2 * i], AsynchronousFlags.DoNotFlush, out long h0) ||
             !rc.GetData(slot.Hull[2 * i + 1], AsynchronousFlags.DoNotFlush, out long h1))
             return 0;
@@ -277,9 +297,13 @@ public static class GpuTimer
         if (both)
             Log.Info($"GPU HullWater: first half avg {first:F3} ms, max {hullMax[0]:F3}; second half avg {second:F3} ms, max {hullMax[1]:F3}; " +
                      $"step {first + second:F3} ms, {30 * (first + second) / 60:F3} ms per frame at 60 fps; {hullCount[0]} + {hullCount[1]} halves, {LastFps:F1} frames per second. {HullFluid.TakeCounts()}");
-        Array.Clear(hullSum, 0, 2);
-        Array.Clear(hullMax, 0, 2);
-        Array.Clear(hullCount, 0, 2);
+        LastFleetMs = hullCount[2] > 0 ? (float)(hullSum[2] / hullCount[2]) : 0;
+        string fleet = Fleet.TakeCounts(out int steps);
+        if (hullCount[2] > 0)
+            Log.Info($"GPU Fleet: {fleet}, {steps / seconds:F0} steps a second, {LastFleetMs:F3} ms a frame, at most {hullMax[2]:F3}; {LastFps:F1} frames per second");
+        Array.Clear(hullSum, 0, 3);
+        Array.Clear(hullMax, 0, 3);
+        Array.Clear(hullCount, 0, 3);
     }
 
     private static void Report()

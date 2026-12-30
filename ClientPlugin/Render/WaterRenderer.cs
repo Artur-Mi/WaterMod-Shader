@@ -157,6 +157,7 @@ public static class WaterRenderer
     {
         failed = false;
         HullFluid.ResetForSession();
+        Fleet.ResetForSession();
         SeaWaves.ResetForSession();
         SeaAir.ResetForSession();
         SeaMirrorMap.ResetForSession();
@@ -360,6 +361,7 @@ public static class WaterRenderer
                 {
                     GpuTimer.Begin(rc);
                     HullFluid.EyeLow = volumePending && !volumeOver && cameraStates[volumePlanet].Side < 1 || cameraStates[nearest].Height < 1;
+                    Fleet.Update(rc, planets, cameraPos); // first: it goes on with the foam of a ship that is no longer the simulated one
                     HullFluid.Update(rc, planets); // M8: compute only, before the sea's own state is bound
                     SeaWaves.Update(rc, planets[nearest].Center, cameraPos, detailTime); // compute only, too
                     SeaAir.Update(rc, planets[nearest].Center, cameraPos);
@@ -378,12 +380,15 @@ public static class WaterRenderer
                 }
             }
             if (!begun)
+            {
                 HullFluid.Skip();
+                Fleet.Skip();
+            }
             // M8 step 7: after the atmosphere, over the finished picture. Not from under the water.
             bool spray = HullFluid.Spray(out _, out _, out long sprayPlanet);
             for (int i = 0; i < planets.Length; i++)
             {
-                if (!(spray && planets[i].PlanetId == sprayPlanet || Splashes.On(planets[i].PlanetId) > 0) || cameraStates[i].Side < 0)
+                if (!(spray && planets[i].PlanetId == sprayPlanet || Fleet.AnyDrops(false, planets[i].PlanetId) || Splashes.On(planets[i].PlanetId) > 0) || cameraStates[i].Side < 0)
                     continue;
                 sprayWater = planets[i];
                 sprayState = cameraStates[i];

@@ -353,6 +353,27 @@ namespace FluidBox
                 System.Buffer.BlockCopy(all, 1024 + 8 * Patch.Length, Foam, 0, 4 * Foam.Length);
             }
 
+            /// <summary>--fleet N: more of them around her (m, east and north of her).</summary>
+            public static readonly (float East, float North)[] Beside = { (30, -14), (-32, -22), (56, 12), (-64, 16), (16, -66), (-22, 74), (84, -48) };
+
+            /// <summary>As ships with light water (Fleet.hlsli): she herself, or only those beside her, so many of them.</summary>
+            public void BindFleet(Reflected r, View view, Vector3 east, Vector3 up, Vector3 north, bool herself, int others)
+            {
+                var ships = new System.Collections.Generic.List<Vector4>();
+                for (int i = herself ? -1 : 0; i < others; i++)
+                {
+                    float e = i < 0 ? 0 : Beside[i].East, n = i < 0 ? 0 : Beside[i].North;
+                    Vector3 low = east * (view.East + e - hullZ) + north * (view.North + n - hullX) - up * (float)view.Height;
+                    float x0 = -Vector3.Dot(north, low), z0 = -Vector3.Dot(east, low);
+                    ships.Add(new Vector4(north, x0)); ships.Add(new Vector4(east, z0)); ships.Add(new Vector4(1 / cell, Width, Depth, 1));
+                    ships.Add(new Vector4((north * cos - east * sin) / texel, (cos * x0 - sin * z0 + cornerX - foamX) / texel));
+                    ships.Add(new Vector4((north * sin + east * cos) / texel, (sin * x0 + cos * z0 + cornerZ - foamZ) / texel));
+                    ships.Add(new Vector4(1, 0, 0, texel));
+                }
+                if (ships.Count > 0) r.Set("HullField.FleetShips", ships.ToArray());
+                r.Set("HullField.FleetHead", ships.Count / 6, 0, 0, 0);
+            }
+
             /// <summary>Her box so that she is where the view has the boat. Ahead is north, to starboard east.</summary>
             public void Bind(Reflected r, View view, Vector3 east, Vector3 up, Vector3 north)
             {
@@ -408,6 +429,8 @@ namespace FluidBox
             public PixelShader Glass;           // the water before that (WATER_GLASS)
             public Reflected GlassReflection;
             public bool NoBurst;                // the room as if there were no water in it, for what that costs
+            public bool Light;                  // --ship: she is one of the ships with light water, not the simulated one
+            public int Others;                  // --fleet: how many of the others have water
             public int Side;                    // tell the shaders the eye is over (1) or under (-1) the water, instead of letting them find out
         }
 
@@ -697,6 +720,8 @@ namespace FluidBox
                     if (o.StartsWith("cells=")) v.Cells = int.Parse(o.Substring(6));
                     else if (o.StartsWith("mesh=")) v.Mesh = double.Parse(o.Substring(5));
                     else if (o == "burst=0") v.NoBurst = true;
+                    else if (o == "light=1") v.Light = true;
+                    else if (o.StartsWith("others=")) v.Others = int.Parse(o.Substring(7));
                     else if (o.StartsWith("side=")) v.Side = int.Parse(o.Substring(5));
                 foreach (var (prefix, r) in Stages(v))
                     foreach (var b in r.Data) v.Buffers[prefix + b.Key] = Constants(gpu, b.Value.Length);
@@ -746,6 +771,8 @@ namespace FluidBox
             using (var brdf = Target(gpu, 64, 64, Format.R16G16_Float, BindFlags.ShaderResource)) using (var brdfIn = new ShaderResourceView(gpu.Device, brdf))
             using (var foamMap = Target(gpu, 512, 512, Format.R16G16_Float, BindFlags.ShaderResource)) using (var foamIn = new ShaderResourceView(gpu.Device, foamMap))
             using (var patchMap = Target(gpu, sailing?.Width ?? 192, sailing?.Depth ?? 128, Format.R16G16B16A16_Float, BindFlags.ShaderResource)) using (var patchIn = new ShaderResourceView(gpu.Device, patchMap))
+            using (var fleetPatches = Target(gpu, 256, 256, Format.R16G16B16A16_Float, BindFlags.ShaderResource, slices: 8)) using (var fleetPatchesIn = new ShaderResourceView(gpu.Device, fleetPatches))
+            using (var fleetFoams = Target(gpu, 512, 512, Format.R16G16_Float, BindFlags.ShaderResource, slices: 8)) using (var fleetFoamsIn = new ShaderResourceView(gpu.Device, fleetFoams))
             using (var noiseMap = new Texture3D(gpu.Device, new Texture3DDescription { Width = CausticNoise.Size, Height = CausticNoise.Size, Depth = CausticNoise.Size, MipLevels = 1, Format = Format.R16_SNorm, BindFlags = BindFlags.ShaderResource }))
             using (var noiseIn = new ShaderResourceView(gpu.Device, noiseMap))
             using (var patternMap = new Texture2D(gpu.Device, new Texture2DDescription { Width = FoamPattern.Size, Height = FoamPattern.Size, ArraySize = FoamPattern.Slices, MipLevels = FoamPattern.Levels, Format = Format.R8G8B8A8_SNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource }))
@@ -875,6 +902,12 @@ namespace FluidBox
                 }
                 if (sailing != null) wake = sailing.Patch.Select(Half).ToArray();
                 ctx.UpdateSubresource(wake, patchMap, 0, (sailing?.Width ?? 192) * 8);
+                if (sailing != null)
+                    for (int i = 0; i < 8; i++)
+                    {
+                        ctx.UpdateSubresource(foam, fleetFoams, i, 512 * 4);
+                        ctx.UpdateSubresource(wake, fleetPatches, i, sailing.Width * 8, 0, new ResourceRegion(0, 0, 0, sailing.Width, sailing.Depth, 1));
+                    }
 
                 var indexBuffers = new Dictionary<int, Buffer>();
                 foreach (var v in versions)
@@ -981,6 +1014,8 @@ namespace FluidBox
                     {
                         float se = view.East, sn = view.North;
                         boxes.AddRange(new[] { (new Vector3(se - 3.75f, -1, sn - 10), new Vector3(se + 3.75f, 1.6f, sn + 10)), (new Vector3(se - 2, 1.6f, sn - 6), new Vector3(se + 2, 4.2f, sn)) });
+                        foreach (var beside in Sailed.Beside.Take((int)Program.F(opt, "fleet", 0)))
+                            boxes.Add((new Vector3(se + beside.East - 3.75f, -1, sn + beside.North - 10), new Vector3(se + beside.East + 3.75f, 1.6f, sn + beside.North + 10)));
                     }
                     else if (view.Boat)
                         boxes.AddRange(new[] { (new Vector3(1, -1, 4), new Vector3(6, 1.6f, 26)), (new Vector3(1.6f, 1.6f, 9), new Vector3(5.4f, 4.2f, 14)), (new Vector3(3.3f, 1.6f, 15), new Vector3(3.6f, 9, 15.3f)) });
@@ -1144,7 +1179,13 @@ namespace FluidBox
                             Vector3 low = east * (3.5f - 16) + north * (15 - 24f) - up * (float)view.Height;
                             r.Set("HullField.PatchParams", 1, view.Wake ? 1 : 0, 0.05f, 0); r.Set("HullField.BoxSize", 96, 0.5f, 64, 0);
                             r.Set("HullField.BoxAxisX", new Vector4(north, -Vector3.Dot(north, low))); r.Set("HullField.BoxAxisY", new Vector4(up, (float)view.Height)); r.Set("HullField.BoxAxisZ", new Vector4(east, -Vector3.Dot(east, low)));
-                            if (sailing != null) { sailing.Bind(r, view, east, up, north); continue; }
+                            if (sailing != null)
+                            {
+                                if (v.Light) { if (r.Data.TryGetValue("HullField", out var its)) Array.Clear(its, 0, its.Length); }
+                                else sailing.Bind(r, view, east, up, north);
+                                sailing.BindFleet(r, view, east, up, north, v.Light, v.Others);
+                                continue;
+                            }
                             if (splash) { if (r.Data.TryGetValue("HullField", out var none)) Array.Clear(none, 0, none.Length); continue; }      // no ship: nothing is bound there
                             r.Set("HullField.FoamAxisU", new Vector4(east * 4, 256 - 3.5f * 4)); r.Set("HullField.FoamAxisV", new Vector4(-north * 4, 256 + 10 * 4)); r.Set("HullField.FoamParams", view.Wake ? 1 : 0, 0, 0, 0); r.Set("HullField.SwellCell", 0, 0, 0, Bits(1 | 1 << 8));
                         }
@@ -1168,7 +1209,7 @@ namespace FluidBox
                     var inputs = new Dictionary<string, ShaderResourceView>
                     {
                         ["AmbientBRDFTex"] = brdfIn, ["SkyboxTex"] = box, ["SkyboxIBLFarTex"] = probe, ["SkyboxIBLCloseTex"] = nearProbe, ["CSM"] = mapsIn, ["SeaSlopes"] = sea.Srv, ["SeaAirMap"] = airIn,
-                        ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["CausticNoise"] = noiseIn, ["FoamPattern"] = patternIn, ["DryCells"] = roomCells,
+                        ["SeaDepth"] = seaDepthIn, ["SeaSwell"] = seaSwellIn, ["SceneColor"] = bareIn, ["SceneDepth"] = depthCopyIn, ["HullPatchMap"] = patchIn, ["HullFoamMap"] = foamIn, ["FleetPatches"] = fleetPatchesIn, ["FleetFoams"] = fleetFoamsIn, ["CausticNoise"] = noiseIn, ["FoamPattern"] = patternIn, ["DryCells"] = roomCells,
                         ["Gbuffer0"] = noLight, ["Gbuffer1"] = noLight, ["Gbuffer2"] = noLight, ["WaterLocalLight"] = noLight, ["DepthBuffer"] = depthCopyIn, ["SunMask"] = null, ["PaneDepth"] = paneIn,      // as many and as large as the game's
                     };
                     if (lamp > 0) inputs["SpotMask0"] = glassIn;
@@ -1355,6 +1396,7 @@ namespace FluidBox
                         foreach (var b in v.VsReflection.Data.Keys) ctx.VertexShader.SetConstantBuffer(v.VsReflection.BufferSlot[b], v.Buffers["vs " + b]);
                         foreach (var i in inputs) if (v.Reflection.Slot.TryGetValue(i.Key, out int slot)) ctx.PixelShader.SetShaderResource(slot, i.Key == "HullPatchMap" ? Patched(v) : Its(v, i.Key, i.Value));
                         if (v.VsReflection.Slot.TryGetValue("HullPatchMap", out int patchSlot)) ctx.VertexShader.SetShaderResource(patchSlot, Patched(v));
+                        if (v.VsReflection.Slot.TryGetValue("FleetPatches", out int fleetSlot)) ctx.VertexShader.SetShaderResource(fleetSlot, fleetPatchesIn);
                         foreach (var s in samplers) if (v.Reflection.Slot.TryGetValue(s.Key, out int slot)) ctx.PixelShader.SetSampler(slot, s.Value);
                         ctx.DrawIndexedInstanced(v.Cells * v.Cells * 6, Math.Min(v.Reflection.Slot["patches"], 512), 0, 0, 0);
                         if (flooded || holed)

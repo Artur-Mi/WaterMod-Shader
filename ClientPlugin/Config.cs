@@ -83,6 +83,7 @@ public class Config : INotifyPropertyChanged
     private bool seaWaves = true;
     private bool hullWater = true;
     private HullWaterDetail hullDetail = HullWaterDetail.Normal;
+    private float otherShips = 4f;
     private bool hullSpray = true;
     private bool splashes = true;
     private float underwaterFog = 0.5f;
@@ -264,6 +265,13 @@ public class Config : INotifyPropertyChanged
         set => SetDriven(ref hullDetail, value);
     }
 
+    [Slider(0f, 7f, 1f, SliderAttribute.SliderType.Integer, description: "How many other ships near you have waves, foam and spray of their own, too, made as with Hull detail Light, in place of the Water Mod's wake. Needs Hull water. Each costs a little of the frame rate while it sails.")]
+    public float OtherShips
+    {
+        get => otherShips;
+        set => SetDriven(ref otherShips, value);
+    }
+
     [Checkbox(description: "Drops and spray thrown up by the simulated water, and its bubbles seen from under water. Needs Hull water. Off is a little cheaper.")]
     public bool HullSpray
     {
@@ -383,6 +391,7 @@ public class Config : INotifyPropertyChanged
             LocalLightShadows = q >= 2;
             HullWater = q >= 2;
             HullDetail = q >= 3 ? HullWaterDetail.Fine : HullWaterDetail.Normal;
+            OtherShips = q >= 3 ? 7f : 4f;
             HullSpray = true;       // costs nothing without HullWater
             Splashes = true;
             DryRooms = true;

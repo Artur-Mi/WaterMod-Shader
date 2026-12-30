@@ -77,6 +77,33 @@ public sealed class HullBox
         return false;
     }
 
+    private const int LightMost = 128;          // cells each way: half of FLEET_PATCH (Fleet.hlsli)
+    /// <summary>For the water without the simulation: it lies in one layer of the ships' pictures. Those are cheap, so all of the ship if it goes in; else its bow part.</summary>
+    public bool LayOutLight(HullState ship, WaterSnapshot water, in MatrixD world, out float length, out float beam, out float draft)
+    {
+        LayOut(ship, water, world, false, out length, out beam, out draft);
+        foreach (float dx in CellSizes)
+        {
+            if (dx < 0.5f) continue;
+            int rest = Cells(MathHelper.Clamp(draft + 3, LeastDepth, MostDepth), dx);
+            Dx = dx;
+            Highest = HighestFor(beam, dx);
+            Rest = rest * dx;
+            Ny = rest + Cells(Above, dx);
+            Nz = Cells(beam + 2 * Beside, dx);
+            Nx = Cells(length + Ahead + Behind, dx);
+            if (Nx <= LightMost && Nz <= LightMost)
+                break;
+        }
+        if (Nz > LightMost)
+            return false;
+        Nx = Math.Min(Nx, LightMost);
+        Shift = length / 2 + Ahead - Nx * Dx / 2;
+        furthest = Math.Max(Nx * Dx - Ahead - MathHelper.Clamp(length / 2, 4, 10), 0);
+        H.BoxSize = new Vector4(Nx, Dx, Nz, Rest);
+        return true;
+    }
+
     // ---- the box around a room that floods (D22)
 
     private const float Tilt = 0.75f, Bob = 1;          // m: how far the ship may lean and rise before the room's walls leave the box
@@ -147,6 +174,8 @@ public sealed class HullBox
     public bool Sinks;
     /// <summary>That ship falls into the sea: FELL in the shaders.</summary>
     public bool Falls;
+    /// <summary>Its water is not simulated (<see cref="LightShip"/>).</summary>
+    public bool Light;
     private Vector3D sinkMiddle, sinkAlong;
     private float sinkSeconds, boils, throws, lumps;
 
@@ -509,7 +538,7 @@ public sealed class HullBox
         public const double Shortest = 1.0 / 30, Longest = 1.0 / 20;    // s, of a usual step; looked at offline from 1/30 to 1/20
         private const double ShortestInFall = 1.0 / 60;                 // for a second or two only
         private const double Most = 1.0 / 16, CellsInAStep = 0.8;
-        private double since, late, shortest;                           // the smaller cells of HullWaterDetail.Fine need shorter steps
+        private double since, late, shortest, most;                     // the smaller cells of HullWaterDetail.Fine need shorter steps
         /// <summary>What a step should take at the ship's speed (s): how often they are due. Set by <see cref="SetSpeed"/>.</summary>
         public double Usual;
         /// <summary>Of a step now (s).</summary>
@@ -520,6 +549,14 @@ public sealed class HullBox
         {
             shortest = (falls ? ShortestInFall : Shortest) * Math.Min(dx / 0.5, 1);
             Usual = MathHelper.Clamp(CellsInAStep * dx / Math.Max(speed, 0.01), shortest, Longest);
+            most = Most;
+        }
+        /// <summary>In its place for the water without the simulation, whose waves are exact for any step: so many seconds each (<see cref="LightShip"/>).</summary>
+        public void SetEvery(double seconds)
+        {
+            shortest = Shortest;
+            Usual = seconds;
+            most = 2 * Longest;
         }
         /// <summary>Game time that went by. A long gap is no measure of the pace.</summary>
         public void Add(double seconds) => since = seconds > 0.5 ? Now : since + seconds;
@@ -527,7 +564,7 @@ public sealed class HullBox
         public void Next()
         {
             late += (Math.Min(since, 0.15) / Usual - late) * 0.05;
-            Now = MathHelper.Clamp(Usual * late, shortest / 1.2, Most);
+            Now = MathHelper.Clamp(Usual * late, shortest / 1.2, most);
             since = 0;
         }
     }
@@ -553,6 +590,20 @@ public sealed class HullBox
     /// <summary>The next map starts empty, wherever the ship is.</summary>
     public void DropFoam() => haveFoam = false;
 
+    /// <summary>The ship had another box until now: its map is this one's from here on. The caller copies the picture.</summary>
+    public void TakeFoam(HullBox from)
+    {
+        haveFoam = from.haveFoam;
+        foamCorner = from.foamCorner;
+        foamU = from.foamU;
+        foamV = from.foamV;
+        foamAtU = from.foamAtU;
+        foamAtV = from.foamAtV;
+        FoamTexel = from.FoamTexel;
+        foamTexelLast = from.foamTexelLast;
+        H.FoamParams = from.H.FoamParams;
+    }
+
     /// <summary>
     /// The map lies still in the world and follows the ship by whole texels, so that foam stays where it was left. Its axes
     /// turn only as much as "up" does on the way round the planet. For the box as <see cref="Step"/> left it, which is
@@ -564,6 +615,8 @@ public sealed class HullBox
         foamTexelLast = FoamTexel;
         FoamTexel = FineTexel;
         while (Sinks && FoamN * FoamTexel < Math.Max(Nx, Nz) * Dx && FoamTexel < 4 * FineTexel) FoamTexel *= 2;
+        // The sea shows the waves of a ship with light water only where its map lies (Fleet.hlsli): that is over all of the box, however it is turned
+        if (Light && FoamN * FineTexel < Math.Sqrt((double)Nx * Nx + (double)Nz * Nz) * Dx) FoamTexel = 2 * FineTexel;
         H.SwellCell.W = FoamSizes;
         double half = 0.5 * FoamN * FoamTexel, ahead = 0.5 * Nx * Dx;
         Vector3D middle = lastCorner + lastX * (ahead - Math.Max(0, half - ahead - FoamAhead)) + lastZ * (0.5 * Nz * Dx) + lastY * Rest;

@@ -57,7 +57,7 @@ WaterVertexOut __vertex_shader(uint vertexId : SV_VertexID, uint instanceId : SV
     float3 pos = originRel + (dir - anchorDir) * radius + dir * height;
 
     // M8 step 5: the water a ship pushes. Taken at the finished point, the same bits for every patch that shares it.
-    pos += dir * HullPatchAt(pos).x;
+    pos += dir * (HullPatchAt(pos).x + FleetHeightAt(pos));
 
     WaterVertexOut o;
     o.Position = mul(float4(pos, 1), ViewProj);

@@ -58,6 +58,8 @@ The hand-off is by immutable objects published with a reference swap:
 - `HullShape.Current` (M8): the `HullState` of the ship whose water is simulated: its shape, velocity and matrix of this
   tick, or null. Where the ship is drawn in the frame comes from the renderer's own object of the grid
   (`MyIDTracker<MyActor>`, by the id in the state), because the game thread may be a tick ahead of the picture.
+- `HullShape.Others` (contact step 3): the same for the other ships that make waves near the camera, at most as many as the setting `OtherShips` says. Set before
+  `Current`, so that a ship that stops being the first one is never in neither.
 - `DryRooms.Current` (M8 step 4): the nearest grids with airtight rooms or a dry hold, as of this tick. Placed the same way.
 - `Config.Current`: plain fields, read on both sides; the renderer turns them into a `WaterQualitySettings` per frame.
 
@@ -87,7 +89,8 @@ ClientPlugin/
                              Numbers only: the prototype checks it
     Burst.cs                 M8 step 7b: the largest of those rooms for the simulation: its walls as volumes of distances, when it starts and ends.
                              Numbers only: the prototype checks it
-    HullShape.cs             M8, game thread: picks the ship, reads its blocks, publishes a HullState every tick
+    HullShape.cs             M8, game thread: picks the ship and the others that make waves, publishes a HullState of each every tick
+    FollowedShip.cs          one of those ships: how it moves, which way it points, its blocks as a volume. One shape is read at a time
     Plunge.cs                M8 step 7c: when the sea closes over that ship, and how much of that water shows. Numbers only: the prototype checks it
     Fall.cs                  M8 step 7e: when that ship falls into the sea, from just before it touches until it lies calm. Numbers only: the prototype
                              checks it
@@ -96,7 +99,7 @@ ClientPlugin/
     Splash.cs                M8 step 7d: one such splash, and how all of them go to the shaders. Numbers only: the prototype checks it
     HullField.cs             M8: a hull as a volume of distances, built on a thread of its own; the immutable HullState.
                              Numbers only: the prototype checks it
-    ModWakeHiding.cs         M8: leaves the mod's wake sprites out at the ship with simulated water: a postfix on the mod's
+    ModWakeHiding.cs         M8: leaves the mod's wake sprites out at every ship with water of ours, simulated or light: a postfix on the mod's
                              AnimatedBillboard constructor, patched by name per session
     ModSurfaceSuppression.cs hides the mod's sea on handled planets: prefix on the mod's Draw (patched by name per
                              session), or a filter on MyTransparentGeometry.AddBillboards if that fails
@@ -119,8 +122,9 @@ ClientPlugin/
                              patch the sea is drawn with (step 5). Runs with the setting HullWater while a ship moves, and for
                              the debug view HullWater.
                              Its kernels compile on a thread of their own
-    HullFluidLight.cs        contact step 3: the same class; a ship's waves and foam without the simulation (HullDetail Light), into the same height patch and drops.
-                             Fails apart from the simulation
+    Fleet.cs                 contact step 3: the ships with light water: which there are, when each of them steps, and the two stacks of pictures
+                             the sea reads their waves and foam from. Fails apart from the simulation
+    LightShip.cs             the water of one of them: waves, foam and drops without the simulation, by some of its kernels
     LightLay.cs              where the light water's grid of waves lies and how the ship moves through it; only arithmetic, the prototype compiles the same file
     HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
     Splashes.cs              M8 step 7d: the splashes of small things, for the sea's shader, the spray and the bubbles. Fails alone
@@ -186,6 +190,7 @@ ClientPlugin/
     BurstVS/PS.hlsl          M8 step 7b: that room's box, and a march through the water's surface in it
     HullPatchKernels.hlsli   M8 step 5: the kernels that make the height patch; the prototype compiles the same file
     HullPatch.hlsli          M8 step 5: the height patch as the sea reads it (vertex, pixel and underwater shaders)
+    Fleet.hlsli              contact step 3: the waves and foam of all ships with light water, added up for the sea
     HullRing.hlsli           M8 step 7e: the wave of a ship that fell, beyond the box: what K_RING writes down along a line round her, and the sea reads
     HullFoam.hlsli           M8 step 6: the foam map as the sea reads it, and how foam looks (the prototype's)
     Splash.hlsli             M8 step 7d: b13, the splashes of small things; how a drop of one flies
@@ -265,13 +270,14 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
 | b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers; for one frame also those of the box before, when a sinking ship's box takes its water over | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
-| b13, u0–u1, t0–t3 (compute stage) | contact step 3: the light water's constants (`LightConstants`, 96 bytes) and its buffers, only with `HullDetail` Light, beside b11 and b12 | `HullFluid.Update`, as the line above | hull water |
+| b13, u0–u1, t0–t3 (compute stage) | contact step 3: the light water's constants (`LightConstants`, 96 bytes) and its buffers, for each ship that has some, beside b11 and b12 | `Fleet.Update`, right before `HullFluid.Update`; unbound after it | hull water |
 | b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones, and the room whose light is measured (496 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
 | b11, t7, and with a flooded room and shadows b0, b4, t16, s15 (vertex stage) | M8, D24: the dry-room constants and cells, the frame's constants and the sun's shadow maps, for `RoomLightVS` | `DryWater.SetTriangle`, `Unbind` | the sea's second step, volume, the water before glass |
 | b11 (vertex stage), b13 (pixel stage) | M8 step 7b: up to 16 rooms with water of their own and the 32 holes in which it meets other water (2560 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |
 | t8, t9, s2 (compute stage) | M8: the swell over the box, the hull's volume of distances (3D texture), the game's linear sampler | same | hull water |
 | t10 (compute stage) | M8 step 7b: the room the water bursts into, its hole counted in, as distances (3D texture); only while there is one | same | hull water |
 | b12 (vertex and pixel stage); t8, t9, t21 (pixel stage) | M8 step 7b: the box; the water's surface in that room (3D texture, R16F, cells half as large as the simulation's), the room as at t10, the scene's depth | `BurstSurface.Draw`, unbound after it | the sea's first step |
+| b12, t32 (vertex and pixel stage), t33 (pixel stage) | contact step 3: behind the box in b12 how many ships have light water, and six `float4` for each of up to 8 (with the box 1168 bytes); their height patches, 8 layers of 256 × 256 (RGBA16F, 4 MB), and foam maps, 8 layers of 512 × 512 (RG16F, 8 MB). Past t31, the last one the game's state cache knows: set straight on the device context | `HullFluid.BindView`, `UnbindView` | surface, volume, spray, bubbles |
 | b12, t5 (vertex and pixel stage) | M8 step 5: the box, and the height patch (height, slope along the box's x and z), only while a ship makes waves, falls in or goes under, or water bursts into a room. Under the patch's own rows 256 more: the wave of a ship that fell, for beyond the box (`HullRing.hlsli`) | `HullFluid.BindView`, `UnbindView` | surface, volume |
 | t6 (pixel stage) | M8 step 6: the foam map (foam, bubbles), 512 × 512 texels of 0.25 m (0.5 or 1 m where a ship longer than 128 m goes under) lying still in the world, while a ship makes waves and up to 30 s after | same | surface |
 | t8, t9 (pixel stage) | the swell map and the hull's volume, only while `DebugView` is `HullWater` | same | surface |
@@ -336,7 +342,7 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | `SeaWaves`, or its kernels do not compile | Only the FFT waves are off for the session: the eight simple waves and the ripples are back |
 | `SeaShade`, or its shaders do not compile | A ship's shadow on the sea has a hard edge for the session |
 | `SeabedShade`, or its shaders do not compile | Shadows on the seabed keep the game's hard edge for the session |
-| `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays. The simulated and the light one (`HullDetail` Light) fail apart |
+| `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays. The simulated one and that of the ships with light water (`Fleet`) fail apart; when following the others fails, only one ship makes waves |
 
 ## Files written at run time
 

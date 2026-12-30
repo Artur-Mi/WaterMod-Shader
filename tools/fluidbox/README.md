@@ -106,7 +106,7 @@ folder of an older copy without `SeaPlacePS.hlsl` is drawn in one step. `--view 
 `--tag NAME`; into `out/surface-NAME-VIEW.png`. The mirror and lamps are not in it. A new version compiles for some 20 s. **Time it with the game closed**, and measure each change: the
 compiler is touchy, and code that never runs can cost 10 %. Plain sea: `NO_DEBUG+NO_SHIP+NO_LAMPS`.
 `--ship FILE` puts a boat of 20 x 7.5 m under way there, in six views, with the water that `follow --dump 1` wrote down (`out/p4-boat-10-....dump`): for the look and the cost of a ship's foam. The boat of the
-ordinary views has only two smooth streaks of it, which cost half as much.
+ordinary views has only two smooth streaks of it, which cost half as much. `--fleet N` puts N more hulls around her; in `--of`, behind the macros, `|light=1` draws her water as that of a ship without the simulation (`Fleet.hlsli`) and `|others=N` gives N of the others the same.
 `--waterline 1` has the eye at and just under the surface instead, with the pass that draws the water around it; `--waterline 2` looks out of the window of a dry room, `--waterline 3` at beaches with a swimmer's eyes, `--waterline 4` into a room that floods,
 `--waterline 6` at an open boat with windows across the waterline, from over it, in it and beside it.
 `--splash 1` draws the splashes of small things as the plugin does (M8 step 7d): a rock, a person, wreckage, a slow stone, at a slant, 24 at once, at several ages, and as the one who fell sees it (views 14 and 15); with `--waterline 1` from under water (9 to 11: through their eyes). No ship is there then.

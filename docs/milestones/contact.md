@@ -4,8 +4,8 @@ Asked for by the user on 2026-12-30: "improving the contact between water with c
 foam does not cut anymore." No milestone of its own number: like [the sea's surface](sea-surface.md) it goes beside
 [M8](m8-hull-water.md), before the release (M9).
 
-**Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin
-for one ship at a time (`HullDetail` Light). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. No preset sets it yet, and the user has not said whether it looks right. The other steps are not begun.
+**Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin,
+first for one ship at a time (`HullDetail` Light), now for up to eight (C10; built, not played in the game yet). Played in the game (`lightwave`): it costs 10 fps beside a boat where the simulation costs 19. No preset sets it yet, and the user has not said whether it looks right. The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -74,8 +74,10 @@ Low has none of this: no refraction, no shore foam, a hard edge. That stays.
   user took it out, so sand is left alone.
 - **C10. Every ship near the player gets the light water, not one** (the user, 2026-12-30: "You'll make it show for all ships?"). The simulation is one box at one ship because of what it
   costs. The light water needs no box: the grid of waves can lie round the camera, all ships push into the same one, and their waves cross. The transforms cost the same for any number of ships; each ship adds what tells
-  the grid where her hull is, and her drops. For that a flat map of how deep she goes at each cell should do in place of the hull's volume, which the game reads for one ship at a time. Neither built nor measured yet.
+  the grid where her hull is, and her drops. For that a flat map of how deep she goes at each cell should do in place of the hull's volume, which the game reads for one ship at a time.
   Where the simulation runs, it keeps its ship and the others get the light water.
+  **Built otherwise, the same day:** each ship keeps a grid, box, foam map and drops of her own, as the one ship had them, and the sea adds them up. One grid of 128 m round the camera would lose the wake of a ship that is 100 m off, a larger one the
+  waves of a small ship; and what was there needed no new look. The price: a step for each ship instead of one for all. [How it is spent](#all-ships).
 
 ## 4. Steps
 
@@ -101,7 +103,8 @@ off; checks that off is the sea of before and that a boat at rest has no foam.
 **Step 3: ships without the simulation** (C7). The look is built offline, and since 2026-12-30 it is in the plugin ("Put it ingame"): the list `HullDetail` has a third value, Light, before Normal and Fine
 (planned were three values of `HullWater`; that stays a checkbox, so that settings saved before keep their meaning). Light runs the kernels of `HullLightCS.hlsl` in the simulation's place on the same hull volume, box, height patch, foam map and spray list.
 No preset sets it yet.
-First for one ship, beside the simulation, to see that it looks as offline; then for all of them (C10): the cost of one, three and eight ships decides how many get it.
+First for one ship, beside the simulation, to see that it looks as offline; then for all of them (C10): the cost of one, three and eight ships decides how many get it. The setting `OtherShips` (0 to 7, the presets 4 and on Ultra 7) says how many
+besides the first. The scene `fleet` sails four boats at once.
 Which preset gets it is decided by its cost there; planned is Medium, and Low if it stays within 2 fps. The scene `lightwave` takes both in turns from the same places, with the frame rates of both and of neither. If it fails it
 switches off alone, like the simulation.
 
@@ -115,7 +118,7 @@ wades, swims and stands still; a craft of 4 m); then the scene `contact` with th
 ## Ships without the simulation
 
 Built offline 2026-12-30: `ClientPlugin/Shaders/HullLightCS.hlsl` and `Render/LightLay.cs`, which the game and the prototype share; `tools/fluidbox/LightWater.cs`; `fluid.py follow --light 1 --look top,bow,side --draw game`.
-In the game `Render/HullFluidLight.cs` runs it.
+In the game `Render/LightShip.cs` runs it for one ship and `Render/Fleet.cs` for all of them.
 
 - **It fills what the simulation fills:** the raw heights of the height patch and the pool of drops. Everything drawn from them is the same code.
 - **Waves:** a grid of 256 x 256 cells (0.5 m, as the simulation's) as a sum of waves. Each goes at its own speed as in deep water, worked out exactly in the spectrum, 30 steps a
@@ -155,6 +158,17 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
 
 ![Left the simulation, right without it: the boat from above and from its bow, a pointed bow, the skiff from above, a big ship](img/contact-light-ships.jpg)
 
+### All ships
+
+- **Which:** those within 200 m of the camera that touch the sea, are at least 6 m long and go faster than 2.5 m/s; of more than `OtherShips` the fastest, widest, nearest. One that stops keeps her place for 5 s, until her waves have run out. What hangs on a
+  larger ship by a rotor or a connector is no ship of its own (`HullShape.Others`, `FollowedShip`).
+- **The first ship** gets the simulation, or the light water with `HullDetail` Light. When another becomes the first one, her waves run out on one side while they rise on the other, and her foam stays.
+- **Steps:** 30 a second for each ship, 15 when she is more than 60 m off; at most two ships step in one frame, the most overdue first. With more than that to do the steps get longer and nobody stands still.
+- **In the sea:** the waves and foam of each lie in one layer of two stacks of pictures (`Fleet.hlsli`, t32 and t33). The shader looks at a ship's layer only inside her box and her foam map, so seven ships far apart cost little more than one.
+- **The mod's flat wake foam** is left out at each of these ships and stays at all others. The hiding holds on for a quarter of a second: the render side says anew in each frame which ships have foam, and a sprite the mod makes in
+  the moment in between would show for a whole second.
+- **Memory:** 12 MB for the stacks and 11 MB for each ship, given back 30 s after the last one is gone.
+
 ## 5. Cost and settings
 
 - **Budget:** at most 2 fps on High on the user's GTX 1050 Ti (76 fps on the open sea, 2026-12-30: 0.35 ms), and nothing more on the open sea with nobody
@@ -182,7 +196,7 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
 - The far side of a hull gets no foam at its foot while the hull hides that edge from the view: the shader only knows what lies behind the water.
 - Ripples will not bounce off hulls or the shore at first. The light waves know no shore: they go on as over deep water.
 - No foam at the shore from under water, as today.
-- One ship at a time gets waves, offline and in the game. C10 is to change that.
+- At most eight ships at once get waves. The waves of two ships cross by adding up; neither hull bounces the other's off, and no ship rides on them.
 - In the game the light water does nothing for a ship that sinks or falls in, and rooms that flood get their water by its level only.
 
 ## Progress log
@@ -257,3 +271,19 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
   most of it. Why is not known: offline that sea costs the same in the old and the new shaders, also with the dry rooms' code, and the run before also had one stretch of 4.55 ms between others of 3.8 to 4.0. Two runs cannot tell a gain of 3 to 4 fps
   from that; old and new would have to take turns within one run, and the plugin has no switch for it. No error in the log; the pattern of foam was ready after 0.9 s, on its own thread. The check for a black strip at the hull, mended after
   the last run, passed (0.007 %). How the foam looks is for the user to say.
+
+- **2026-12-30, every ship, offline** ("All ships, make foam and waves show at every ship", and "Don't forget to remove the watemrod foam from them"). Built as told [above](#all-ships): `HullShape.Others`, `FollowedShip`, `LightShip`, `Fleet`, `Fleet.hlsli`; `HullFluid` is only the
+  simulation again. GTX 1050 Ti, 1440 x 900, the sum of six views at a boat under way:
+
+  | Ships with light water | 1 | 2 | 4 | 8 |
+  |---|---|---|---|---|
+  | the sea's drawing | 22.64 ms | 23.11 ms | 24.28 ms | 25.88 ms |
+
+  - With one ship the picture is that of before (0 to 3 pixels of 1.3 million differ by more than 8 steps of 255), at the same cost; without any it is the same to the pixel. Eight ships cost at most 0.94 ms more in one view, from above. A first version went through the ships twice, once for the
+    waves and once for the foam, and cost 0.35 to 0.6 ms in each view with one ship.
+  - Ships that lie far apart on the screen make the shader with a ship's code cover most of it: that costs 0.4 to 0.55 ms on a sea with no ship in it, about 2 to 3 fps at most.
+  - A step costs 0.47 ms offline and, as measured in the game for one ship, about 0.7 there. Worked out from that, not measured: each ship within 60 m takes about 2 % of the frame rate, further off 1 %; four others near a simulated one 5 to 7 fps at 55, drawing included.
+  - Half as many steps for ships far off change little (the boat at 10 m/s for 6 s, 30 and 15 a second): heights -0.85 to 0.49 m in both, foam 437 and 447 m2, drops in the air 8600 and 9600.
+  - Found on reading the code again: the mod's wake sprites would have come through now and then, as the render side takes back which ships have foam for a moment of every frame. The hiding holds on for 15 ticks now. Whether it does what it should at every ship is for the game to show (`fleet`).
+
+![Offline, left only one ship with waves and foam, right all of them: from above, and 60 m off](img/contact-all-ships.jpg)

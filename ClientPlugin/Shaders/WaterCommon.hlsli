@@ -6,6 +6,7 @@
 
 #include "WaveNoise.hlsli"
 #include "HullPatch.hlsli"
+#include "Fleet.hlsli"
 
 #define MAX_INSTANCES 512
 #define INSTANCE_STRIDE 7
@@ -94,7 +95,7 @@ float DepthBelowSurfaceNearCamera(float3 d)
     float height = CameraCell.w + along;
     float3 tangent = d - upC * along;
     float swell = SwellNoise(asint(CameraCell.xyz), CameraFrac.xyz + tangent * WaveParams.z).w * WaveParams.x;
-    return swell + HullPatchAt(d).x - height;      // M8: a bow wave can wash over the camera
+    return swell + HullPatchAt(d).x + FleetHeightAt(d) - height;      // M8: a bow wave can wash over the camera
 }
 
 // The same tens of metres off, where the sea's bend begins to count

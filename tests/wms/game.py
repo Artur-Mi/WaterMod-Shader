@@ -15,7 +15,7 @@ OUT = Path(__file__).resolve().parents[1] / "out"
 SETUP = """
 if (AppDomain.CurrentDomain.GetData("wms-settings") == null) AppDomain.CurrentDomain.SetData("wms-settings", Configured());
 Configure((string)AppDomain.CurrentDomain.GetData("wms-settings")); Configure("Enabled=true;DebugView=None;CostSweep=false;DebugDraw=false;GpuTiming=true"); Configure($settings$);
-if (Boat != null) { Boat.Close(); yield return null; }
+foreach (var boat in Boats) { boat.Close(); yield return null; }
 Look($place$, $eye$, $target$); Sun($place$, $sun$);
 MySession.Static.LocalCharacter.PositionComp.SetPosition(At($place$, $eye$ + new Vector3D(0, 400, 0)));       // out of the picture
 MyHud.MinimalHud = true;
@@ -57,13 +57,15 @@ var driver = AppDomain.CurrentDomain.GetData("wms-driver"); driver.GetType().Get
 """
 
 WAVES = """
-Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "strength=" + N((float)Static("Render.HullFluid", "strength")), "hull_failed=" + (((bool)Static("Render.HullFluid", "Failed")) || (bool)Static("Bridge.HullShape", "failed"))));
+var its = Boat == null ? null : LightWater(Boat);
+Console.Write(string.Join("|", "shown=" + (Boat == null ? Static("Render.HullFluid", "patchShown") : WaterOf(Boat) != "none"), "strength=" + N(its != null ? (float)Get(its, "strength") : (float)Static("Render.HullFluid", "strength")), "hull_failed=" + ShipWaterFailed));
 """
 
 WATER_TIME = """
 // How much time the hull's water goes through in 5 s of the game: 1 is right, less makes a thin band of foam out of a bow wave
-double water = 0; int first = (int)Static("Render.HullFluid", "step"), last = (int)Static("Render.HullFluid", "step"); var from = MySession.Static.GameplayFrameCounter;
-while (MySession.Static.GameplayFrameCounter - from < 300) { yield return null; int now = (int)Static("Render.HullFluid", "step"); water += (now - last) * (double)(float)Get(Static("Render.HullFluid", "k"), "Dt"); last = now; }
+var its = LightWater(Boat); Func<string, object> of = name => its != null && WaterOf(Boat) != "simulated" ? Get(its, name) : Static("Render.HullFluid", name);
+double water = 0; int first = (int)of("step"), last = first; var from = MySession.Static.GameplayFrameCounter;
+while (MySession.Static.GameplayFrameCounter - from < 300) { yield return null; int now = (int)of("step"); water += (now - last) * (double)(float)Get(of("k"), "Dt"); last = now; }
 Console.Write("water_time=" + N(water * 60 / (MySession.Static.GameplayFrameCounter - from)) + "|steps_a_second=" + N((last - first) * 60.0 / (MySession.Static.GameplayFrameCounter - from)));
 """
 
@@ -174,7 +176,7 @@ Console.Write(N(ground) + " " + Boat.BlocksCount);
 # A ship that hangs in the air: a hull of 20 x 7.5 m, wings and a tower. "ship" is where it hangs: point number $spot$ of 40000 all over the planet
 # (two with a bottom of old grass, where no trees grow), 0: off the beach over 14 m of water, -1: the deep sea
 SHIP = """
-if (Boat != null) { Boat.Close(); yield return null; }
+foreach (var boat in Boats) { boat.Close(); yield return null; }
 var from = Place("shore"); var c = Arena.PositionComp.GetPosition(); var radius = (double)Get(Sea, "Radius"); double ground = 0; int spot = $spot$; bool found = spot != 0;
 if (spot < 0) AppDomain.CurrentDomain.SetData("wms-ship", Place("sea"));
 if (spot > 0)
@@ -448,7 +450,7 @@ VRageRender.MyRenderProxy.RenderThread.TargetFrameRate = $fps$;
 
 HULL = """
 Console.Write(string.Join("|", "step=" + N((float)Static("Render.GpuTimer", "LastHullStepMs")), "worst_half=" + N((float)Static("Render.GpuTimer", "LastHullWorstMs")), "fps=" + N((float)Static("Render.GpuTimer", "LastFps")),
-  "sea=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "hull_failed=" + Static("Render.HullFluid", "Failed")));
+  "sea=" + N((float)Static("Render.GpuTimer", "LastAverageMs")), "fleet=" + N((float)Static("Render.GpuTimer", "LastFleetMs")), "hull_failed=" + ShipWaterFailed));
 """
 
 BACK = """
@@ -575,7 +577,7 @@ def _bow_wave(mcp, scene, folder):
             now["fps_with" if on else "fps_without"] = cost["fps"]
             if on:
                 if not scene.light_water: now.update(_each_level(mcp))
-                now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"])
+                now.update(step_ms=cost["fleet"]) if scene.light_water else now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"])      # light: a frame, with a step in most
                 shots = [mcp.picture()]
                 mcp.run(SET, timeout=20, pairs="HullWater=false")
                 for _ in range(2):
@@ -605,6 +607,76 @@ def _bow_wave(mcp, scene, folder):
         wrong, numbers = _beside_simulation(mcp, scene, folder, views)
         faults += wrong
         now.update(numbers)
+    return faults, now
+
+
+# Three more boats in the first one's circle: to port and ahead, to starboard and behind, and 55 m behind her in her own wake
+FLEET = """
+var its = (MyObjectBuilder_CubeGrid)Boat.GetObjectBuilder(); int number = 1; double speed = 10, radius = 150;
+foreach (var at in new[] { new Vector2D(14, -30), new Vector2D(-30, 28), new Vector2D(-55, 0) })
+{
+    var copy = (MyObjectBuilder_CubeGrid)its.Clone(); MyEntities.RemapObjectBuilder(copy); copy.DisplayName = "WaterShader boat " + ++number;
+    var place = MatrixD.CreateTranslation(0, 0, at.Y) * Place($place$); var there = Vector3D.Transform(new Vector3D(at.X - 8.75, -0.25, -2.5), place);
+    copy.PositionAndOrientation = new MyPositionAndOrientation(there, place.Forward, place.Up);
+    var grid = MyEntities.CreateFromObjectBuilderAndAdd(copy, false) as MyCubeGrid; if (grid == null) throw new Exception("the game did not make boat " + number);
+    double its_radius = radius - at.Y;
+    MySession.Static.RegisterComponent(new Driver { Grid = grid, Place = place, Middle = new Vector3D(8.75, 0.25, 2.5), Speed = speed * its_radius / radius, Radius = its_radius, Wild = 0, Way = at.X * its_radius / radius }, MyUpdateOrder.BeforeSimulation, 0);
+    yield return null;
+}
+"""
+# Of every boat: which water it has, and how much of the mod's own wake foam a sprite there would keep (0: left out, 2: as the mod made it)
+FLEET_WATER = WAKE[:WAKE.index("var middle = Boat")] + """
+Console.Write(string.Join("|", Boats.Select((b, i) => "boat" + (i + 1) + "=" + WaterOf(b) + " " + N((float)seen(b.PositionComp.WorldAABB.Center)))) + "|far=" + N((float)seen(Boat.PositionComp.WorldAABB.Center + Boat.WorldMatrix.Right * 700)) + "|failed=" + ShipWaterFailed);
+"""
+FLEET_WAYS = {"none": "HullWater=false", "one light": "HullWater=true;HullDetail=Light;OtherShips=0", "all light": "HullWater=true;HullDetail=Light;OtherShips=3",
+              "one simulated": "HullWater=true;HullDetail=Normal;OtherShips=0", "one simulated, three light": "HullWater=true;HullDetail=Normal;OtherShips=3"}
+FLEET_WANTED = {"none": "none none none none", "one light": "light none none none", "all light": "light light light light",
+                "one simulated": "simulated none none none", "one simulated, three light": "simulated light light light"}
+
+
+def _fleet(mcp, scene, folder):
+    """(faults, numbers): four boats under way: each has the water the settings say, and the mod's own wake foam is left out at just those. Pictures of each way, and
+    what each costs. Which looks right is judged by eye."""
+    from statistics import median
+    faults, now, ways = [], {}, FLEET_WAYS
+    views = (("over", (-8, 52, 62), (-8, 0, 0)), ("near", scene.eye, scene.target), ("astern", (-82, 7, 6), (-30, 0, 0)))
+    mcp.run(FLEET, timeout=90, place=scene.place)
+    mcp.run(CRUISE, timeout=20, place=scene.place, eye=views[0][1], target=views[0][2])
+    for way in ("one simulated, three light", "all light", "one simulated", "one light", "none"):
+        mcp.run(SET, timeout=20, pairs=ways[way])
+        mcp.run(WAIT, timeout=120, ticks=1100)               # the shapes are read one after the other, and foam gathers
+        state = _told(mcp, FLEET_WATER)
+        now["water, " + way] = " ".join(state[f"boat{i}"] for i in range(1, 5))
+        for i, wanted in enumerate(FLEET_WANTED[way].split(), 1):
+            its, mods = state[f"boat{i}"].split()
+            # Which of them the plugin takes for the first one is its own choice: only how many there are of each kind is asked
+            if (its == "none") != (float(mods) == 2): faults.append(f"{way}: boat {i} has {its} water, and of the mod's own wake foam {mods} is left")
+        kinds = sorted(state[f"boat{i}"].split()[0] for i in range(1, 5))
+        if kinds != sorted(FLEET_WANTED[way].split()): faults.append(f"{way}: the boats have {' '.join(kinds)}")
+        if float(state["far"]) != 2: faults.append("the mod's wake foam is left out far from all of them, too")
+        if state["failed"] == "True": return faults + ["the water of the ships switched itself off"], now
+        if way == "all light":
+            now.update(x.split("=", 1) for x in mcp.run(WATER_TIME, timeout=60).split("|"))
+            if not 0.9 < float(now["water_time"]) < 1.1: faults.append("the light water does not keep up with the game")
+        for view, eye, target in views:
+            mcp.run(ALONG, timeout=30, eye=eye, target=target)
+            (folder / f"{view}_{way.replace(', ', '_').replace(' ', '_')}.jpg").write_bytes(mcp.picture())
+    mcp.run(ALONG, timeout=30, eye=views[0][1], target=views[0][2])
+    mcp.run(FPS, fps=1000)
+    names = list(ways)
+    try:
+        rows = []
+        for turn in range(3):                                # they take turns, each time in another order
+            order = names[turn:] + names[:turn] if turn != 1 else names[::-1]
+            rows += [x.split() for x in mcp.run(FLEET_COST, timeout=180, order=",".join(ways[n].replace(";", "+").replace("=", "!") for n in order)).strip("|").split("|")]
+    finally:
+        mcp.run(FPS, fps=60)
+    for name, way in ways.items():
+        its = [r for r in rows if r[0] == way.replace(";", "+").replace("=", "!")]
+        each = [int(r[1]) / float(r[2]) for r in its]
+        now["fps, " + name] = {"fps": round(median(each), 1), "each": [round(x, 1) for x in each], "sea_ms": round(median(float(r[3]) / max(int(r[4]), 1) for r in its), 2)}
+    now["failed"] = _told(mcp, FLEET_WATER)["failed"]
+    if now["failed"] == "True": faults.append("the water of the ships switched itself off")
     return faults, now
 
 
@@ -850,9 +922,10 @@ foreach (var b in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyLightingBlock>())
 """
 PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure("Quality=" + how); for (int i = 0; i < $warm$;').replace("i < 60;", "i < 150;")
 SHIP_WATER = """
-Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "light=" + Static("Render.HullFluid", "madeLight"), "failed=" + Static("Render.HullFluid", "Failed")));
+Console.Write(string.Join("|", "shown=" + (WaterOf(Boat) != "none"), "light=" + (WaterOf(Boat) == "light"), "failed=" + ShipWaterFailed));
 """
 SHIP_WATER_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure(how == "off" ? "HullWater=false" : "HullWater=true;HullDetail=" + how.Split(\'-\')[0] + ";HullSpray=" + (how.Contains("-") ? "false" : "true")); for (int i = 0; i < 540;').replace("i < 60;", "i < 150;")
+FLEET_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure(how.Replace("+", ";").Replace("!", "=")); for (int i = 0; i < 540;').replace("i < 60;", "i < 150;")
 # How far the middle of the boat that is driven lies over the calm sea (m); 0 as she is driven
 LIES = """
 var middle = Arena.PositionComp.GetPosition(); Console.Write("over=" + N((Vector3D.Transform(new Vector3D(8.75, 0.25, 2.5), Boat.WorldMatrix) - middle).Length() - (Place($place$).Translation - middle).Length()));
@@ -1741,7 +1814,7 @@ def run(mcp, scene, log):
     try:
         mcp.run(SETUP, timeout=30, place=scene.place, eye=scene.eye, target=scene.target, sun=scene.sun, settings=scene.settings)
         if scene.boat:
-            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave)
+            mcp.run(BOAT, timeout=60, place=scene.place, pointed=scene.hull_view or scene.bow_wave or scene.fleet)
         if scene.sinking:
             mcp.run(LINER if scene.liner else FERRY, timeout=90, place=scene.place)
         if scene.dry_room or scene.flooding or scene.water_hole:
@@ -1805,6 +1878,10 @@ def run(mcp, scene, log):
                 now.update(numbers)
         if scene.bow_wave:
             wrong, numbers = _bow_wave(mcp, scene, folder)
+            faults += wrong
+            now.update(numbers)
+        if scene.fleet:
+            wrong, numbers = _fleet(mcp, scene, folder)
             faults += wrong
             now.update(numbers)
         if scene.dry_room:

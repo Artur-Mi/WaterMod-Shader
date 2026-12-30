@@ -75,8 +75,8 @@ public static class HullBubbles
     {
         if (failed || !prepared)
             return;
-        bool ship = HullFluid.Bubbles(out var list, out var args, out long planet) && planet == water.PlanetId, splashes = Splashes.On(water.PlanetId) > 0;
-        if (!ship && !splashes || !ShaderSet.Ready(ShaderSet.Bubbles, dryRooms))
+        bool ship = HullFluid.Bubbles(out var list, out var args, out long planet) && planet == water.PlanetId, splashes = Splashes.On(water.PlanetId) > 0, others = Fleet.AnyDrops(true, water.PlanetId);
+        if (!ship && !splashes && !others || !ShaderSet.Ready(ShaderSet.Bubbles, dryRooms))
             return;
         IBorrowedRtvTexture haze = null, single = null;
         try
@@ -107,8 +107,6 @@ public static class HullBubbles
                 rc.VertexShader.SetSampler(15, MySamplerStateManager.Shadowmap);
                 rc.VertexShader.SetSrv(ShadowSlot, MyManagers.Shadows.ShadowCascades.CascadeShadowmapArray);
             }
-            if (ship)
-                rc.VertexShader.SetSrv(ListSlot, list);
             rc.PixelShader.SetSrv(SpriteSlot, sprite);
             rc.PixelShader.SetSrv(DepthSlot, MyGBuffer.Main.DepthStencil.SrvDepth);
             for (int i = 0; i < 2; i++)
@@ -118,10 +116,17 @@ public static class HullBubbles
                 rc.SetRtv(sum);
                 rc.SetViewport(0, 0, w * (1 + i), h * (1 + i));
                 rc.PixelShader.Set(pixelShaders[i]);
+                if (ship || others)
+                    rc.VertexShader.Set(vertexShaders[shadows ? i : i + 2]);
                 if (ship)
                 {
-                    rc.VertexShader.Set(vertexShaders[shadows ? i : i + 2]);
+                    rc.VertexShader.SetSrv(ListSlot, list);
                     rc.DeviceContext.DrawInstancedIndirect(args.Buffer, 0);
+                }
+                if (others)
+                {
+                    Fleet.DrawDrops(rc, true, water.PlanetId, camera, ListSlot);
+                    HullFluid.BindView(rc, camera);
                 }
                 if (splashes)
                     Splashes.DrawBubbles(rc, shadows ? i : i + 2);

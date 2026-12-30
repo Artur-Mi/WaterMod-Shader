@@ -82,18 +82,32 @@ static MyObjectBuilder_CubeBlock Block(string type, string subtype, int x, int y
 // The middle of the ship that sinks, m from the middle of its first block
 static Vector3D Mid { get { return (Vector3D?)AppDomain.CurrentDomain.GetData("wms-mid") ?? new Vector3D(12.5, 5, 5); } }
 static MyCubeGrid Boat { get { return MyEntities.GetEntities().OfType<MyCubeGrid>().FirstOrDefault(g => !g.MarkedForClose && g.DisplayName == "WaterShader boat"); } }
+static MyCubeGrid[] Boats { get { return MyEntities.GetEntities().OfType<MyCubeGrid>().Where(g => !g.MarkedForClose && g.DisplayName != null && g.DisplayName.StartsWith("WaterShader boat")).OrderBy(g => g.DisplayName).ToArray(); } }
+// A ship's water without the simulation (Render/LightShip.cs), if it has some; and which water it has: simulated, light or none
+static object LightWater(MyCubeGrid g) { return ((Array)Static("Render.Fleet", "ships")).Cast<object>().FirstOrDefault(s => (long)Get(s, "GridId") == g.EntityId); }
+static string WaterOf(MyCubeGrid g)
+{
+    for (int i = 0; i < 10; i++)          // for a moment of each frame the render side has not said yet
+    {
+        var first = Static("Bridge.HullShape", "Current"); if (first != null && (long)Get(first, "GridId") == g.EntityId && (bool)Static("Render.HullFluid", "patchShown")) return "simulated";
+        var its = LightWater(g); if (its != null && (bool)Get(its, "Waves") && (bool)Static("Render.Fleet", "Shown")) return "light";
+        System.Threading.Thread.Sleep(2);
+    }
+    return "none";
+}
+static bool ShipWaterFailed { get { return (bool)Static("Render.HullFluid", "Failed") || (bool)Static("Render.Fleet", "Failed") || (bool)Static("Bridge.HullShape", "failed") || (bool)Static("Bridge.HullShape", "othersFailed"); } }
 // Drives a grid round a circle through the place's origin, rolling, pitching and heaving: set each tick, whatever the physics say
 [MySessionComponentDescriptor(MyUpdateOrder.BeforeSimulation)]
 class Driver : MySessionComponentBase
 {
-    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; double t, way;
+    public MyCubeGrid Grid; public MatrixD Place; public Vector3D Middle; public double Speed, Radius, Wild = 1; public Vector3D? Eye, Target; public double Way; double t;
     // The game tells session components apart by name and priority: a driver of an earlier scene would keep this one out
     public Driver() { int n = ((int?)AppDomain.CurrentDomain.GetData("wms-drivers") ?? 0) + 1; AppDomain.CurrentDomain.SetData("wms-drivers", n); typeof(MySessionComponentBase).GetField("Priority").SetValue(this, n); }
     // Eye, Target: a camera that goes along, in the boat's level frame
     public override void UpdateBeforeSimulation()
     {
         if (Grid == null || Grid.MarkedForClose) { Grid = null; return; }
-        t += 1 / 60.0; way += Speed / 60 * Math.Min(1, t / 2); double a = way / Radius, wild = Wild * Math.Min(1, t / 4);
+        t += 1 / 60.0; Way += Speed / 60 * Math.Min(1, t / 2); double a = Way / Radius, wild = Wild * Math.Min(1, t / 4);
         // Round with the planet: on a flat circle of 300 m the boat hung 1.5 m too high at its far side, out of the water
         var level = MatrixD.CreateRotationY(-a) * MatrixD.CreateTranslation(Radius * Math.Sin(a), 0, Radius * (1 - Math.Cos(a))) * Place;
         var middle = Arena.PositionComp.GetPosition(); var up = Vector3D.Normalize(level.Translation - middle);

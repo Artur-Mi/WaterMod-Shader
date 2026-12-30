@@ -11,6 +11,7 @@
 #define HULL_REG b12
 #endif
 
+#define FLEET_MOST 8
 cbuffer HullField : register(HULL_REG)
 {
     float4 FieldX;      // box metres (with the swell) to the volume's cells: dot(xyz, p) + w
@@ -37,6 +38,12 @@ cbuffer HullField : register(HULL_REG)
     float4 RoomLow;     // a room the water bursts into (HullRoom.hlsli): its low and high corner, box metres; w: how high the swell lifts the box's sea now (m)
     float4 RoomHigh;    // w: 0 the simulation's water, 1 the level it has calmed down to
     float4 RoomPlane;   // x: that level (m over the box's floor), or from how deep a sinking ship's air boils up (m); y: the room's number in DryCells, or for how long a ship has been going under (s); z: over 0: the box is around a room, 1 where its sea is the real one, less the further it has gone down with the room; 0: around a ship, -1: where one goes under, -2: that box took over a room's water; w: the box's height (m)
+#ifndef HULL_FIELD
+    // For the sea only: the ships with light water (Fleet.hlsli)
+    float4 FleetHead;   // x: how many
+    float4 FleetShips[6 * FLEET_MOST];  // of each: BoxAxisX and BoxAxisZ of its box; texels a metre, columns and rows of its patch, over 0: it makes waves now;
+                        // FoamAxisU and FoamAxisV of its foam map; FoamParams.xyz and a texel of that map (m)
+#endif
 };
 #define FELL (RoomPlane.z < -1.1 && RoomPlane.z > -1.4)     // that ship falls into the sea (step 7e): -1.25
 #define FELL_LUMPS RoomLow.z                                // how much larger than usual its drops are (1: up to 90 m of waterline)
