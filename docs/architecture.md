@@ -119,6 +119,9 @@ ClientPlugin/
                              patch the sea is drawn with (step 5). Runs with the setting HullWater while a ship moves, and for
                              the debug view HullWater.
                              Its kernels compile on a thread of their own
+    HullFluidLight.cs        contact step 3: the same class; a ship's waves and foam without the simulation (HullDetail Light), into the same height patch and drops.
+                             Fails apart from the simulation
+    LightLay.cs              where the light water's grid of waves lies and how the ship moves through it; only arithmetic, the prototype compiles the same file
     HullSpray.cs             M8 step 7: draws the spray, quads at half size and then one full-screen pass. Fails alone
     Splashes.cs              M8 step 7d: the splashes of small things, for the sea's shader, the spray and the bubbles. Fails alone
     HullBubbles.cs           M8 step 6: draws the bubbles in a ship's water for an eye in it: haze at a quarter, single bubbles at half size, then one full-screen pass. Fails alone
@@ -173,6 +176,7 @@ ClientPlugin/
     SeaAirCS.hlsl            the map of the air: the game's atmosphere, once per direction (cs_5_0)
     SeaAir.hlsli             where a direction lies in it, and reading it
     HullFluidCS.hlsl         M8: the hull water kernels (cs_5_0), one per define; the prototype compiles the same file
+    HullLightCS.hlsl         contact step 3: the light water's kernels (cs_5_0), on top of HullFluidCS.hlsl; the prototype compiles the same file
     DryRooms.hlsli           M8 step 4: is a point dry, and how much of a ray is; only in the DRY_ROOMS shaders
     FloodVS/PS.hlsl          M8 step 7b: the water in a flooding room, a square cut to the room's cells and a patch at each hole
     FloodMouths.hlsli        M8 step 7b: what those two share: the rooms and holes, and how high the water is beside a hole
@@ -259,6 +263,7 @@ Directory.Build.props        build settings; reads Bin64 from Directory.Build.pr
 | t23–t26 | spotlight shadow maps, up to 4 | `WaterLights.Bind` | surface, volume |
 | t27–t30 | spotlight reflector masks, up to 4 | `WaterLights.Bind` | surface, volume |
 | b11, b12, t0–t4, u0–u2 (compute stage) | M8: the simulation's constants (224 bytes), the hull and its box (`HullConstants`, 384 bytes) and the kernels' buffers; for one frame also those of the box before, when a sinking ship's box takes its water over | `HullFluid.Update`, before `Begin`; unbound after it | hull water |
+| b13, u0–u1, t0–t3 (compute stage) | contact step 3: the light water's constants (`LightConstants`, 96 bytes) and its buffers, only with `HullDetail` Light, beside b11 and b12 | `HullFluid.Update`, as the line above | hull water |
 | b11, t7 (pixel stage) | M8 step 4: up to 4 grids with dry rooms and the water levels in their flooding ones, and the room whose light is measured (496 bytes), and their cells, only on frames that have one | `DryWater.Bind`, `Unbind` | surface, volume |
 | b11, t7, and with a flooded room and shadows b0, b4, t16, s15 (vertex stage) | M8, D24: the dry-room constants and cells, the frame's constants and the sun's shadow maps, for `RoomLightVS` | `DryWater.SetTriangle`, `Unbind` | the sea's second step, volume, the water before glass |
 | b11 (vertex stage), b13 (pixel stage) | M8 step 7b: up to 16 rooms with water of their own and the 32 holes in which it meets other water (2560 bytes), only while there is one | `FloodSurfaces.Draw`, unbound after it | the sea's first step |
@@ -329,7 +334,7 @@ mod's water materials (`JWater`, `JWater2`, `JWaterDark`, `JWaterFull`, `JWaterF
 | `SeaWaves`, or its kernels do not compile | Only the FFT waves are off for the session: the eight simple waves and the ripples are back |
 | `SeaShade`, or its shaders do not compile | A ship's shadow on the sea has a hard edge for the session |
 | `SeabedShade`, or its shaders do not compile | Shadows on the seabed keep the game's hard edge for the session |
-| `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays |
+| `HullFluid` (M8), or its kernels do not compile | Only the hull water is off for the session; the sea stays. The simulated and the light one (`HullDetail` Light) fail apart |
 
 ## Files written at run time
 

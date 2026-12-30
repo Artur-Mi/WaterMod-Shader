@@ -372,7 +372,7 @@ Files:
 | `DryRooms` (step 4) | checkbox | on | on on all | "No water inside airtight rooms and open boats." |
 | `Flooding` (step 7b) | checkbox | on | on on all; simulated only with `HullWater`, else the level | "Rooms fill with water when their hull breaks, instead of at once. Only what you see: the ship's weight is up to the Water Mod." |
 | `HullWater` (step 5) | checkbox | on (the user, 2026-12-28; off until then) | off / off / on / on | "Ships push the water: bow wave, wash, foam and spray, simulated around the nearest moving hull." |
-| `HullDetail` (2026-12-28) | list | Normal | Normal / Normal / Normal / Fine | Finer cells for the ship's water. Needs Hull water. |
+| `HullDetail` (2026-12-28) | list | Normal | Normal / Normal / Normal / Fine | Light (2026-12-30, [contact.md](contact.md#ships-without-the-simulation)): waves and foam without the simulation. Fine: finer cells for the ship's water. Needs Hull water. |
 | `HullSpray` (step 7) | checkbox | on | on on all | "Drops and spray thrown up by the simulated water, and its bubbles seen from under water. Needs Hull water. Off is a little cheaper." |
 | `Splashes` (step 7d) | checkbox | on | on on all | "Rocks, wreckage and people that fall into the sea throw up water, drag bubbles down and leave foam and rings, in place of the Water Mod's small puff." |
 

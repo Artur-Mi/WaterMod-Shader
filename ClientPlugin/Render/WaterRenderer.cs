@@ -306,7 +306,7 @@ public static class WaterRenderer
             bool volumeReady = ShaderSet.Ready(volumeSet, true), placeReady = ShaderSet.Ready(ShaderSet.Place, true);
             dryFrame = surfaceReady && volumeReady && placeReady;
             FloodSurfaces.Prepare();
-            if (Config.Current.Flooding && Config.Current.HullWater)
+            if (Config.Current.Flooding && Config.Current.SimulatesShips)
                 BurstSurface.Prepare();
         }
         Splashes.Place(planets[nearest], cameraPos, cameraStates[nearest], now, ShaderSet.Variant(false, settings.Preset), dryFrame);

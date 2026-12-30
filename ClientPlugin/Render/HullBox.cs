@@ -445,6 +445,27 @@ public sealed class HullBox
         }
     }
 
+    /// <summary>For the water without the simulation (<see cref="LightLay"/>): how the ship lies in the box where <see cref="Place"/> put it, over the swell as it is there now.</summary>
+    public Afloat Float(HullState ship, WaterSnapshot water, in MatrixD world, double waveTimer)
+    {
+        Vector3 size = ship.Field.Max - ship.Field.Min;
+        float length = Vector3.Dot(size, Vector3.Abs(new Vector3(ship.Ahead))), height = Vector3.Dot(size, Vector3.Abs(new Vector3(ship.Up)));
+        Vector3D middle = Vector3D.Transform((ship.Field.Min + ship.Field.Max) / 2, world), up = middle - water.Center;
+        double r = up.Normalize(), level = water.Radius + Vector3D.Dot(up, water.TideDirection) * water.TideHeight;
+        if (water.HasWaveTimer && water.WaveHeight != 0)
+        {
+            WaveNoiseMirror.Split(up, water.Radius, waveTimer, water.WaveScale, out var cell, out var frac);
+            level += WaveNoiseMirror.NoiseGrad(cell, frac).W * water.WaveHeight * water.WaveHeightMultiplier;
+        }
+        Vector3 at = InBox(middle - Corner), v = InBox((Vector3D)ship.Velocity + Vector3D.Cross(ship.Spin, middle - world.Translation));
+        float draft = (float)(level - r) + height / 2;
+        return new Afloat
+        {
+            Middle = new Vector2(at.X, at.Z), Velocity = new Vector2(v.X, v.Z), Length = length, Beam = size.X + size.Y + size.Z - length - height,
+            Draft = draft, Shows = draft <= 0 ? 0 : MathHelper.Clamp(1 - (draft - height) / 1.5f, 0, 1),
+        };
+    }
+
     /// <summary>Once a frame, before <see cref="Place"/>; seconds of game time since the last.</summary>
     public void Run(HullState ship, float seconds) => Lead.Next((float)Vector3D.Dot(ship.Velocity, X), seconds, furthest);
 

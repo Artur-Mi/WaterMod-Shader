@@ -43,6 +43,7 @@ public enum SsrQuality
 
 public enum HullWaterDetail
 {
+    Light,
     Normal,
     Fine,
 }
@@ -249,14 +250,14 @@ public class Config : INotifyPropertyChanged
     }
 
     [Separator("Dynamic water")]
-    [Checkbox(description: "Ships push the water: waves simulated around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. Where a ship goes under, the sea runs in over its deck and closes. On from the High preset on. Costs only while a ship moves or sinks near you, but then a good part of the frame rate on a slower graphics card.")]
+    [Checkbox(description: "Ships push the water: waves around the nearest moving hull, with foam and spray of its own, in place of the Water Mod's wake at that ship. Where a ship goes under, the sea runs in over its deck and closes. On from the High preset on. Costs only while a ship moves or sinks near you, but then a good part of the frame rate on a slower graphics card: Hull detail Light costs far less.")]
     public bool HullWater
     {
         get => hullWater;
         set => SetDriven(ref hullWater, value);
     }
 
-    [Dropdown(description: "How fine the simulated water is. Fine: smaller waves, thinner foam and more drops, for strong graphics cards: more than twice the cost of Normal. Set by the Ultra preset.")]
+    [Dropdown(description: "How the water of ships is made. Light: waves, foam and spray that look much alike without a simulation, for weaker graphics cards; none where a ship sinks or falls in, nor in rooms that flood. Normal: simulated. Fine: simulated with smaller waves, thinner foam and more drops, for strong graphics cards: more than twice the cost of Normal. Set by the Ultra preset.")]
     public HullWaterDetail HullDetail
     {
         get => hullDetail;
@@ -357,6 +358,9 @@ public class Config : INotifyPropertyChanged
     }
 
     #endregion
+
+    /// <summary>The water of ships is simulated: only that can burst into a room or close over a ship.</summary>
+    internal bool SimulatesShips => hullWater && hullDetail != HullWaterDetail.Light;
 
     #region Presets
 

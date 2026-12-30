@@ -12,11 +12,15 @@
 //   K_LPATCH    the heights where the ship's box has its height patch
 //   K_LTHROW    drops and foam, thrown where water is pushed and torn
 //   K_LDROPS    they fly, fall, float with the sea and fade
+//
+// Run by the game (Render/HullFluidLight.cs) and by the prototype (tools/fluidbox/LightWater.cs), with the constants of Render/LightLay.cs.
+#ifdef SIM_REG
+#define LIGHT_REG b2
+#else
+#define LIGHT_REG b13
+#endif
 #include "HullFluidCS.hlsl"
 
-#ifndef LIGHT_REG
-#define LIGHT_REG b2
-#endif
 #define LN 256
 cbuffer Light : register(LIGHT_REG)
 {
@@ -25,7 +29,7 @@ cbuffer Light : register(LIGHT_REG)
     float4 Ship;        // speed (m/s), draft (m), how much of its full wave she makes (0..1), a grid cell (m)
     float4 Ground;      // xy: the box's corner in the world (m, wrapped to 0..256); z: half her beam (m); w: s, for noise that changes
     float4 ShipAt;      // xy: her middle in the grid (cells); z: how white (1 as the simulation); w: how much of her foam she makes at this speed (0..1)
-    float4 Surge;       // x: which surge of the water before a blunt bow this is, and how far it has come (its fraction); y: how far ahead of her middle her bow is (m)
+    float4 Surge;       // x: which surge of the water before a blunt bow this is, and how far it has come (its fraction); y: how far ahead of her middle her bow is (m); z: how much of her is at the surface (1: she floats, 0: her deck is well under)
 };
 static const float LG = 9.81;
 // The water a bigger ship throws goes further and stays longer: 1 for the boats it was fitted to (1.5 m of draft and less)
@@ -133,6 +137,7 @@ void __compute_shader(uint3 id : SV_DispatchThreadID)
         float4 p = Push[LAt((int2)round(c + d * 0.5 / Ship.w) & (LN - 1))]; float blunt = saturate(p.w / max(Ship.x, 0.1)); blunt *= blunt;
         s -= max(p.x, 0) * blunt * 1.6 * Ship.z;
         s += min(Push[LAt(c)].x, 0) * lerp(0.1, 1.0, Ship.z);
+        s *= Surge.z;
     }
     // Where it is white the water still churns: lumps that rise and sink, and the waves that go out from them
     [branch] if (Ship.x > 0.2)

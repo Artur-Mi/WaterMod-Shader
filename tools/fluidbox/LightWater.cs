@@ -1,6 +1,7 @@
 using System;
-using System.Runtime.InteropServices;
+using ClientPlugin.Render;
 using SharpDX.Direct3D11;
+using VRageMath;
 using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace FluidBox
@@ -9,19 +10,7 @@ namespace FluidBox
     /// and the raw heights where the look takes them from, so everything after that is the same.</summary>
     public sealed class LightWater : IDisposable
     {
-        const int N = 256;
-        const double SurgeTime = 2.7;
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct Constants
-        {
-            public float AtX, AtZ, Cos, Sin;
-            public float MoveX, MoveZ, WayX, WayZ;
-            public float Speed, Draft, Strength, Cell;
-            public float GroundX, GroundZ, HalfBeam, Time;
-            public float ShipX, ShipZ, White, Foam;
-            public float Surge, Bow, Unused2, Unused3;
-        }
+        const int N = LightLay.N;
 
         readonly Gpu gpu;
         readonly Fluid fluid;
@@ -31,8 +20,7 @@ namespace FluidBox
         GpuBuffer churn, churnBefore;
         readonly ComputeShader csDraft, csPush, csSource, csRows, csColumns, csBack, csPatch, csThrow, csDrops;
         readonly float white;
-        Constants k;
-        double originX, originZ, time, surge;
+        readonly LightLay lay = new LightLay();
         bool started;
 
         public LightWater(Gpu gpu, Fluid fluid, float white)
@@ -46,7 +34,7 @@ namespace FluidBox
             heights = gpu.Structured<float>(N * N); waves = gpu.StructuredStride(16, N * N, null);
             churn = gpu.Structured<int>(N * N); churnBefore = gpu.Structured<int>(N * N); bow = gpu.Structured<int>(2);
             foreach (var b in new[] { heights, waves, churn, churnBefore, fluid.Diffuse, fluid.WCounter }) b.Clear();
-            cb = gpu.Constants<Constants>();
+            cb = gpu.Constants<LightConstants>();
         }
 
         void Run(ComputeShader cs, int x, int y, ShaderResourceView[] t, params UnorderedAccessView[] u)
@@ -55,37 +43,30 @@ namespace FluidBox
             c.Set(cs); c.SetConstantBuffer(0, fluid.SimCb); c.SetConstantBuffer(1, fluid.HullCb); c.SetConstantBuffer(2, cb);
             for (int i = 0; i < t.Length; i++) c.SetShaderResource(i, t[i]);
             for (int i = 0; i < u.Length; i++) c.SetUnorderedAccessView(i, u[i]);
+            if (gpu.Field != null)
+            {
+                c.SetShaderResource(8, gpu.Field.Swell.Srv);
+                c.SetShaderResource(9, gpu.Field.Srv);
+                c.SetSampler(2, gpu.Field.Linear);
+            }
             gpu.Ctx.Dispatch(x, y, 1);
             for (int i = 0; i < t.Length; i++) c.SetShaderResource(i, null);
             for (int i = 0; i < u.Length; i++) c.SetUnorderedAccessView(i, null);
         }
 
-        static float Smooth(float x, float a, float b) { x = Math.Min(Math.Max((x - a) / (b - a), 0), 1); return x * x * (3 - 2 * x); }
-
         /// <summary>One step: the hull's constants are set, the box has moved to where it is given.</summary>
-        public void Step(double shipX, double shipZ, double yaw, double cornerX, double cornerZ, StageTimer timer)
+        public void Step(double yaw, double cornerX, double cornerZ, StageTimer timer)
         {
             var s = fluid.S; var hull = fluid.Hull;
-            double cos = Math.Cos(yaw), sin = Math.Sin(yaw);
-            float speed = (float)Math.Sqrt(hull.Vx * hull.Vx + hull.Vz * hull.Vz);
-            double wayX = speed > 0.05f ? (cos * hull.Vx - sin * hull.Vz) / speed : cos, wayZ = speed > 0.05f ? (sin * hull.Vx + cos * hull.Vz) / speed : sin;
-            k.Cell = s.Dx; k.Cos = (float)cos; k.Sin = (float)sin; k.WayX = (float)wayX; k.WayZ = (float)wayZ;
-            // Most of the grid lies behind her
-            double x = shipX - wayX * 40 * s.Dx - N / 2 * s.Dx, z = shipZ - wayZ * 40 * s.Dx - N / 2 * s.Dx;
-            k.MoveX = started ? (float)(x - originX) : 0; k.MoveZ = started ? (float)(z - originZ) : 0;
-            originX = x; originZ = z; started = true; time += s.Dt;
-            k.AtX = (float)((cornerX - x) / s.Dx); k.AtZ = (float)((cornerZ - z) / s.Dx);
-            k.ShipX = (float)((shipX - x) / s.Dx); k.ShipZ = (float)((shipZ - z) / s.Dx);
-            k.Speed = speed; k.Draft = hull.Draft; k.HalfBeam = hull.Beam / 2; k.Bow = hull.Length / 2; k.White = white;
-            // By how high the water could run up at this speed, against her draft
-            k.Strength = Smooth(speed * speed / (2 * 9.81f * hull.Draft), 0.23f, 2.7f);
-            k.Foam = Smooth(speed * speed / (2 * 9.81f * hull.Draft), 0, 1.7f);
-            k.GroundX = (float)(cornerX - 256 * Math.Floor(cornerX / 256)); k.GroundZ = (float)(cornerZ - 256 * Math.Floor(cornerZ / 256)); k.Time = (float)time;
-            // How long the water a wall throws up takes to come down again, and the next to gather; no two alike
-            surge += s.Dt / Math.Max(SurgeTime * speed / 9.81, 0.7) * (1 + 0.2 * Math.Sin(0.7 * time) + 0.15 * Math.Sin(1.9 * time)); k.Surge = (float)(surge % 1024);
+            if (!started) lay.Start(cornerX, cornerZ, yaw);
+            lay.Step(started ? new Vector4(hull.MoveCos, hull.MoveSin, hull.MoveTx, hull.MoveTz) : new Vector4(1, 0, 0, 0), s.Dx, new Afloat
+            {
+                Middle = new Vector2(hull.X, hull.Z), Velocity = new Vector2(hull.Vx, hull.Vz), Length = hull.Length, Beam = hull.Beam, Draft = hull.Draft, Shows = 1,
+            }, white, s.Dt);
+            started = true;
             timer?.Begin();
             fluid.CountStep();
-            gpu.SetConstants(cb, ref k);
+            gpu.SetConstants(cb, ref lay.K);
             int g = N / 8;
             Run(csDraft, g, g, new ShaderResourceView[0], draft.Uav);
             bow.Clear();

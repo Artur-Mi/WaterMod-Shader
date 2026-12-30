@@ -74,7 +74,7 @@ public class Plugin : IPlugin
             WaterTakeover.Update();
             HullShape.Update(Config.Current.Enabled && (Config.Current.HullWater || Config.Current.DebugView == WaterDebugView.HullWater));
             ModWakeHiding.Update(HullShape.Current, HullFluid.FoamOnSea);
-            DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms, Config.Current.Flooding, Config.Current.HullWater && HullFluid.Usable);
+            DryRooms.Update(Config.Current.Enabled && Config.Current.DryRooms, Config.Current.Flooding, Config.Current.SimulatesShips && HullFluid.Usable);
             SplashWatch.Update(Config.Current.Enabled && Config.Current.Splashes && WaterRenderer.ShadersReady && !WaterRenderer.Failed && Splashes.Usable);
             if (Config.Current.Enabled)
                 WaterDebugDraw.Draw();

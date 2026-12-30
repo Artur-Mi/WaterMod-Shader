@@ -574,7 +574,7 @@ def _bow_wave(mcp, scene, folder):
             cost = timed()
             now["fps_with" if on else "fps_without"] = cost["fps"]
             if on:
-                now.update(_each_level(mcp))
+                if not scene.light_water: now.update(_each_level(mcp))
                 now.update(step_ms=cost["step"], worst_half_ms=cost["worst_half"])
                 shots = [mcp.picture()]
                 mcp.run(SET, timeout=20, pairs="HullWater=false")
@@ -601,6 +601,36 @@ def _bow_wave(mcp, scene, folder):
         faults.append(f"a nearly black strip along the hull at the waterline ({now['hull_strip']} % of the picture)")
     if now["differs"] < 1.5 * now["by_itself"]:
         faults.append(f"the waves do not show: {now['differs']} apart from the plain sea, which is {now['by_itself']} from itself")
+    if scene.light_water:
+        wrong, numbers = _beside_simulation(mcp, folder, views)
+        faults += wrong
+        now.update(numbers)
+    return faults, now
+
+
+def _beside_simulation(mcp, folder, views):
+    """(faults, numbers): the boat under way with the light water and with the simulated one, from the same places, and the frame rates of both and of neither. They
+    take turns, as the frame rate wanders by itself; each gets five seconds to gather its foam first. Which looks right is judged by eye."""
+    from statistics import median
+    faults, now = [], {}
+    for how, name in (("Light", "light"), ("Normal", "simulated")):
+        mcp.run(SET, timeout=20, pairs=f"HullWater=true;HullDetail={how}")
+        mcp.run(WAIT, timeout=90, ticks=900)
+        state = _told(mcp, SHIP_WATER)
+        now["water " + name] = state
+        if state != {"shown": "True", "light": str(how == "Light"), "failed": "False"}: faults.append(f"HullDetail {how}: {state}")
+        for view, eye, target in views:
+            mcp.run(ALONG, timeout=30, eye=eye, target=target)
+            (folder / f"{view}_{name}.jpg").write_bytes(mcp.picture())      # the last view is from the side: there the frame rates are taken
+    mcp.run(FPS, fps=1000)
+    try:
+        rows = [x.split() for order in ("Light,Normal,off", "off,Normal,Light", "Normal,off,Light") for x in mcp.run(SHIP_WATER_COST, timeout=120, order=order).strip("|").split("|")]
+    finally:
+        mcp.run(FPS, fps=60)
+    for how, name in (("Light", "light"), ("Normal", "simulated"), ("off", "none")):
+        each = [int(r[1]) / float(r[2]) for r in rows if r[0] == how]
+        now["fps " + name] = {"fps": round(median(each), 1), "each": [round(x, 1) for x in each]}
+    if now["fps light"]["fps"] <= now["fps simulated"]["fps"]: faults.append(f"the light water costs no less than the simulation: {now['fps light']['fps']} and {now['fps simulated']['fps']} fps")
     return faults, now
 
 
@@ -805,6 +835,10 @@ LAMPS = """
 foreach (var b in Boat.GetFatBlocks().OfType<Sandbox.ModAPI.IMyLightingBlock>()) b.Enabled = $on$; yield return null;
 """
 PRESETS = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure("Quality=" + how); for (int i = 0; i < $warm$;').replace("i < 60;", "i < 150;")
+SHIP_WATER = """
+Console.Write(string.Join("|", "shown=" + Static("Render.HullFluid", "patchShown"), "light=" + Static("Render.HullFluid", "madeLight"), "failed=" + Static("Render.HullFluid", "Failed")));
+"""
+SHIP_WATER_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Configure(how == "off" ? "HullWater=false" : "HullWater=true;HullDetail=" + how); for (int i = 0; i < 300;').replace("i < 60;", "i < 150;")
 WINDOW_COST = LEVELS.replace('Configure("Reflections=" + how); for (int i = 0; i < 12;', 'Of("Render.GlassMap").GetField("failed", BF).SetValue(null, how == "no_tint"); Configure("DryRooms=" + (how != "no_rooms" ? "true" : "false")); for (int i = 0; i < 45;')
 
 

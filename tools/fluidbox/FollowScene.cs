@@ -233,7 +233,7 @@ namespace FluidBox
                     // In the box the hull keeps still; its velocity is its world velocity in the box's axes.
                     hull.Vx = v; hull.Vz = 0; hull.YawRate = yawRate;
                     fluid.WantPot = frame == frames && sub == substeps - 1;
-                    if (light != null) light.Step(wx, wz, yaw1, cornerX, cornerZ, frame > rate ? timer : null);
+                    if (light != null) light.Step(yaw1, cornerX, cornerZ, frame > rate ? timer : null);
                     else fluid.Step(frame > rate ? timer : null);
                 }
                 if (hull.Holed && breached && frame % (int)rate == 0) HoldReport(fluid, hull, frame / rate - breach, ref handHeld);

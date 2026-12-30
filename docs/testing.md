@@ -35,6 +35,8 @@ runs C# inside the running game over HTTP on localhost, and Pillow (`uv venv .ve
   frame rate with and without and leaves pictures from the side, the bow, the stern and above. Played 2026-12-27: passes, with
   foam and spray (steps 6 and 7). Since then it waits 10 s for the foam to gather
   before its pictures, and fails when over 30 % of the foam at the bow is pure white; played the same day: passes.
+- `lightwave` (contact step 3) is `bowwave` with `HullDetail` Light, where a step may cost 1.5 ms. Then the same boat with the light water and with the simulated one: pictures from the same five places (`..._light`, `..._simulated`),
+  and the frame rates of both and of neither, in turns. Written 2026-12-30, not played yet.
 - `boatwindow` (M8 step 7b) builds an open hull with a window at each end over a seabed 11 m down, off the test beach: water behind the window for an eye over the hold (`over_wet`, at least 0.8), the window's tint below
   the waterline from outside (`tinted`, the light against the same picture without it, at most 0.93), pictures from eight places, and the fps with and without the tint and dry rooms. Played 2026-12-29: passes.
 - `shipshadow` hangs a ship with wings 9 m over 5, 8 and 14 m of water and over the deep sea, and lets it swim in 5 m: twice as it is, a second apart (`..._later`), once with a hard edge on the seabed (`..._hard`), and once without the shade in the water (`..._off`);

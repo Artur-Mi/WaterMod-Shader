@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -22,18 +23,19 @@ namespace ClientPlugin.Render;
 /// (docs/milestones/m8-hull-water.md).
 ///
 /// The hull is a volume of distances (<see cref="HullField"/>), the box goes with the ship: in it the hull stands almost
-/// still and the water moves back. Three ways to run it:
+/// still and the water moves back. The ways to run it:
 /// - Setting HullWater (step 5): around the ship <see cref="HullShape"/> picked, while it moves; the sea takes the water's
 ///   height from a patch over the box (Shaders/HullPatch.hlsli).
 /// - Debug view HullWater (step 3): the ship <see cref="HullShape"/> picked, in its place in the world; the view shows on
 ///   the sea where the simulation has the hull.
+/// - Setting HullDetail Light: no simulation at all, but waves and foam in its place that cost a small part (HullFluidLight.cs).
 /// - Setting Flooding with HullWater (step 7b, D22): around the room of a holed ship the water bursts into
 ///   (<see cref="DryRooms.Burst"/>), before all ships that move; <see cref="BurstSurface"/> draws its surface.
 ///
 /// Runs on the transparent stage's context, on a worker thread (<see cref="WaterRenderer"/>). It fails alone: an error
 /// switches only this off for the session.
 /// </summary>
-public static class HullFluid
+public static partial class HullFluid
 {
     private const int SimSlot = 11, HullSlot = 12;      // b11, b12 (compute; the debug view reads b12 too)
     private const int SwellSlot = 8, FieldSlot = 9, LinearSlot = 2;  // t8, t9, s2 (HullField.hlsli)
@@ -49,7 +51,8 @@ public static class HullFluid
         Normalize, Divergence, SorRed, SorBlack, Gradient, Extrap, G2P, Seed, WhitePhi, WhiteNormal, Diffuse, WhiteEmit, Swell,
         PatchTop, PatchSplat, PatchHeight, PatchSmooth, PatchFill, PatchSlope, PatchBlend, FoamSplat, Foam, SprayDrops, SprayWater, BubbleList,
         RoomSplat, RoomField, RoomSmooth, RoomBlend,
-        FillAround, Carry, CarryWhite, CarryPatch, PatchSteep, Ring, Count
+        FillAround, Carry, CarryWhite, CarryPatch, PatchSteep, Ring,
+        LightDraft, LightPush, LightSource, LightRows, LightColumns, LightBack, LightPatch, LightThrow, LightDrops, Count      // HullFluidLight.cs
     }
 
     private static readonly ShaderMacro Pf = new ShaderMacro("PFMT", 48), Surf = new ShaderMacro("SURFQ", 1);
@@ -68,6 +71,7 @@ public static class HullFluid
         M("K_ROOMSPLAT", Pf), M("K_ROOMFIELD"), M("K_ROOMSMOOTH"), M("K_ROOMBLEND"),
         M("K_FILL", Pf, new ShaderMacro("AROUND", 1)), M("K_CARRY", Pf), M("K_CARRY", new ShaderMacro("WHITE", 1)), M("K_CARRYPATCH"),
         M("K_PSMOOTH", new ShaderMacro("STEEP", 1)), M("K_RING"),
+        M("K_LDRAFT"), M("K_LPUSH"), M("K_LSOURCE"), M("K_LROWS"), M("K_LCOLUMNS"), M("K_LROWS", new ShaderMacro("BACK", 1)), M("K_LPATCH"), M("K_LTHROW"), M("K_LDROPS"),
     };
     private static ShaderMacro[] M(string kernel, params ShaderMacro[] more)
     {
@@ -79,40 +83,59 @@ public static class HullFluid
     }
 
     private static readonly MyComputeShaders.Id[] shaders = new MyComputeShaders.Id[(int)Kernel.Count];
-    private static volatile int compileState;           // 0 not asked for, 1 running, 2 ready, 3 failed
+    private static readonly bool[] made = new bool[(int)Kernel.Count];
+    /// <summary>Of the simulation's kernels and of the light water's (<see cref="Mode"/>): 0 not asked for, 1 running, 2 ready, 3 failed.</summary>
+    private static readonly int[] compileState = new int[2];
+    private static readonly object compiling = new object();
+    private static int Mode => light ? 1 : 0;
+    private static int StateOf(int mode) => Volatile.Read(ref compileState[mode]);
 
-    /// <summary>Starts the compile on a thread of its own: the sea must not wait for it (about 14 s when none are shipped).</summary>
+    /// <summary>Starts the compile on a thread of its own: the sea must not wait for it (about 14 s when none are shipped). Only of what is wanted.</summary>
     private static bool Compiled()
     {
-        if (compileState == 0)
+        int mode = Mode;
+        if (StateOf(mode) == 0)
         {
-            compileState = 1;
+            Volatile.Write(ref compileState[mode], 1);
             var thread = new Thread(() =>
             {
                 try
                 {
-                    var watch = Stopwatch.StartNew();
-                    string flat = ShaderSet.FlatFile("HullFluidCS.hlsl");
-                    string folder = ShaderSet.SourceDirectory();
-                    for (int i = 0; i < shaders.Length; i++)
-                    {
-                        ShippedShaders.Offer(folder, flat, MyShaderProfile.cs_5_0, Macros[i]);
-                        shaders[i] = MyComputeShaders.Create(flat, Macros[i]);
-                    }
-                    HullSpray.Prepare(folder);
-                    HullBubbles.Prepare(folder);
-                    Log.Info($"Hull water: {shaders.Length} kernels ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
-                    compileState = 2;
+                    lock (compiling)
+                        MakeKernels(mode == 1);
+                    Volatile.Write(ref compileState[mode], 2);
                 }
                 catch (Exception e)
                 {
-                    compileState = 3;
-                    Log.Error(e, "Hull water: the kernels did not compile; hull water is off for this session");
+                    Volatile.Write(ref compileState[mode], 3);
+                    Log.Error(e, $"Hull water: the kernels did not compile; {(mode == 1 ? "light" : "simulated")} hull water is off for this session");
                 }
             }) { IsBackground = true, Name = "WaterModShader kernels" };
             thread.Start();
         }
-        return compileState == 2;
+        return StateOf(mode) == 2;
+    }
+
+    private static void MakeKernels(bool forLight)
+    {
+        var watch = Stopwatch.StartNew();
+        string fluid = ShaderSet.FlatFile("HullFluidCS.hlsl"), its = forLight ? ShaderSet.FlatFile("HullLightCS.hlsl") : null;
+        string folder = ShaderSet.SourceDirectory();
+        int count = 0;
+        for (int i = 0; i < shaders.Length; i++)
+        {
+            var kernel = (Kernel)i;
+            if (made[i] || !(forLight ? ForLight(kernel) : ForSimulation(kernel)))
+                continue;
+            string flat = kernel >= Kernel.LightDraft ? its : fluid;
+            ShippedShaders.Offer(folder, flat, MyShaderProfile.cs_5_0, Macros[i]);
+            shaders[i] = MyComputeShaders.Create(flat, Macros[i]);
+            made[i] = true;
+            count++;
+        }
+        HullSpray.Prepare(folder);
+        HullBubbles.Prepare(folder);
+        Log.Info($"Hull water: {count} kernels {(forLight ? "of the light water " : "")}ready in {watch.ElapsedMilliseconds} ms; so far {ShippedShaders.Counts}");
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -142,7 +165,15 @@ public static class HullFluid
     private static bool secondHalfPending;
     private static int step, seedsSinceSort, loosePerStep;
 
-    private static ISrvUavBuffer Make(string name, int elements, int stride) => MyManagers.Buffers.CreateSrvUav("WaterHull" + name, elements, stride);
+    /// <summary>All there are now, of the simulation or of the light water.</summary>
+    private static readonly List<ISrvUavBuffer> owned = new List<ISrvUavBuffer>();
+
+    private static ISrvUavBuffer Make(string name, int elements, int stride)
+    {
+        var buffer = MyManagers.Buffers.CreateSrvUav("WaterHull" + name, elements, stride);
+        owned.Add(buffer);
+        return buffer;
+    }
 
     /// <param name="bandCells">rows of cells with particles in them, down from the calm level; 0: down to the floor, for a room</param>
     private static void Allocate(int nx, int ny, int nz, float dx, float rest, int bandCells)
@@ -153,7 +184,7 @@ public static class HullFluid
         int offV = (nx + 1) * ny * nz, offW = offV + nx * (ny + 1) * nz, faces = offW + nx * ny * (nz + 1);
         int tx = (nx + 3) / 4, ty = (ny + 3) / 4, tz = (nz + 3) / 4, tiles = tx * ty * tz, keys = tiles * 64;
         // The calm sea takes a slot for each place in a room's box, solid or not (K_FILL)
-        int pool = (int)(nx * nz * (room ? (int)Math.Round(rest / dx) : bandCells) * 8 * (room ? 1.1f : 1.3f));
+        int pool = light ? 0 : (int)(nx * nz * (room ? (int)Math.Round(rest / dx) : bandCells) * 8 * (room ? 1.1f : 1.3f));
         loosePerStep = 8 * (ny * (nx + nz) + nx * nz / 2);
         // Finer cells hold more particles, each of less water: as many more of them would throw up drops and foam (looked at offline)
         float share = Math.Min((float)Math.Pow(dx / 0.5, 3), 1);
@@ -161,20 +192,17 @@ public static class HullFluid
         {
             Nx = nx, Ny = ny, Nz = nz, NumParticles = pool, OffV = offV, OffW = offW, NumFaces = faces, Dx = dx, Dt = (float)stepTime.Now,
             Gravity = 9.81f, Omega = 1.7f, PPC = 8, RestY = rest / dx, NumKeys = keys, NumTiles = tiles, TilesX = tx, TilesY = ty, TilesZ = tz,
-            Boundary = 3, SpongeCells = sponge, SpongeRate = 4, BandY = room ? -1e9f : rest / dx - bandCells, AccMove = new Vector4(1, 0, 0, 0), NumDiffuse = WhitePool,
+            Boundary = 3, SpongeCells = sponge, SpongeRate = 4, BandY = room ? -1e9f : rest / dx - bandCells, AccMove = new Vector4(1, 0, 0, 0), NumDiffuse = light ? LightPool : WhitePool,
             WhiteK = new Vector4(10 * share, 20 * share, 10 * share, 0.1f), WhiteTauA = new Vector4(10, 30, 0.2f, 1), WhiteTauB = new Vector4(5, 30, 0.5f, 5),
             WhiteMisc = new Vector4(8, 0.3f, 10, 0.25f), WhitePhi = new Vector4(0.2f, 0.8f, 0, 0),
         };
-        particles = Make("Particles", pool, 48); sorted = Make("Sorted", pool, 48); counter = Make("Counter", 8, 4);
-        keyCount = Make("KeyCount", keys, 4); keyStart = Make("KeyStart", keys, 4); cursor = Make("Cursor", keys, 4);
-        blockSum = Make("BlockSum", 1024, 4); blockStart = Make("BlockStart", 1024, 4);
-        mom = Make("Mom", faces, 4); wt = Make("Wt", faces, 4); vel = Make("Vel", faces, 4); valid = Make("Valid", faces, 4);
-        vel2 = Make("Vel2", faces, 4); valid2 = Make("Valid2", faces, 4); open = Make("Open", faces, 4); velDeep = Make("VelDeep", faces, 4);
-        count = Make("Count", numCells, 4); p = Make("P", numCells, 4); flag = Make("Flag", numCells, 4); coef = Make("Coef", numCells, 16);
-        cellV = Make("CellV", numCells, 16); cellN = Make("CellN", numCells, 16);
-        diffuse = Make("Diffuse", WhitePool, 32); whiteCounter = Make("WhiteCounter", 8, 4);
+        madeLight = light;
+        if (light)
+            AllocateLight();
+        else
+            AllocateFluid(pool, keys, faces);
+        diffuse = Make("Diffuse", k.NumDiffuse, 32); whiteCounter = Make("WhiteCounter", 8, 4);
         swellMap = Make("Swell", nx * nz, 16);
-        patchTop = Make("PatchTop", nx * nz, 4); patchHigh = Make("PatchHigh", 8 * nx * nz, 4);
         // The one that is drawn also keeps the wave that leaves the box, under its own rows (HullRing.hlsli). A room's burst reads it by shares of its size
         for (int i = 0; i < patches.Length; i++)
             patches[i] = i == 4 && !room ? MyManagers.RwTextures.CreateUav("WaterHullPatch" + i, Math.Max(2 * nx, HullBox.RingColumns), 2 * nz + HullBox.RingRows, Format.R16G16B16A16_Float)
@@ -198,10 +226,22 @@ public static class HullFluid
             surfaces[i] = new SurfaceTexture(2 * nx, 2 * ny, 2 * nz);
     }
 
+    private static void AllocateFluid(int pool, int keys, int faces)
+    {
+        particles = Make("Particles", pool, 48); sorted = Make("Sorted", pool, 48); counter = Make("Counter", 8, 4);
+        keyCount = Make("KeyCount", keys, 4); keyStart = Make("KeyStart", keys, 4); cursor = Make("Cursor", keys, 4);
+        blockSum = Make("BlockSum", 1024, 4); blockStart = Make("BlockStart", 1024, 4);
+        mom = Make("Mom", faces, 4); wt = Make("Wt", faces, 4); vel = Make("Vel", faces, 4); valid = Make("Valid", faces, 4);
+        vel2 = Make("Vel2", faces, 4); valid2 = Make("Valid2", faces, 4); open = Make("Open", faces, 4); velDeep = Make("VelDeep", faces, 4);
+        count = Make("Count", numCells, 4); p = Make("P", numCells, 4); flag = Make("Flag", numCells, 4); coef = Make("Coef", numCells, 16);
+        cellV = Make("CellV", numCells, 16); cellN = Make("CellN", numCells, 16);
+        patchTop = Make("PatchTop", k.Nx * k.Nz, 4); patchHigh = Make("PatchHigh", 8 * k.Nx * k.Nz, 4);
+    }
+
     /// <summary>New buffers hold anything: all to 0, then the calm sea.</summary>
     private static void Start(MyRenderContext rc)
     {
-        foreach (var b in All())
+        foreach (var b in owned)
             Clear(rc, b);
         foreach (var t in patches)
             rc.ClearUav(t, default(RawInt4));
@@ -218,6 +258,8 @@ public static class HullFluid
                 rc.ClearUav(t, new RawInt4(0x3C00, 0, 0, 0));       // 1 as half a float: air
         }
         roomSteps = 0;
+        if (light)
+            return;             // a calm sea is all zeros
         if (taken.Particles == null)
         {
             Run(rc, Kernel.Fill, Groups(k.NumParticles), particles, counter);
@@ -255,7 +297,9 @@ public static class HullFluid
     {
         DropTaken();
         taken = new Water { Particles = particles, Diffuse = diffuse, WhiteCounter = whiteCounter, Patch = patches[patchNow], Slots = k.NumParticles, Lay = box.Last };
-        particles = diffuse = whiteCounter = null;
+        owned.Remove(particles);
+        owned.Remove(diffuse);
+        owned.Remove(whiteCounter);
         patches[patchNow] = null;
         Free();
     }
@@ -267,12 +311,6 @@ public static class HullFluid
             MyManagers.RwTextures.DisposeTex(ref taken.Patch);
         taken = default;
     }
-
-    private static ISrvUavBuffer[] All() => new[]
-    {
-        particles, sorted, counter, keyCount, keyStart, cursor, blockSum, blockStart, mom, wt, count, vel, valid, vel2, valid2, p, open,
-        flag, coef, velDeep, cellV, cellN, diffuse, whiteCounter, swellMap, patchTop, patchHigh, foamSum, sprayList, bubbleList,
-    };
 
     private static int Groups(int n) => (n + 255) / 256;
 
@@ -375,7 +413,7 @@ public static class HullFluid
     public static bool RoomShown => roomShown && !Failed;
 
     /// <summary>A room can be flooded: kernels and shaders are there.</summary>
-    public static bool Usable => compileState == 2 && !failed && BurstSurface.Usable;
+    public static bool Usable => StateOf(0) == 2 && !failed[0] && BurstSurface.Usable;
 
     // ---- the height patch the sea is drawn with (step 5)
 
@@ -465,7 +503,7 @@ public static class HullFluid
     private static void MakeFoam(MyRenderContext rc)
     {
         Clear(rc, foamSum);
-        Run(rc, Kernel.FoamSplat, Groups(WhitePool), foamSum, t0: diffuse);
+        Run(rc, Kernel.FoamSplat, Groups(k.NumDiffuse), foamSum, t0: diffuse);
         RunOver(rc, Kernel.Foam, HullBox.FoamN, HullBox.FoamN, foams[1 - foamNow], foamSum, foams[foamNow]);
         foamNow = 1 - foamNow;
         foamThere = true;
@@ -480,8 +518,9 @@ public static class HullFluid
     {
         rc.ComputeShader.SetUav(1, null);
         rc.ClearUav(sprayArgs, default(RawInt4));
-        RunSpray(rc, Kernel.SprayDrops, WhitePool, sprayList, sprayArgs, diffuse, null);
-        RunSpray(rc, Kernel.SprayWater, k.NumParticles, sprayList, sprayArgs, particles, patchTop, count);
+        RunSpray(rc, Kernel.SprayDrops, k.NumDiffuse, sprayList, sprayArgs, diffuse, null);
+        if (!light)
+            RunSpray(rc, Kernel.SprayWater, k.NumParticles, sprayList, sprayArgs, particles, patchTop, count);
         sprayThere = true;
     }
 
@@ -498,7 +537,7 @@ public static class HullFluid
             return;
         rc.ComputeShader.SetUav(1, null);
         rc.ClearUav(bubbleArgs, default(RawInt4));
-        RunSpray(rc, Kernel.BubbleList, WhitePool, bubbleList, bubbleArgs, diffuse, foams[foamNow]);
+        RunSpray(rc, Kernel.BubbleList, k.NumDiffuse, bubbleList, bubbleArgs, diffuse, foams[foamNow]);
     }
 
     /// <summary>What there is to draw of them in this frame, in which sea. False: none.</summary>
@@ -659,6 +698,7 @@ public static class HullFluid
         cs.SetSrv(ShutSlot, null);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(SimSlot, null);
         rc.DeviceContext.ComputeShader.SetConstantBuffer(HullSlot, null);
+        rc.DeviceContext.ComputeShader.SetConstantBuffer(LightSlot, null);
     }
 
     // ---- the hull's volume on the GPU
@@ -727,7 +767,8 @@ public static class HullFluid
     private static long laidOutFor;
     private static Vector3I laidOutAhead, laidOutUp;
     private static Vector3 laidOutSize;
-    private static bool tooWide, laidOutFine;
+    private static bool tooWide;
+    private static HullWaterDetail laidOutDetail;
 
     /// <summary>
     /// The ship, its sea and where it is drawn in this frame. The place comes from the renderer's own object of the grid:
@@ -759,15 +800,16 @@ public static class HullFluid
             return false;
         var f = ship.Field;
         Vector3 size = f.Max - f.Min;
-        bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
-        if (laidOutFor != ship.GridId || laidOutFine != fine || laidOutAhead != ship.Ahead || laidOutUp != ship.Up || (size - laidOutSize).AbsMax() > 2)
+        var detail = Config.Current.HullDetail;
+        bool fine = detail == HullWaterDetail.Fine;
+        if (laidOutFor != ship.GridId || laidOutDetail != detail || laidOutAhead != ship.Ahead || laidOutUp != ship.Up || (size - laidOutSize).AbsMax() > 2)
         {
             tooWide = !box.LayOut(ship, shipWater, shipWorld, fine, out float length, out float beam, out float draft);
             if (!tooLarge)
                 laidOutRoom = null;     // the box is the ship's now. (A room that is too large is not asked again)
             laidOutFor = ship.GridId;
             laidOutSink = 0;
-            laidOutFine = fine;
+            laidOutDetail = detail;
             laidOutAhead = ship.Ahead;
             laidOutUp = ship.Up;
             laidOutSize = size;
@@ -793,13 +835,14 @@ public static class HullFluid
     private static bool PrepareSinking(WaterSnapshot[] waters, double seconds)
     {
         var its = HullShape.Current;
-        if (its == null || its.Sinks <= 0 || !Config.Current.HullWater || !Find(its, waters))
+        if (light || its == null || its.Sinks <= 0 || !Config.Current.HullWater || !Find(its, waters))
             return false;
-        bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
-        if (laidOutSink != ship.SinkNumber || laidOutFine != fine)
+        var detail = Config.Current.HullDetail;
+        bool fine = detail == HullWaterDetail.Fine;
+        if (laidOutSink != ship.SinkNumber || laidOutDetail != detail)
         {
             laidOutSink = ship.SinkNumber;
-            laidOutFine = fine;
+            laidOutDetail = detail;
             laidOutFor = 0;
             if (!tooLarge)
                 laidOutRoom = null;     // as in PrepareShip
@@ -835,16 +878,17 @@ public static class HullFluid
     /// <summary>The same for the room of <see cref="DryRooms.Burst"/>. False: there is none, or it is too large and only its level rises.</summary>
     private static bool PrepareRoom(WaterSnapshot[] waters)
     {
-        burst = DryRooms.Burst;
+        burst = light ? null : DryRooms.Burst;
         if (burst == null || !Config.Current.Flooding || !Config.Current.HullWater)
             return false;
         if (!Find(burst.Ship, waters))
             return false;
-        bool fine = Config.Current.HullDetail == HullWaterDetail.Fine;
-        if (laidOutRoom != burst.Room.Shut || laidOutFine != fine)
+        var detail = Config.Current.HullDetail;
+        bool fine = detail == HullWaterDetail.Fine;
+        if (laidOutRoom != burst.Room.Shut || laidOutDetail != detail)
         {
             laidOutRoom = burst.Room.Shut;
-            laidOutFine = fine;
+            laidOutDetail = detail;
             laidOutFor = laidOutSink = 0;
             Release();
             tooLarge = !box.LayOut(ship, burst.Room, shipWater, shipWorld, fine, burst.Floats);
@@ -863,7 +907,10 @@ public static class HullFluid
     private static void MoveShip(long now)
     {
         box.Step(ship, shipWater, shipWorld, shipWater.WaveTimerAt(now), k.Dt);
-        AddMove();
+        if (light)
+            MoveLight(now);
+        else
+            AddMove();
     }
 
     /// <summary>
@@ -875,6 +922,8 @@ public static class HullFluid
         Vector3D v = ship.Velocity;
         float speed = (float)(v - box.Y * Vector3D.Dot(v, box.Y)).Length();
         moving = speed > (moving ? 1.5f : 2.5f) || moving && box.Lead.Running;
+        if (light && ship.Sinks > 0)
+            moving = false;     // the light water knows only ships that float
         strength = MathHelper.Clamp(strength + (float)seconds * (moving ? 1 : -0.25f), 0, 1);
         return moving || strength > 0;
     }
@@ -976,18 +1025,19 @@ public static class HullFluid
 
     // ---- once per frame
 
-    private static bool failed;
+    /// <summary>By <see cref="Mode"/>: one that fails leaves the other alone.</summary>
+    private static readonly bool[] failed = new bool[2];
     private static long lastStamp;
     private static HullBox.StepTime stepTime;
     private static double halves;       // halves due
     private const double BurstSpeed = 15;       // m/s: water that shoots into a room wants all the steps there are
 
-    public static bool Failed => failed || compileState == 3;
+    public static bool Failed => failed[Mode] || StateOf(Mode) == 3;
 
     /// <summary>A new session gets a fresh chance; the kernels stay compiled.</summary>
     public static void ResetForSession()
     {
-        failed = false;
+        failed[0] = failed[1] = false;
         patchShown = roomShown = false;
         laidOutRoom = null;
         burst = null;
@@ -1000,13 +1050,13 @@ public static class HullFluid
     /// <summary>The buffers for this layout and the hull's volume.</summary>
     private static void Ready(HullField field)
     {
-        if (particles != null && (particles.Buffer == null || particles.Buffer.IsDisposed))
+        if (diffuse != null && (diffuse.Buffer == null || diffuse.Buffer.IsDisposed))
         {
-            particles = null;                   // a new device: the game has already thrown all of them away
+            Forget();                           // a new device: the game has already thrown all of them away
             DisposePatches();
             DisposeFoam();
         }
-        if (particles != null && k.Nx == box.Nx && k.Ny == box.Ny && k.Nz == box.Nz && k.Dx == box.Dx && inRoom == (shutTexture != null))
+        if (diffuse != null && light == madeLight && k.Nx == box.Nx && k.Ny == box.Ny && k.Nz == box.Nz && k.Dx == box.Dx && inRoom == (shutTexture != null))
         {
             UseField(field);
             return;
@@ -1021,7 +1071,8 @@ public static class HullFluid
         halves = 0;
         lastStamp = 0;
         box.DropMove();
-        Log.Info($"Hull water: {k.Nx} x {k.Ny} x {k.Nz} cells of {k.Dx} m, {k.NumParticles} particle slots, {Megabytes()} MB");
+        Log.Info(light ? $"Hull water: light, a box of {k.Nx} x {k.Nz} cells of {k.Dx} m, {Megabytes()} MB"
+            : $"Hull water: {k.Nx} x {k.Ny} x {k.Nz} cells of {k.Dx} m, {k.NumParticles} particle slots, {Megabytes()} MB");
     }
 
     private static bool starting;
@@ -1034,9 +1085,10 @@ public static class HullFluid
     public static void Update(MyRenderContext rc, WaterSnapshot[] waters)
     {
         viewReady = patchShown = foamShown = roomShown = false;
+        bool view = Config.Current.DebugView == WaterDebugView.HullWater;       // it shows what the simulation uses
+        light = !view && Config.Current.HullDetail == HullWaterDetail.Light;
         if (Failed)
             return;
-        bool view = Config.Current.DebugView == WaterDebugView.HullWater;
         if (!view && !(Config.Current.HullWater && CostSweep.Override?.HullWater != false))
         {
             ReleaseAll();
@@ -1076,12 +1128,13 @@ public static class HullFluid
             if (seconds > 0.5)
                 box.DropMove();                 // out of view for a while: the box's move since then is dropped (D12)
             seconds *= shipWater.TicksPerSecond / 60;     // game time: slower with the simulation, still while paused
-            stepTime.SetSpeed(inRoom ? BurstSpeed : sinking ? box.Falls ? Math.Max(SinkSpeed, Math.Abs(Vector3D.Dot(ship.Velocity, box.Y))) : SinkSpeed : SpeedInBox(), box.Dx, sinking && box.Falls);
+            stepTime.SetSpeed(light ? AnySpeed : inRoom ? BurstSpeed : sinking ? box.Falls ? Math.Max(SinkSpeed, Math.Abs(Vector3D.Dot(ship.Velocity, box.Y))) : SinkSpeed : SpeedInBox(), box.Dx, sinking && box.Falls);
             stepTime.Add(seconds);
             if (starting)
             {
                 stepTime.Reset();
                 k.Dt = (float)stepTime.Now;
+                lay.Start();
                 MoveShip(now);
                 k.MovePending = 0;
                 k.AccMove = new Vector4(1, 0, 0, 0);
@@ -1100,7 +1153,11 @@ public static class HullFluid
                     MoveShip(now);
                 }
                 GpuTimer.HullBegin(rc, second);
-                if (second)
+                if (light && second)
+                    SecondHalfLight(rc);
+                else if (light)
+                    FirstHalfLight(rc);
+                else if (second)
                     SecondHalf(rc);
                 else
                     FirstHalf(rc);
@@ -1125,10 +1182,10 @@ public static class HullFluid
         }
         catch (Exception e)
         {
-            failed = true;
+            failed[Mode] = true;
             viewReady = patchShown = foamShown = roomShown = false;
             try { Unbind(rc); } catch { }
-            Log.Error(e, "Hull water failed; switched off for this session (the sea stays)");
+            Log.Error(e, (light ? "Light hull" : "Hull") + " water failed; switched off for this session (the sea stays)");
             try { DropTaken(); } catch { }
         }
     }
@@ -1143,7 +1200,7 @@ public static class HullFluid
     /// </summary>
     public static string TakeCounts()
     {
-        if (Failed || particles?.Buffer == null)
+        if (Failed || diffuse?.Buffer == null)
         {
             readPending = false;
             return "";
@@ -1160,10 +1217,11 @@ public static class HullFluid
             var m = MyMapping.MapRead(rc, readBack);
             m.ReadAndPosition(counts, counts.Length);
             m.Unmap();
-            text = $"{counts[0]} particles alive after the last sort, {counts[1]} refilled since, {counts[8]} drops, foam and bubbles made";
+            text = (madeLight ? "light, " : $"{counts[0]} particles alive after the last sort, {counts[1]} refilled since, ") + $"{counts[8]} drops, foam and bubbles made";
         }
         var all = new SharpDX.Direct3D11.ResourceRegion(0, 0, 0, 32, 1, 1);
-        rc.CopySubresourceRegion(counter, 0, all, readBack, 0);
+        if (!madeLight)
+            rc.CopySubresourceRegion(counter, 0, all, readBack, 0);
         rc.CopySubresourceRegion(whiteCounter, 0, all, readBack, 0, 32);
         readPending = true;
         return text;
@@ -1180,20 +1238,17 @@ public static class HullFluid
 
     private static void Release()
     {
-        if (particles != null)
+        if (diffuse != null)
             Free();
     }
 
     private static void Free()
     {
-        MyManagers.Buffers.Dispose(All());
+        MyManagers.Buffers.Dispose(owned.ToArray());
         MyManagers.Buffers.Dispose(sprayArgs, bubbleArgs);
-        if (roomSum != null)
-            MyManagers.Buffers.Dispose(roomSum);
-        roomSum = null;
         sprayThere = bubblesThere = false;
         DisposePatches();
-        particles = null;
+        Forget();
         strength = 0;
         moving = false;
         fieldTexture?.Dispose();
@@ -1201,10 +1256,17 @@ public static class HullFluid
         Log.Info("Hull water: off, its memory is free again");
     }
 
+    /// <summary>None of them is there any more.</summary>
+    private static void Forget()
+    {
+        owned.Clear();
+        particles = diffuse = whiteCounter = null;
+    }
+
     private static int Megabytes()
     {
         long bytes = 0;
-        foreach (var b in All())
+        foreach (var b in owned)
             bytes += b.Description.SizeInBytes;
         return (int)(bytes >> 20);
     }
@@ -1212,7 +1274,7 @@ public static class HullFluid
     /// <summary>GetObjectCB has one buffer per size: two of ours with the same size would overwrite each other.</summary>
     private static void CheckConstantSizes()
     {
-        foreach (int own in new[] { Marshal.SizeOf(typeof(SimConstants)), Marshal.SizeOf(typeof(HullConstants)) })
+        foreach (int own in new[] { Marshal.SizeOf(typeof(SimConstants)), Marshal.SizeOf(typeof(HullConstants)), Marshal.SizeOf(typeof(LightConstants)) })
         {
             if (own == WaterRenderer.GlobalsSize || own == WaterRenderer.InstancesSize || own == WaterLights.CbSize)
                 throw new InvalidOperationException($"a constant buffer of {own} bytes is already in use");

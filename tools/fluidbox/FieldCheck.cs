@@ -59,6 +59,7 @@ namespace FluidBox
             Shapes();
             Pace();
             Boxes();
+            LightCheck.Run(Say);
             PlungeCheck.Run(Say);
             FallCheck.Run(Say);
             SplashCheck.Run(Say);

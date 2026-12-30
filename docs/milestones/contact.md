@@ -4,7 +4,8 @@ Asked for by the user on 2026-12-30: "improving the contact between water with c
 foam does not cut anymore." No milestone of its own number: like [the sea's surface](sea-surface.md) it goes beside
 [M8](m8-hull-water.md), before the release (M9).
 
-**Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; nothing is in the game.
+**Status:** planned 2026-12-30. The waves and foam of ships without the simulation (step 3) are built offline, their foam made thicker and livelier the same day; since then they are in the plugin
+for one ship at a time (`HullDetail` Light), built and tested offline, **not played in the game yet**. The other steps are not begun.
 
 **Deliverable:** No white ribbon. Foam at an edge comes and goes with the water that makes it: it runs up a beach and stays behind as
 lace, slaps at a wall, and gathers where somebody wades. A person and a small craft make ripples.
@@ -97,10 +98,11 @@ laid out in full; the others are fixed in what they build and how they are check
 `WaterDebugView`). New scene `contact` in `tests/wms`: films of a beach, a pillar, a boat at rest and one riding the swell, with the setting on and
 off; checks that off is the sea of before and that a boat at rest has no foam.
 
-**Step 3: ships without the simulation** (C7). The look is built offline and waits for the user's word (progress log). Then in the game: `HullWater` gets three
-values, off, light and simulated; light runs the kernels of `HullLightCS.hlsl` in `HullFluid`'s place on the same hull volume, box, height patch, foam map and spray list.
+**Step 3: ships without the simulation** (C7). The look is built offline, and since 2026-12-30 it is in the plugin ("Put it ingame"): the list `HullDetail` has a third value, Light, before Normal and Fine
+(planned were three values of `HullWater`; that stays a checkbox, so that settings saved before keep their meaning). Light runs the kernels of `HullLightCS.hlsl` in the simulation's place on the same hull volume, box, height patch, foam map and spray list.
+No preset sets it yet.
 First for one ship, beside the simulation, to see that it looks as offline; then for all of them (C10): the cost of one, three and eight ships decides how many get it.
-Which preset gets it is decided by its cost there; planned is Medium, and Low if it stays within 2 fps. The scenes `boat` and `openboat` with it, beside the simulation. If it fails it
+Which preset gets it is decided by its cost there; planned is Medium, and Low if it stays within 2 fps. The scene `lightwave` takes both in turns from the same places, with the frame rates of both and of neither. If it fails it
 switches off alone, like the simulation.
 
 **Step 3b: people and small craft.** The same waves on a finer grid round the camera, pushed by the list of C6. First only the cost, then the look offline (a person who
@@ -112,7 +114,8 @@ wades, swims and stands still; a craft of 4 m); then the scene `contact` with th
 
 ## Ships without the simulation
 
-Built offline 2026-12-30: `tools/fluidbox/Shaders/HullLightCS.hlsl`, `LightWater.cs`; `fluid.py follow --light 1 --look top,bow,side --draw game`.
+Built offline 2026-12-30: `ClientPlugin/Shaders/HullLightCS.hlsl` and `Render/LightLay.cs`, which the game and the prototype share; `tools/fluidbox/LightWater.cs`; `fluid.py follow --light 1 --look top,bow,side --draw game`.
+In the game `Render/HullFluidLight.cs` runs it.
 
 - **It fills what the simulation fills:** the raw heights of the height patch and the pool of drops. Everything drawn from them is the same code.
 - **Waves:** a grid of 256 x 256 cells (0.5 m, as the simulation's) as a sum of waves. Each goes at its own speed as in deep water, worked out exactly in the spectrum, 30 steps a
@@ -179,7 +182,8 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
 - The far side of a hull gets no foam at its foot while the hull hides that edge from the view: the shader only knows what lies behind the water.
 - Ripples will not bounce off hulls or the shore at first. The light waves know no shore: they go on as over deep water.
 - No foam at the shore from under water, as today.
-- As built offline, one ship at a time gets waves. C10 is to change that.
+- One ship at a time gets waves, offline and in the game. C10 is to change that.
+- In the game the light water does nothing for a ship that sinks or falls in, and rooms that flood get their water by its level only.
 
 ## Progress log
 
@@ -191,3 +195,7 @@ simulation has along its sides; the skiff has a third less foam, the frigate a q
 - **2026-12-30, thicker and livelier foam, offline.** The user: "improve the foam first, make it thicker and livelier". The simulation was measured over time first, not only at one moment: that showed the surging bow, which the light water
   did not have at all. On the way: with more drops the pool of 65536 overwrote the wake's foam after 3 s, so it has 131072 now. A lip meant for the water before the bow pressed the sea down wherever it was white, and the waves agreed less
   than before (the launch 0.92 to 0.74) until that was found. The offline test now also counts the drops in the air. The user asked whether all ships will get it: C10.
+- **2026-12-30, in the plugin, not played.** The user: "Put it ingame". `HullFluid` runs either water and gives back the buffers of the other; each has its own kernels, compiled only when wanted, and its own failure. New against the
+  prototype: a ship that goes sideways is as long as she is wide, the grid comes round softly when she turns back, and nothing shows of a ship whose deck is well under. Checked offline: all 187 shaders compile; with the shared code the six
+  boats agree with the simulation as before (the boat at 5 m/s 0.76 instead of 0.77); with the hull stored as the game stores it the waves are the same (`--field 4`; the tool had not given the light kernels that volume at first and showed
+  other waves); `field` checks where the ship lies in her box and that the waves stay with the still water (5 mm in 20 s of turning). The scene `lightwave` is written and has not run.

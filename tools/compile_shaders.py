@@ -101,6 +101,8 @@ HULL_KERNELS = ["K_FILL PFMT=48", "K_SOLID", "K_SORTCOUNT PFMT=48", "K_SCAN1", "
                 "K_TOP", "K_PSPLAT PFMT=48", "K_PATCH", "K_PSMOOTH", "K_PSMOOTH FILL=1", "K_PSLOPE", "K_PBLEND", "K_FOAMSPLAT", "K_FOAM", "K_SPRAYLIST SOURCE=0", "K_SPRAYLIST SOURCE=1", "K_SPRAYLIST SOURCE=2",
                 "K_ROOMSPLAT PFMT=48", "K_ROOMFIELD", "K_ROOMSMOOTH", "K_ROOMBLEND",
                 "K_FILL PFMT=48 AROUND", "K_CARRY PFMT=48", "K_CARRY WHITE", "K_CARRYPATCH", "K_PSMOOTH STEEP", "K_RING"]
+# Those of HullFluidLight.cs, after them in the same list
+LIGHT_KERNELS = ["K_LDRAFT", "K_LPUSH", "K_LSOURCE", "K_LROWS", "K_LCOLUMNS", "K_LROWS BACK", "K_LPATCH", "K_LTHROW", "K_LDROPS"]
 
 
 # SeaParts (Render/SeaParts.cs), in the order of ShaderSet.MacrosOf: plain, a ship's water, lamps, both, all with the debug views
@@ -162,6 +164,8 @@ def permutations():
     yield "SeaMirrorCS.hlsl", "cs_5_0", []
     for kernel in HULL_KERNELS:
         yield "HullFluidCS.hlsl", "cs_5_0", [(m.split("=")[0], m.split("=")[1] if "=" in m else "1") for m in ["HULL_FIELD"] + kernel.split()]
+    for kernel in LIGHT_KERNELS:
+        yield "HullLightCS.hlsl", "cs_5_0", [(m, "1") for m in ["HULL_FIELD"] + kernel.split()]
 
 
 def compile_all_wine(game):
